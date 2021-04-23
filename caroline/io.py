@@ -170,7 +170,7 @@ def read_thermos(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
     return thermos
 
 
-def update_database(db_file: str, runpath: str, append: bool = True) -> int:
+def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: int = 2) -> int:
     """Parses the runs in the given run directory and compiles the information into
     an entry of the database. The index of the entry is returned.
 
@@ -183,10 +183,24 @@ def update_database(db_file: str, runpath: str, append: bool = True) -> int:
         path to database file
     runpath
         path to main run directory
-    append
-        if True append if database already exists;
-        if False an existing database will be replaced
+    overwrite
+        if True overwrite ancentry with the same directory name;
+        if False skip the entry
+    ndirs
+        number of directory levels that are used to generate the dirname field
     """
+    dirname = '/'.join(os.path.normpath(runpath).split('/')[-ndirs:])
+
+    with connect(db_file) as db:
+        try:
+            row = db.get(dirname=dirname)
+            index = row.id
+        except KeyError:
+            index = None
+        if index is not None and not overwrite:
+            print(f'Skipping row {index}; dirname: {dirname}')
+            return
+
     # compile information
     settings = read_settings(os.path.join(runpath, 'config'))
     structure = read_structure(os.path.join(runpath, 'xyz.in'))
@@ -202,20 +216,24 @@ def update_database(db_file: str, runpath: str, append: bool = True) -> int:
     data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
                        for key, df in thermos.items()}
 
-    dirname = os.path.basename(os.path.normpath(runpath))
     hostname = socket.gethostname()
     username = getpass.getuser()
     information = {'dirname': dirname,
                    'hostname': hostname,
                    'username': username,
-                   'data': data}
+                   'data': data,
+                   'temperature': settings['temperature'],
+                   'Fe_x': settings['Fe_x'],
+                   'Fe_y': settings['Fe_y'],
+                   'Fe_z': settings['Fe_z'],
+                   'n_runs': len(data['kappas'])}
 
     # add to or update database
     with connect(db_file) as db:
         try:
             row = db.get(dirname=dirname)
             index = row.id
-        except:
+        except KeyError:
             index = None
 
         if index is None:

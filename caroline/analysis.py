@@ -17,7 +17,8 @@ labels['ky_tot'] = 'Kappa y (W/m K)'
 labels['kz_tot'] = 'Kappa z (W/m K)'
 
 
-def get_run_average(kappas: List[DataFrame], nequil: int) -> dict:
+def get_run_average(kappas: List[DataFrame],
+                    nequil: int) -> dict:
     """Computes averages over several simulations and returns mean, error estimate
     and correlation length in the form of a dictionary.
 
@@ -48,7 +49,9 @@ def get_run_average(kappas: List[DataFrame], nequil: int) -> dict:
     return data
 
 
-def plot_thermos_split(thermos: Dict[str, DataFrame], nsim_max: int = 10, title: str = '') -> None:
+def plot_thermos_split(thermos: Dict[str, DataFrame],
+                       nsim_max: int = 10,
+                       title: str = '') -> None:
     """Generates an overview figure of the thermodynamic data from a series of runs.
 
     Parameters
@@ -62,7 +65,8 @@ def plot_thermos_split(thermos: Dict[str, DataFrame], nsim_max: int = 10, title:
     """
     tags = 'temperature potential_energy Px Py Pz'.split()
     nsim = min(nsim_max, len(thermos))
-    fig, grid = plt.subplots(ncols=nsim, nrows=len(tags), figsize=(12, 9), sharex='col', sharey='row')
+    fig, grid = plt.subplots(ncols=nsim, nrows=len(tags),
+                             figsize=(12, 9), sharex='col', sharey='row')
     if len(title) > 0:
         fig.suptitle(title)
     for row, (tag, axes) in enumerate(zip(tags, grid)):
@@ -76,7 +80,9 @@ def plot_thermos_split(thermos: Dict[str, DataFrame], nsim_max: int = 10, title:
     fig.subplots_adjust(wspace=0, hspace=0)
 
 
-def plot_kappas_split(kappas: Dict[str, DataFrame], nsim_max: int = 10, title: str = '') -> None:
+def plot_kappas_split(kappas: Dict[str, DataFrame],
+                      nsim_max: int = 10,
+                      title: str = '') -> None:
     """Generates an overview figure of the thermal conductivity data from a series of runs.
 
     Parameters
@@ -90,7 +96,8 @@ def plot_kappas_split(kappas: Dict[str, DataFrame], nsim_max: int = 10, title: s
     """
     tags = 'kx_tot ky_tot kz_tot'.split()
     nsim = min(nsim_max, len(kappas))
-    fig, grid = plt.subplots(ncols=nsim, nrows=len(tags), figsize=(12, 6), sharex='col', sharey='row')
+    fig, grid = plt.subplots(ncols=nsim, nrows=len(tags),
+                             figsize=(12, 6), sharex='col', sharey='row')
     if len(title) > 0:
         fig.suptitle(title)
     for row, (tag, axes) in enumerate(zip(tags, grid)):
@@ -104,7 +111,8 @@ def plot_kappas_split(kappas: Dict[str, DataFrame], nsim_max: int = 10, title: s
     fig.subplots_adjust(wspace=0, hspace=0)
 
 
-def plot_thermos_with_average(thermos: Dict[str, DataFrame], title: str = '') -> None:
+def plot_thermos_with_average(thermos: Dict[str, DataFrame],
+                              title: str = '') -> None:
     """Generates an overview figure of the thermodynamic data from a series of runs.
 
     Parameters
@@ -138,7 +146,8 @@ def plot_thermos_with_average(thermos: Dict[str, DataFrame], title: str = '') ->
     plt.tight_layout()
 
 
-def plot_kappas_with_average(kappas: Dict[str, DataFrame], title: str = '') -> None:
+def plot_kappas_with_average(kappas: Dict[str, DataFrame],
+                             title: str = '') -> None:
     """Generates an overview figure of the thermal conductivity data from a series of runs.
 
     Parameters
@@ -172,7 +181,9 @@ def plot_kappas_with_average(kappas: Dict[str, DataFrame], title: str = '') -> N
     plt.tight_layout()
 
 
-def plot_kappas_distribution(kappas: Dict[str, DataFrame], nequil: int = 0, title: str = '') -> None:
+def plot_kappas_distribution(kappas: Dict[str, DataFrame],
+                             nequil: int = 0,
+                             title: str = '') -> None:
     """Generates an overview figure of the thermal conductivity data from a series of runs.
 
     Parameters
