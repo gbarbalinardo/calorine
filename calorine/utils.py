@@ -505,7 +505,7 @@ def get_ideal_structure(temperature: float) -> Atoms:
     parameters at the specified temperature."""
 
     path = os.path.join(os.path.dirname(__file__),
-                        '../structure_generation/structures')
+                        '../../structure_generation/structures')
 
     # temperature dependence of lattice constants
     # coefficients from lammps_simulations/bulk/thermal_expansion/analyze_thermal_expansion.ipynb
@@ -549,7 +549,7 @@ def get_stack_structure(temperature: float, model: str) -> Atoms:
         Lx_fit = np.poly1d(list(reversed(Lx_ref * Lx_coeffs)))
         Ly_fit = np.poly1d(list(reversed(Ly_ref * Ly_coeffs)))
         Lz_fit = np.poly1d(list(reversed(Lz_ref * Lz_coeffs)))
-        path = os.path.join(os.path.dirname(__file__), '../structure_generation/structures')
+        path = os.path.join(os.path.dirname(__file__), '../../structure_generation/structures')
         conf = read(os.path.join(path, 'stack_prim_hex_relaxed.extxyz'))
     elif model.startswith('magic-angle-prlindex'):
         prl_index = int(model.split('prlindex-')[-1])
@@ -728,7 +728,7 @@ def get_stack_structure(temperature: float, model: str) -> Atoms:
         Lx_fit = np.poly1d(list(reversed(Lx_ref * Lx_coeffs)))
         Ly_fit = np.poly1d(list(reversed(Ly_ref * Ly_coeffs)))
         Lz_fit = np.poly1d(list(reversed(Lz_ref * Lz_coeffs)))
-        path = os.path.join(os.path.dirname(__file__), '../structure_generation/magic_angles/magic_layers_supercells.db')
+        path = os.path.join(os.path.dirname(__file__), '../../structure_generation/magic_angles/magic_layers_supercells.db')
         db = connect(path)
         conf = db.get(prl_index=prl_index).toatoms()
     else:
