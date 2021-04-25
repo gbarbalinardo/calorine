@@ -723,6 +723,27 @@ def get_stack_structure(temperature: float, model: str) -> Atoms:
             Lx_coeffs = np.array([1.0, 4.30818447e-06, 3.90946741e-09])
             Ly_coeffs = np.array([1.0, 4.30355342e-06, 3.86682319e-09])
             Lz_coeffs = np.array([1.0, 1.60341497e-05, 7.18466858e-09])
+        elif prl_index == 40:
+            Lx_ref = 222.87436770229772
+            Ly_ref = 193.0158127672328
+            Lz_ref = 49.29607863236764
+            Lx_coeffs = np.array([1.0, 4.30383176e-06, 3.91247326e-09])
+            Ly_coeffs = np.array([1.0, 4.29600815e-06, 3.72341302e-09])
+            Lz_coeffs = np.array([1.0, 1.60381979e-05, 5.98464902e-09])
+        elif prl_index == 50:
+            Lx_ref = 277.9057883028286
+            Ly_ref = 240.67353916805325
+            Lz_ref = 49.25089373876872
+            Lx_coeffs = np.array([1.0, 4.24126555e-06, 3.61533434e-09])
+            Ly_coeffs = np.array([1.0, 4.27370758e-06, 3.74129295e-09])
+            Lz_coeffs = np.array([1.0, 1.44606489e-05, 8.77597851e-09])
+        elif prl_index == 60:
+            Lx_ref = 332.9390860066556
+            Ly_ref = 288.33348479201334
+            Lz_ref = 49.21634011480865
+            Lx_coeffs = np.array([1.0, 4.30168615e-06, 3.86948832e-09])
+            Ly_coeffs = np.array([1.0, 4.30776363e-06, 3.91696889e-09])
+            Lz_coeffs = np.array([1.0, 1.35161799e-05, 7.48367563e-09])
         else:
             raise ValueError(f'Unknown model: {model}')
         Lx_fit = np.poly1d(list(reversed(Lx_ref * Lx_coeffs)))
