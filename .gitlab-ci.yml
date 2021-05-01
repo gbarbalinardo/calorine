@@ -1,5 +1,13 @@
 image: registry.gitlab.com/materials-modeling/hiphive/ci:latest
 
+style_check:
+  stage: test
+  tags:
+    - linux
+  script:
+    - flake8 calorine/
+  allow_failure: True
+
 pages:
   stage: deploy
   tags:

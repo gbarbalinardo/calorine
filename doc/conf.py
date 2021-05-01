@@ -33,15 +33,11 @@ pygments_style = 'sphinx'
 todo_include_todos = True
 
 # Collect basic information from main module
-with open('../calorine/__init__.py') as fd:
-    lines = '\n'.join(fd.readlines())
-version = ''
-if len(version) == 0:
-    version = re.search("__version__ = '(.*)'", lines).group(1)
+version = '0.1'
 release = ''
-copyright = re.search("__copyright__ = '(.*)'", lines).group(1)
-project = re.search("__project__ = '(.*)'", lines).group(1)
-author = re.search("__maintainer__ = '(.*)'", lines).group(1)
+copyright = 'CMMT'
+project = 'calorine'
+author = 'various'
 
 autodoc_default_options = {
     'members': True,

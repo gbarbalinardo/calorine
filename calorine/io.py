@@ -62,9 +62,10 @@ def read_settings(filename: str) -> dict:
                     potential_filename = flds[1]
                     if 'fcp.txt' in potential_filename:
                         try:
-                            with open(os.path.join(os.path.dirname(filename), potential_filename), 'r') as f:
+                            with open(os.path.join(os.path.dirname(filename),
+                                                   potential_filename), 'r') as f:
                                 settings['fcp_order'] = int(f.readlines()[1].split()[0])
-                        except:
+                        except IOError:
                             pass
                 else:
                     settings[flds[0]] = ' '.join(flds[1:])
@@ -73,16 +74,16 @@ def read_settings(filename: str) -> dict:
     return settings
 
 
-
 def read_structure(filename: str) -> Atoms:
-    """Reads the structure from a file in xyz.in format from GPUMD and
+    """Reads the structure from a file in ``xyz.in`` format from GPUMD and
     returns the structure as an ASE Atoms object.
 
     Parameters
     ----------
     filename
         input file name
-   """
+
+    """
     structure = Atoms()
     velocities = []
     with open(filename) as f:
@@ -111,14 +112,16 @@ def read_structure(filename: str) -> Atoms:
 
 
 def read_kappa(filename: str) -> DataFrame:
-    """Parses a file in kappa.out format from GPUMD and returns the content as a
-    data frame. More information concerning file format, content and units can be
-    found at https://gpumd.zheyongfan.org/index.php/The_kappa.out_output_file.
+    """Parses a file in ``kappa.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_kappa.out_output_file.
 
     Parameters
     ----------
     filename
         input file name
+
     """
     data = np.loadtxt(filename)
     tags = 'kx_in kx_out ky_in ky_out kz_tot'.split()
@@ -131,10 +134,12 @@ def read_kappa(filename: str) -> DataFrame:
     return df
 
 
-def read_kappas(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
-    """Parses all kappa.out files located in subdirectories of runpath and returns
-    them as a dictionary. The keys of the dictionary are the subdirectory names and
-    the values are data frames.
+def read_kappas(runpath: str,
+                verbose: bool = False) -> Dict[str, DataFrame]:
+    """Parses all ``kappa.out`` files located in subdirectories of
+    ``runpath`` and returns them as a dictionary. The keys of the
+    dictionary are the subdirectory names and the values are data
+    frames.
 
     Parameters
     ----------
@@ -142,6 +147,7 @@ def read_kappas(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
         path to main directory
     verbose
         if True print information while parsing
+
     """
     if verbose:
         print(f'Reading from {runpath}')
@@ -156,10 +162,12 @@ def read_kappas(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
     return kappas
 
 
-def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
-    """Parses a file in thermo.out format from GPUMD and returns the content as a
-    data frame. More information concerning file format, content and units can be
-    found at https://gpumd.zheyongfan.org/index.php/The_thermo.out_output_file.
+def read_thermo(filename: str,
+                natoms: int = 1) -> DataFrame:
+    """Parses a file in ``thermo.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_thermo.out_output_file.
 
     Parameters
     ----------
@@ -167,6 +175,7 @@ def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
         input file name
     natoms
         number of atoms; used to normalize energies
+
     """
     data = np.loadtxt(filename)
     if len(data[0]) == 9:
@@ -188,10 +197,12 @@ def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
     return df
 
 
-def read_thermos(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
-    """Parses all thermo.out files located in subdirectories of runpath and returns
-    them as a dictionary. The keys of the dictionary are the subdirectory names and
-    the values are data frames.
+def read_thermos(runpath: str,
+                 verbose: bool = False) -> Dict[str, DataFrame]:
+    """Parses all ``thermo.out`` files located in subdirectories of
+    ``runpath`` and returns them as a dictionary. The keys of the
+    dictionary are the subdirectory names and the values are data
+    frames.
 
     Parameters
     ----------
@@ -199,6 +210,7 @@ def read_thermos(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
         path to main directory
     verbose
         if True print information while parsing
+
     """
     if verbose:
         print(f'Reading from {runpath}')
@@ -213,12 +225,22 @@ def read_thermos(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
     return thermos
 
 
-def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: int = 1, config_filename: str = 'run.in') -> int:
-    """Parses the runs in the given run directory and compiles the information into
-    an entry of the database. The index of the entry is returned.
+def update_database(db_file: str,
+                    runpath: str,
+                    overwrite: bool = False,
+                    ndirs: int = 1,
+                    config_filename: str = 'run.in') -> int:
+    """Parses the runs in the given run directory and compiles the
+    information into an entry of the database. The index of the entry
+    is returned. It is assumed that there is a series of
+    subdirectories in ``runpath``, which each contain a ``kappa.out``
+    and a ``thermo.out`` file. The ``runpath`` should contain a
+    configuration file (``run.in`` or ``config``) and a structure file
+    (``xyz.in``).
 
-    The last part of the run directory name is used as a unique identifier. If an
-    entry with the name already exists it will be updated. If not a new row is added.
+    The last part of the run directory name is used as a unique
+    identifier. If an entry with the name already exists it will be
+    updated. If not a new row is added.
 
     Parameters
     ----------
@@ -233,6 +255,7 @@ def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: 
         number of directory levels that are used to generate the dirname field
     config_filename
         name of configuration; possible values: `run.in`, `config`
+
     """
     dirname = '/'.join(os.path.normpath(runpath).split('/')[-ndirs:])
 
@@ -292,14 +315,15 @@ def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: 
 
 
 def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[str, DataFrame]]:
-    """Parses a database entry and returns a tuple comprising the run settings,
-    the thermal conductivity data (from kappa.out files) and the thermodynamic
-    data (from thermo.out files).
+    """Parses a database entry and returns a tuple comprising the run
+    settings, the thermal conductivity data (from ``kappa.out`` files)
+    and the thermodynamic data (from ``thermo.out`` files).
 
     Parameters
     ----------
     row
         row from ASE database
+
     """
     kappas = {}
     for key, data in row.data['kappas'].items():

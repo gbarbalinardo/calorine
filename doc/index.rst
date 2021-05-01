@@ -1,7 +1,7 @@
 :program:`calorine`
 *******************
 
-:program:`calorine` is small Python module for managing GPUMD simulations.
+:program:`calorine` is a small Python module for managing :program:`GPUMD` simulations.
 
 .. toctree::
    :maxdepth: 2
