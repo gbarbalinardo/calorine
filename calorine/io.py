@@ -22,13 +22,56 @@ def read_settings(filename: str) -> dict:
     filename
         input file name
     """
-    mod = imp.load_source('mod', filename)
     settings = {}
-    for attr in dir(mod):
-        if attr.startswith('_'):
-            continue
-        settings[attr] = getattr(mod, attr)
+    if filename.endswith('config'):
+        mod = imp.load_source('mod', filename)
+        for attr in dir(mod):
+            if attr.startswith('_'):
+                continue
+            settings[attr] = getattr(mod, attr)
+    elif filename.endswith('run.in'):
+        with open(filename) as f:
+            for line in f.readlines():
+                flds = line.split()
+                if len(flds) == 0:
+                    continue
+                if flds[0] == 'compute_hnemd':
+                    settings['dump_hnemd'] = int(flds[1])
+                    settings['Fe_x'] = float(flds[2])
+                    settings['Fe_y'] = float(flds[3])
+                    settings['Fe_z'] = float(flds[4])
+                elif flds[0] == 'ensemble':
+                    settings['ensemble'] = flds[1]
+                    settings['temperature'] = float(flds[2])
+                    settings['temperature_final'] = float(flds[3])
+                    settings['thermostat_coupling'] = float(flds[4])
+                elif flds[0] == 'time_step':
+                    settings['time_step'] = float(flds[1])
+                elif flds[0] == 'dump_thermo':
+                    settings['dump_thermo'] = int(flds[1])
+                elif flds[0] == 'dump_position':
+                    settings['neighbor'] = int(flds[1])
+                elif flds[0] == 'neighbor':
+                    settings['dump_position'] = int(flds[1])
+                elif flds[0] == 'velocity':
+                    settings['velocity'] = float(flds[1])
+                elif flds[0] == 'run':
+                    settings['run'] = int(flds[1])
+                elif flds[0] == 'potential':
+                    settings[flds[0]] = ' '.join(flds[1:])
+                    potential_filename = flds[1]
+                    if 'fcp.txt' in potential_filename:
+                        try:
+                            with open(os.path.join(os.path.dirname(filename), potential_filename), 'r') as f:
+                                settings['fcp_order'] = int(f.readlines()[1].split()[0])
+                        except:
+                            pass
+                else:
+                    settings[flds[0]] = ' '.join(flds[1:])
+    else:
+        raise ValueError(f'Unknown configuration file format for {filename}')
     return settings
+
 
 
 def read_structure(filename: str) -> Atoms:
@@ -170,7 +213,7 @@ def read_thermos(runpath: str, verbose: bool = False) -> Dict[str, DataFrame]:
     return thermos
 
 
-def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: int = 2) -> int:
+def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: int = 1, config_filename: str = 'run.in') -> int:
     """Parses the runs in the given run directory and compiles the information into
     an entry of the database. The index of the entry is returned.
 
@@ -188,6 +231,8 @@ def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: 
         if False skip the entry
     ndirs
         number of directory levels that are used to generate the dirname field
+    config_filename
+        name of configuration; possible values: `run.in`, `config`
     """
     dirname = '/'.join(os.path.normpath(runpath).split('/')[-ndirs:])
 
@@ -202,7 +247,7 @@ def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: 
             return
 
     # compile information
-    settings = read_settings(os.path.join(runpath, 'config'))
+    settings = read_settings(os.path.join(runpath, config_filename))
     structure = read_structure(os.path.join(runpath, 'xyz.in'))
     structure.calc = SinglePointCalculator(structure)
     structure.calc.name = 'gpumd'
@@ -216,17 +261,17 @@ def update_database(db_file: str, runpath: str, overwrite: bool = False, ndirs: 
     data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
                        for key, df in thermos.items()}
 
+    # compile data that will be stored in fields
     hostname = socket.gethostname()
     username = getpass.getuser()
     information = {'dirname': dirname,
                    'hostname': hostname,
                    'username': username,
                    'data': data,
-                   'temperature': settings['temperature'],
-                   'Fe_x': settings['Fe_x'],
-                   'Fe_y': settings['Fe_y'],
-                   'Fe_z': settings['Fe_z'],
                    'n_runs': len(data['kappas'])}
+    for tag in ['temperature', 'Fe_x', 'Fe_y', 'Fe_z', 'fcp_order']:
+        if tag in settings:
+            information[tag] = settings[tag]
 
     # add to or update database
     with connect(db_file) as db:
