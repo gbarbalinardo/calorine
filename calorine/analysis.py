@@ -1,7 +1,7 @@
 from typing import Dict, List
 
 from matplotlib import pyplot as plt
-from mchammer.data_analysis import analyze_data
+from .data_analysis import analyze_data
 from pandas import DataFrame
 
 
