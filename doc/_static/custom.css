@@ -1,0 +1,12 @@
+.toggle .header {
+    display: block;
+    clear: both;
+}
+
+.toggle .header:after {
+    content: "Click to show ▶";
+}
+
+.toggle .header.open:after {
+    content: "Click to hide ▼";
+}

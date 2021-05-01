@@ -1,0 +1,17 @@
+image: registry.gitlab.com/materials-modeling/hiphive/ci:latest
+
+pages:
+  stage: deploy
+  tags:
+    - linux
+  script:
+    - mkdir -p public
+    - sphinx-build -W doc/ public/
+    - ls -l public/
+    - chmod go-rwX -R public/
+  artifacts:
+    expire_in: 2 days
+    paths:
+      - public
+  only:
+    - master
