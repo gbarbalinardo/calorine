@@ -25,7 +25,7 @@ def get_run_average(kappas: List[DataFrame],
     Parameters
     ----------
     kappas
-        list of dataframes with data read from kappa.out files
+        list of dataframes with data read from ``kappa.out`` files
     nequil
         number of data points to drop in the beginning to account for equilibration
     """
@@ -57,7 +57,7 @@ def plot_thermos_split(thermos: Dict[str, DataFrame],
     Parameters
     ----------
     thermos
-        dictionary with each entry containing a dataframe read from a thermo.out file
+        dictionary with each entry containing a dataframe read from a ``thermo.out`` file
     nsim_max
         maximum number columns (=runs) to show
     title
@@ -88,7 +88,7 @@ def plot_kappas_split(kappas: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a kappa.out file
+        dictionary with each entry containing a dataframe read from a ``kappa.out`` file
     nsim_max
         maximum number columns (=runs) to show
     title
@@ -118,7 +118,7 @@ def plot_thermos_with_average(thermos: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a thermo.out file
+        dictionary with each entry containing a dataframe read from a ``thermo.out`` file
     title
         title string (optional)
     """
@@ -153,7 +153,7 @@ def plot_kappas_with_average(kappas: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a kappa.out file
+        dictionary with each entry containing a dataframe read from a ``kappa.out`` file
     title
         title string (optional)
     """
@@ -189,7 +189,7 @@ def plot_kappas_distribution(kappas: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a kappa.out file
+        dictionary with each entry containing a dataframe read from a ``kappa.out`` file
     nequil
         number of steps to drop in the beginning of each trajectory to account for equilibration
     title
