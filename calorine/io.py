@@ -77,6 +77,8 @@ def read_settings(filename: str) -> dict:
 def read_structure(filename: str) -> Atoms:
     """Reads the structure from a file in ``xyz.in`` format from GPUMD and
     returns the structure as an ASE Atoms object.
+    See https://gpumd.zheyongfan.org/index.php/The_xyz.in_input_file
+    for a description of the file format.
 
     Parameters
     ----------
@@ -86,28 +88,57 @@ def read_structure(filename: str) -> Atoms:
     """
     structure = Atoms()
     velocities = []
-    with open(filename) as f:
-        natoms = int(np.fromstring(f.readline(), dtype=float, sep=' ')[0])
-        cell = np.fromstring(f.readline(), dtype=float, sep=' ')
-        structure.pbc = cell[:3].astype(int)
-        if len(cell) == 6:
-            cell = cell[3:]
-        elif len(cell) == 12:
-            cell = cell[3:].reshape((3, 3))
-        structure.set_cell(cell)
-        for i in range(natoms):
-            line = np.fromstring(f.readline(), dtype=float, sep=' ')
-            number = int(line[0])
-            position = line[1:4]
-            mass = line[4]
-            if len(line) == 7:
-                velocity = line[5:]
-                velocities.append(velocity)
-            number = np.argmin(np.abs(atomic_masses - mass))
-            atom = Atom(symbol=number, mass=mass, position=position)
-            structure.append(atom)
+    with open(filename, 'r') as f:
+
+        natoms = 0
+        for k, line in enumerate(f, start=1):
+
+            flds = np.fromstring(line, dtype=float, sep=' ')
+
+            if k == 1:
+                # 1st line:
+                # N M cutoff 0 has_velocity number_of_grouping_methods
+                # M = maximum number of neighbors
+                if len(flds) != 6:
+                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
+                natoms = flds[0].astype(int)
+                has_velocity = flds[4].astype(bool)
+
+            elif k == 2:    
+                # 2nd line:
+                structure.pbc = flds[:3].astype(int)
+                if len(flds) == 6:
+                    # Format A: pbc_x pbc_y pbc_z L_x L_y L_z
+                    cell = flds[3:]
+                elif len(flds) == 12:
+                    # Format B: pbc_a pbc_b pbc_c a_x a_y a_z b_x b_y b_z c_x c_y c_z
+                    cell = flds[3:].reshape((3, 3))
+                else:
+                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
+                structure.set_cell(cell)
+
+            else:
+                # remaining lines
+                # t0 x0 y0 z0 m0 [vx0] [vy0] [vz0] [group0_0] [group1_0] [group2_0]...
+                # t0: internal type
+                if len(flds) < 5:
+                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
+                position = flds[1:4]
+                mass = flds[4]
+                number = np.argmin(np.abs(atomic_masses - mass))
+                if len(flds) >= 8:
+                    velocity = flds[5:8]
+                    velocities.append(velocity)
+                atom = Atom(symbol=number, mass=mass, position=position)
+                structure.append(atom)
+
+    if len(structure) != natoms:
+        raise ValueError(f'The umber of atoms read ({len(structure)}) is inconsistent'
+                         f' with the expected number of atoms ({natoms}).')
+
     if velocities:
         structure.set_velocities(velocities)
+
     return structure
 
 
