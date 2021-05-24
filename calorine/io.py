@@ -40,11 +40,30 @@ def read_settings(filename: str) -> dict:
                     settings['Fe_x'] = float(flds[2])
                     settings['Fe_y'] = float(flds[3])
                     settings['Fe_z'] = float(flds[4])
+                elif flds[0] == 'compute_hac':
+                    settings['sampling_interval'] = int(flds[1])
+                    settings['correlation_steps'] = int(flds[2])
+                    settings['output_interval'] = int(flds[3])
                 elif flds[0] == 'ensemble':
                     settings['ensemble'] = flds[1]
-                    settings['temperature'] = float(flds[2])
-                    settings['temperature_final'] = float(flds[3])
-                    settings['thermostat_coupling'] = float(flds[4])
+                    if settings['ensemble'].startswith('nvt'):
+                        settings['temperature'] = float(flds[2])
+                        settings['temperature_final'] = float(flds[3])
+                        settings['thermostat_coupling'] = float(flds[4])
+                    elif settings['ensemble'].startswith('npt'):
+                        settings['temperature'] = float(flds[2])
+                        settings['temperature_final'] = float(flds[3])
+                        settings['thermostat_coupling'] = float(flds[4])
+                        settings['pressure_x'] = float(flds[5])
+                        settings['pressure_y'] = float(flds[6])
+                        settings['pressure_z'] = float(flds[7])
+                        settings['pressure_coupling'] = float(flds[8])
+                    elif settings['ensemble'].startswith('heat'):
+                        settings['temperature'] = float(flds[2])
+                        settings['thermostat_coupling'] = float(flds[3])
+                        settings['delta_temperature'] = float(flds[4])
+                        settings['label_source'] = flds[5]
+                        settings['label_sink'] = flds[6]
                 elif flds[0] == 'time_step':
                     settings['time_step'] = float(flds[1])
                 elif flds[0] == 'dump_thermo':
@@ -102,9 +121,8 @@ def read_structure(filename: str) -> Atoms:
                 if len(flds) != 6:
                     raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
                 natoms = flds[0].astype(int)
-                has_velocity = flds[4].astype(bool)
 
-            elif k == 2:    
+            elif k == 2:
                 # 2nd line:
                 structure.pbc = flds[:3].astype(int)
                 if len(flds) == 6:
@@ -193,6 +211,64 @@ def read_kappas(runpath: str,
     return kappas
 
 
+def read_hac(filename: str) -> DataFrame:
+    """Parses a file in ``hac.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_hac.out_output_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    data = np.loadtxt(filename)
+    tags = 'time'
+    tags += ' jin_jtot_x jout_jtot_x jin_jtot_y jout_jtot_y jtot_jtot_z'
+    tags += ' kx_in kx_out ky_in ky_out kz_tot'
+    tags = tags.split()
+    if len(data[0]) != len(tags):
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected {len(tags)} columns.')
+    df = DataFrame(data=data, columns=tags)
+    df['kx_tot'] = df.kx_in + df.kx_out
+    df['ky_tot'] = df.ky_in + df.ky_out
+    # remove columns with less relevant data to save space
+    for col in df:
+        if 'jtot' in col or '_in' in col:
+            del df[col]
+    return df
+
+
+def read_hacs(runpath: str,
+              verbose: bool = False) -> Dict[str, DataFrame]:
+    """Parses all ``hac.out`` files located in subdirectories of
+    ``runpath`` and returns them as a dictionary. The keys of the
+    dictionary are the subdirectory names and the values are data
+    frames.
+
+    Parameters
+    ----------
+    runpath
+        path to main directory
+    verbose
+        if True print information while parsing
+
+    """
+    if verbose:
+        print(f'Reading from {runpath}')
+    hacs = {}
+    for fname in sorted(glob(os.path.join(runpath, '*/hac.out'))):
+        tag = os.path.dirname(fname).split('/')[-1]
+        if verbose:
+            print(fname, tag)
+        hacs[tag] = read_hac(fname)
+    if verbose:
+        print(f'Read {len(hacs)} hac data sets.')
+    return hacs
+
+
 def read_thermo(filename: str,
                 natoms: int = 1) -> DataFrame:
     """Parses a file in ``thermo.out`` format from GPUMD and returns the
@@ -265,9 +341,9 @@ def update_database(db_file: str,
     information into an entry of the database. The index of the entry
     is returned. It is assumed that there is a series of
     subdirectories in ``runpath``, which each contain a ``kappa.out``
-    and a ``thermo.out`` file. The ``runpath`` should contain a
-    configuration file (``run.in`` or ``config``) and a structure file
-    (``xyz.in``).
+    or ``hac.out`` and a ``thermo.out`` file. The ``runpath`` should
+    contain a configuration file (``run.in`` or ``config``) and a
+    structure file (``xyz.in``).
 
     The last part of the run directory name is used as a unique
     identifier. If an entry with the name already exists it will be
@@ -309,11 +385,17 @@ def update_database(db_file: str,
 
     data = {}
     kappas = read_kappas(runpath)
-    data['kappas'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
-                      for key, df in kappas.items()}
+    if len(kappas):
+        data['kappas'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+                          for key, df in kappas.items()}
+    hacs = read_hacs(runpath)
+    if len(hacs):
+        data['hacs'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+                        for key, df in hacs.items()}
     thermos = read_thermos(runpath)
-    data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
-                       for key, df in thermos.items()}
+    if len(thermos):
+        data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+                           for key, df in thermos.items()}
 
     # compile data that will be stored in fields
     hostname = socket.gethostname()
@@ -322,7 +404,7 @@ def update_database(db_file: str,
                    'hostname': hostname,
                    'username': username,
                    'data': data,
-                   'n_runs': len(data['kappas'])}
+                   'n_runs': len(data['thermos'])}
     for tag in ['temperature', 'Fe_x', 'Fe_y', 'Fe_z', 'fcp_order']:
         if tag in settings:
             information[tag] = settings[tag]
@@ -347,8 +429,8 @@ def update_database(db_file: str,
 
 def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[str, DataFrame]]:
     """Parses a database entry and returns a tuple comprising the run
-    settings, the thermal conductivity data (from ``kappa.out`` files)
-    and the thermodynamic data (from ``thermo.out`` files).
+    settings, the thermal conductivity data (from ``kappa.out`` or
+    ``hac.out`` files) and the thermodynamic data (from ``thermo.out`` files).
 
     Parameters
     ----------
@@ -356,10 +438,14 @@ def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[
         row from ASE database
 
     """
-    kappas = {}
-    for key, data in row.data['kappas'].items():
-        kappas[key] = DataFrame.from_dict(data)
     thermos = {}
     for key, data in row.data['thermos'].items():
         thermos[key] = DataFrame.from_dict(data)
-    return row.calculator_parameters, kappas, thermos
+        kp_data = {}
+    if 'kappas' in row.data:
+        for key, data in row.data['kappas'].items():
+            kp_data[key] = DataFrame.from_dict(data)
+    elif 'hacs' in row.data:
+        for key, data in row.data['hacs'].items():
+            kp_data[key] = DataFrame.from_dict(data)
+    return row.calculator_parameters, kp_data, thermos
