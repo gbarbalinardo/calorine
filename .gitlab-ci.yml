@@ -8,6 +8,13 @@ style_check:
     - flake8 calorine/
   allow_failure: True
 
+include:
+  - template: Code-Quality.gitlab-ci.yml
+
+code_quality:
+  artifacts:
+    paths: [gl-code-quality-report.json]
+
 pages:
   stage: deploy
   tags:
