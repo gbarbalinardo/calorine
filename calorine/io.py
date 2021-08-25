@@ -82,7 +82,8 @@ def read_settings(filename: str) -> dict:
                     if 'fcp.txt' in potential_filename:
                         try:
                             with open(os.path.join(os.path.dirname(filename),
-                                                   potential_filename), 'r') as f:
+                                                   os.path.basename(potential_filename)),
+                                      'r') as f:
                                 settings['fcp_order'] = int(f.readlines()[1].split()[0])
                         except IOError:
                             pass
