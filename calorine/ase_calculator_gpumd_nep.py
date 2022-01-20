@@ -170,6 +170,7 @@ class GPUMD_NEP(FileIOCalculator):
             # Read last frame
             last_snap = ase_read(os.path.join(self._directory, 'movie.xyz'),
                                  format='extxyz', index=-1)
+            self.atoms = self.atoms.copy()  # To leave original atoms unchanged
             self.atoms.set_positions(last_snap.get_positions())
             self._read_potential_energy_and_stresses()
             self._read_forces()
