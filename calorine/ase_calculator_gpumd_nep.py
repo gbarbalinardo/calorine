@@ -1,4 +1,7 @@
 import os
+import tempfile
+import shutil
+import warnings
 from collections.abc import Iterable
 
 import numpy as np
@@ -10,7 +13,7 @@ from ase.io import read as ase_read
 
 
 class GPUMD_NEP(FileIOCalculator):
-    command = 'gpumd < PREFIX.txt > /dev/null'
+    command = 'gpumd < PREFIX.txt'
     implemented_properties = ['energy', 'forces', 'stress']
 
     # We use list of tuples to define parameters for
@@ -29,8 +32,8 @@ class GPUMD_NEP(FileIOCalculator):
 
     def __init__(self, potential_filename,
                  maximum_neighbors=None,
+                 directory=None,
                  cutoff=None,
-                 directory='.',
                  label='gpumd_nep',
                  atoms=None,
                  command=command,
@@ -41,13 +44,19 @@ class GPUMD_NEP(FileIOCalculator):
         ----------
         potential_filename : str
             Path to nep.txt potential
+        directory : str
+            Directory to run GPUMD in. If None, a temporary directory
+            will be created and removed once the calculations are finished.
+            If specified, the directory will not be deleted. In the latter
+            case, it is advisable to do no more than one calculation with
+            this calculator (unless you know exactly what you are doing).
         maximum_neighbors: int
             Maximum number of neighbors any atom can ever have.
+            If None, the code will try to come up with a reasonable
+            estimate. 1024 is always safe.
         cutoff: float
             Initial cutoff distance used for building the neighbor list.
             Defaults to force cutoff + 1 Angstrom
-        directory : str
-            Directory to run GPUMD in
         label : str
             Label for this calculator
         atoms : Atoms
@@ -59,7 +68,27 @@ class GPUMD_NEP(FileIOCalculator):
             Filename (excluding file ending) for run script.
             Default: `to_run`
         """
-        FileIOCalculator.__init__(self, directory=directory, label=label,
+        # Determine run command
+        # Determine whether to save stdout or not
+        if directory is None and '>' not in command:
+            # No need to save stdout if we run in temporary directory 
+            command += '> /dev/null'
+        elif '>' not in self.command:
+            command += '> stdout'
+        self.command = command
+
+        self.potential_filename = potential_filename
+
+        # Determine directory to run in
+        self._use_temporary_directory = directory is None
+        self._directory = directory
+        if self._use_temporary_directory:
+            self._make_new_tmp_directory()
+        else:
+            self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
+                                                   self._directory)
+
+        FileIOCalculator.__init__(self, directory=self._directory, label=label,
                                   atoms=atoms)
 
         # If the potential file is missing we should abort immediately
@@ -67,10 +96,6 @@ class GPUMD_NEP(FileIOCalculator):
         # (otherwise the code would fail without telling what is wrong).
         if not os.path.exists(potential_filename):
             raise FileNotFoundError(f'{potential_filename} does not exist.')
-
-        # Use path to potential relative to the run directory
-        self.potential_filename = os.path.relpath(
-            os.path.abspath(potential_filename), start=self.directory)
 
         # Read species from nep.txt
         with open(potential_filename, 'r') as f:
@@ -100,11 +125,62 @@ class GPUMD_NEP(FileIOCalculator):
 
         self.prefix = prefix
 
+    def run_custom_md(self, parameters, update_atoms=False):
+        """
+        Run a custom MD simulation.
+
+        Parameters
+        ----------
+        parameters : List[Tuple[str, float]]
+            Parameters to be specified in the run.in file.
+            The potential keyword is set automatically, all other
+            keywords need to be set via this argument.
+
+            Example: [('dump_thermo', 1000),
+                      ('dump_position', 1000),
+                      ('velocity', 300),
+                      ('time_step', 1),
+                      ('ensemble', ['nvt_ber', 300, 300, 100]),
+                      ('neighbor', 1),
+                      ('run', 100000)]
+
+        update_atoms : bool
+            If True, update the atoms object with the final configuration,
+            energy, and forces.
+            Default: False
+        """
+        if self._use_temporary_directory:
+            self._make_new_tmp_directory()
+
+        if self._use_temporary_directory and not update_atoms:
+            raise ValueError('Refusing to run in temporary directory '
+                             'and not updating atoms; all results will be gone.')
+
+        # Write files and run
+        FileIOCalculator.write_input(self, self.atoms)
+        self._write_runfile(parameters)
+        self._write_jobfile()
+        write(filename=os.path.join(self._directory, 'xyz.in'),
+              atoms=self.atoms,
+              maximum_neighbors=self.maximum_neighbors,
+              cutoff=self.cutoff)
+        self.execute()
+
+        if update_atoms:
+            # Read last frame
+            last_snap = ase_read(os.path.join(self._directory, 'movie.xyz'),
+                                 format='extxyz', index=-1)
+            self.atoms.set_positions(last_snap.get_positions())
+            self._read_potential_energy_and_stresses()
+            self._read_forces()
+
+        if self._use_temporary_directory:
+            self._clean()
+
     def relax(self,
               force_tolerance=1e-6,
               max_number_of_steps=10000,
-              update_atoms=True,
-              keep_files=True):
+              update_atoms=True):
         """
         Run a relaxation with fixed cell size and shape,
         using steepest descent as implemented in GPUMD.
@@ -122,49 +198,25 @@ class GPUMD_NEP(FileIOCalculator):
             Update atoms object with relaxed positions, forces
             and energies.
             Default: True
-        keep_files : bool
-            If False, all files generated by GPUMD will be deleted
-            once the relaxation has finished.
-            Default: True
         """
-        if not update_atoms and not keep_files:
-            raise ValueError('Refusing to run when told not to keep files '
-                             'and not update atoms; all results will be gone.')
-        self._clean()
-        FileIOCalculator.write_input(self, self.atoms)
-        write(filename=os.path.join(self.directory, 'xyz.in'),
-              atoms=self.atoms,
-              maximum_neighbors=self.maximum_neighbors,
-              cutoff=self.cutoff)  # TODO: Review these parameters
-
-        # We run single point calculation before and after minimization
-        # to be able to track change in positions and energies.
-        self._write_runfile([*self.single_point_parameters,
-                             ('minimize', ['sd', force_tolerance, max_number_of_steps]),
-                             *self.single_point_parameters])
-        self._write_jobfile()
-        self.execute()
-
-        if update_atoms:
-            # Read last frame
-            last_snap = ase_read(os.path.join(self.directory, 'movie.xyz'),
-                                 format='extxyz', index=-1)
-            self.atoms.set_positions(last_snap.get_positions())
-            self._read_potential_energy_and_stresses()
-            self._read_forces()
-
-        if not keep_files:
-            self._clean()
+        parameters = [*self.single_point_parameters,
+                      ('minimize', ['sd', force_tolerance, max_number_of_steps]),
+                      *self.single_point_parameters]
+        self.run_custom_md(parameters=parameters, update_atoms=update_atoms)
 
     def write_input(self, atoms, properties=None, system_changes=None):
-        self._clean()
+        """
+        Write the input files necessary for a single-point calculation.
+        """
+        if self._use_temporary_directory:
+            self._make_new_tmp_directory()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
-        write(filename=os.path.join(self.directory, 'xyz.in'),
-              atoms=atoms,
-              maximum_neighbors=self.maximum_neighbors,
-              cutoff=self.cutoff)  # TODO: Review these parameters
         self._write_single_point_calculation_runfile()
         self._write_jobfile()
+        write(filename=os.path.join(self._directory, 'xyz.in'),
+              atoms=atoms,
+              maximum_neighbors=self.maximum_neighbors,
+              cutoff=self.cutoff)
 
     def _write_single_point_calculation_runfile(self):
         """Single point calculations can be done by performing a one-step
@@ -182,10 +234,13 @@ class GPUMD_NEP(FileIOCalculator):
             (see GPUMD documentation for a complete list).
             Values can be either floats, integers, or lists/tuples.
         """
-        with open(os.path.join(self.directory, 'run.in'), 'w') as f:
+        if len(os.listdir(self._directory)) > 0:
+                warnings.warn(f'{self._directory} is not empty.')
+
+        with open(os.path.join(self._directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced
             if 'potential' not in [keyval[0] for keyval in parameters]:
-                f.write(f'potential {self.potential_filename} ')
+                f.write(f'potential {self._potential_path} ')
                 for i in range(len(self.species)):
                     f.write(f'{i} ')
                 f.write('\n')
@@ -202,14 +257,14 @@ class GPUMD_NEP(FileIOCalculator):
     def _write_jobfile(self):
         """Writes the file needed to start GPUMD
         (number of directories and paths)."""
-        filename = os.path.join(self.directory, self.prefix + '.txt')
+        filename = os.path.join(self._directory, self.prefix + '.txt')
         with open(filename, 'w') as f:
             f.write('1\n')  # Number of jobs
             f.write('.')
 
     def _read_potential_energy_and_stresses(self):
         """Reads potential energy (third column of last line in thermo.out) and stresses."""
-        data = np.loadtxt(os.path.join(self.directory, 'thermo.out'))
+        data = np.loadtxt(os.path.join(self._directory, 'thermo.out'))
         if len(data.shape) == 1:
             line = data
         else:
@@ -223,20 +278,35 @@ class GPUMD_NEP(FileIOCalculator):
 
     def _read_forces(self):
         """Reads forces (the last snapshot in force.out) in eV/A"""
-        data = np.loadtxt(os.path.join(self.directory, 'force.out'))
+        data = np.loadtxt(os.path.join(self._directory, 'force.out'))
         self.results['forces'] = data[-len(self.atoms):, :]
 
     def read_results(self):
+        """
+        Read results from last step of MD calculation.
+        """
         self._read_potential_energy_and_stresses()
         self._read_forces()
-        self._clean()
+        if self._use_temporary_directory:
+            self._clean()
 
     def _clean(self):
-        for fname in ['run.in', 'thermo.out', 'to_run.txt', 'xyz.in', 'force.out']:
-            try:
-                os.remove(f'{self.directory}/{fname}')
-            except FileNotFoundError:
-                pass
+        """
+        Remove directory with calculations.
+        """
+        shutil.rmtree(self._directory)
+
+    def _make_new_tmp_directory(self):
+        """
+        Create a new temporary directory.
+        """
+        # We do not need to create a new temporary directory
+        # if the current one is empty
+        if self._directory is None or \
+           (os.path.isdir(self._directory) and len(os.listdir(self._directory)) > 0):
+            self._directory = tempfile.mkdtemp()
+        self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
+                                               self._directory)
 
     def set_atoms(self, atoms):
         """
@@ -246,7 +316,22 @@ class GPUMD_NEP(FileIOCalculator):
         self._check_cutoff_versus_cell_vector(atoms)
         self.atoms = atoms
 
+    def set_directory(self, directory):
+        """
+        Set path to a new directory. This makes it possible to run
+        several calculations with the same calculator while saving
+        all results
+        """
+        self._directory = directory
+        self._use_temporary_directory = False
+        self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
+                                               self._directory)
+
     def _check_cutoff_versus_cell_vector(self, atoms):
+        """
+        Check whether the atoms object is large enough given
+        the range of forces in the model.
+        """
         shortest_cell_vector = min([np.linalg.norm(a) for a in atoms.cell])
         if max(self.model_cutoffs) > shortest_cell_vector / 2:
             raise ValueError('Need to use Atoms object with L/2 > force cutoff, where '
