@@ -4,17 +4,35 @@ from collections.abc import Iterable
 import numpy as np
 
 from ase.calculators.calculator import FileIOCalculator
-from ase.io import read, write
 from ase.units import GPa
+from .ase_io_gpumd_nep import read, write
 
 
-class GPUMD(FileIOCalculator):
+class GPUMD_NEP(FileIOCalculator):
     command = 'gpumd < PREFIX.txt > /dev/null'
     implemented_properties = ['energy', 'forces', 'stress']
 
-    def __init__(self, potential_filename, species=None,
-                 maximum_neighbors=None, cutoff=8,
-                 directory='.', label='gpumd', atoms=None, command=command,
+    # We use list of tuples to define parameters for
+    # MD simulations. Looks like a dictionary, but sometimes
+    # we want to repeat the same keyword.
+    single_point_parameters = [('dump_thermo', 1),
+                               ('dump_force', 1),
+                               ('dump_position', 1),
+                               ('velocity', 1e-24),
+                               ('time_step', 1e-6),  # 1 zeptosecond
+                               # for some reason NVE does not yield stresses for some
+                               # configurations, so we do NVT
+                               ('ensemble', ['nvt_lan', 1e-24, 1e-24, 1000]),
+                               ('neighbor', 1),
+                               ('run', 1)]
+
+    def __init__(self, potential_filename,
+                 maximum_neighbors=None,
+                 cutoff=8,
+                 directory='.',
+                 label='gpumd_nep',
+                 atoms=None,
+                 command=command,
                  prefix='to_run'):
         """ASE interface to GPUMD.
 
@@ -34,7 +52,7 @@ class GPUMD(FileIOCalculator):
 
         # If the potential file is missing we should abort immediately
         # such that we can provide a more clear error message
-        # (otherwise the code would fail without telling what is wrong). 
+        # (otherwise the code would fail without telling what is wrong).
         if not os.path.exists(potential_filename):
             raise FileNotFoundError(f'{potential_filename} does not exist.')
 
@@ -42,16 +60,37 @@ class GPUMD(FileIOCalculator):
         self.potential_filename = os.path.relpath(
             os.path.abspath(potential_filename), start=self.directory)
 
-        self.species = species
+        # Read species from nep.txt
+        with open(potential_filename, 'r') as f:
+            for line in f:
+                self.species = line.split()[2:]
+                break
+
         self.maximum_neighbors = maximum_neighbors
         self.cutoff = cutoff
         self.prefix = prefix
 
+    def relax(self, force_tolerance=1e-6, max_number_of_steps=10000):
+        self._clean()
+        FileIOCalculator.write_input(self, self.atoms)
+        write(filename=os.path.join(self.directory, 'xyz.in'),
+              atoms=self.atoms,
+              maximum_neighbors=self.maximum_neighbors,
+              cutoff=self.cutoff)  # TODO: Review these parameters
+
+        # We run single point calculation before and after minimization
+        # to be able to track change in positions and energies.
+        self._write_runfile([*self.single_point_parameters,
+                             ('minimize', ['sd', force_tolerance, max_number_of_steps]),
+                             *self.single_point_parameters])
+        self._write_jobfile()
+        self.execute()
+
     def write_input(self, atoms, properties=None, system_changes=None):
         self._clean()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
-        write(os.path.join(self.directory, 'xyz.in'), atoms, format='gpumd',
-              species=self.species,
+        write(filename=os.path.join(self.directory, 'xyz.in'),
+              atoms=atoms,
               maximum_neighbors=self.maximum_neighbors,
               cutoff=self.cutoff)  # TODO: Review these parameters
         self._write_single_point_calculation_runfile()
@@ -61,13 +100,7 @@ class GPUMD(FileIOCalculator):
         """Single point calculations can be done by performing a one-step
         molecular dynamics simulation in GPUMD. This function writes the
         corresponding input file."""
-        parameters = dict(dump_thermo=1,
-                          dump_force=1,
-                          velocity=1e-24, # 1 microkelvin
-                          time_step=1e-6, # 1 zeptosecond
-                          ensemble=['nvt_lan', 1e-24, 1e-24, 1000],  # for some reason NVE does not yield stresses for some configurations
-                          run=1)
-        self._write_runfile(parameters=parameters)
+        self._write_runfile(parameters=self.single_point_parameters)
 
     def _write_runfile(self, parameters):
         """Write run.in file to define input parameters for MD simulation.
@@ -81,13 +114,13 @@ class GPUMD(FileIOCalculator):
         """
         with open(os.path.join(self.directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced
-            if 'potential' not in parameters:
+            if 'potential' not in [keyval[0] for keyval in parameters]:
                 f.write(f'potential {self.potential_filename} ')
                 for i in range(len(self.species)):
                     f.write(f'{i} ')
                 f.write('\n')
             # Write all keywords with parameter(s)
-            for key, val in parameters.items():
+            for key, val in parameters:
                 f.write(f'{key} ')
                 if isinstance(val, Iterable):
                     for v in val:
@@ -134,3 +167,10 @@ class GPUMD(FileIOCalculator):
                 os.remove(f'{self.directory}/{fname}')
             except FileNotFoundError:
                 pass
+
+    def set_atoms(self, atoms):
+        """
+        Set Atoms object.
+        Used also when attaching calculator to Atoms object.
+        """
+        self.atoms = atoms
