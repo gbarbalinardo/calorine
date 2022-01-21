@@ -125,7 +125,7 @@ class GPUMD_NEP(FileIOCalculator):
 
         self.prefix = prefix
 
-    def run_custom_md(self, parameters, update_atoms=False):
+    def run_custom_md(self, parameters, return_last_atoms=False):
         """
         Run a custom MD simulation.
 
@@ -144,17 +144,20 @@ class GPUMD_NEP(FileIOCalculator):
                       ('neighbor', 1),
                       ('run', 100000)]
 
-        update_atoms : bool
-            If True, update the atoms object with the final configuration,
-            energy, and forces.
+        return_last_atoms : Atoms
+            If True, the last saved snapshot will be returned.
             Default: False
+
+        Returns
+        -------
+        The last snapshot (if return_last_atoms = True)
         """
         if self._use_temporary_directory:
             self._make_new_tmp_directory()
 
-        if self._use_temporary_directory and not update_atoms:
+        if self._use_temporary_directory and not return_last_atoms:
             raise ValueError('Refusing to run in temporary directory '
-                             'and not updating atoms; all results will be gone.')
+                             'and not returning atoms; all results will be gone.')
 
         # Write files and run
         FileIOCalculator.write_input(self, self.atoms)
@@ -166,22 +169,22 @@ class GPUMD_NEP(FileIOCalculator):
               cutoff=self.cutoff)
         self.execute()
 
-        if update_atoms:
-            # Read last frame
-            last_snap = ase_read(os.path.join(self._directory, 'movie.xyz'),
-                                 format='extxyz', index=-1)
-            self.atoms = self.atoms.copy()  # To leave original atoms unchanged
-            self.atoms.set_positions(last_snap.get_positions())
-            self._read_potential_energy_and_stresses()
-            self._read_forces()
+        # Extract last snapshot if needed
+        if return_last_atoms:
+            last_atoms = ase_read(os.path.join(self._directory, 'movie.xyz'),
+                                  format='extxyz', index=-1)
 
         if self._use_temporary_directory:
             self._clean()
 
+        if return_last_atoms:
+            return last_atoms
+        else:
+            return None
+
     def relax(self,
               force_tolerance=1e-6,
-              max_number_of_steps=10000,
-              update_atoms=True):
+              max_number_of_steps=10000):
         """
         Run a relaxation with fixed cell size and shape,
         using steepest descent as implemented in GPUMD.
@@ -195,15 +198,15 @@ class GPUMD_NEP(FileIOCalculator):
             The maximum number of steps run before quitting
             even if force tolerance is not reached.
             Default: 10,000
-        update_atoms : bool
-            Update atoms object with relaxed positions, forces
-            and energies.
-            Default: True
+
+        Returns
+        -------
+        The relaxed structure object.
         """
         parameters = [*self.single_point_parameters,
                       ('minimize', ['sd', force_tolerance, max_number_of_steps]),
                       *self.single_point_parameters]
-        self.run_custom_md(parameters=parameters, update_atoms=update_atoms)
+        return self.run_custom_md(parameters=parameters, return_last_atoms=True)
 
     def write_input(self, atoms, properties=None, system_changes=None):
         """
@@ -263,24 +266,44 @@ class GPUMD_NEP(FileIOCalculator):
             f.write('1\n')  # Number of jobs
             f.write('.')
 
-    def _read_potential_energy_and_stresses(self):
-        """Reads potential energy (third column of last line in thermo.out) and stresses."""
+    def get_potential_energy_and_stresses_from_file(self):
+        """
+        Extract potential energy (third column of last line in thermo.out) and stresses
+        from thermo.out
+        """
         data = np.loadtxt(os.path.join(self._directory, 'thermo.out'))
         if len(data.shape) == 1:
             line = data
         else:
             line = data[-1, :]
-        self.results['energy'] = line[2]
+
+        # Energy
+        energy = line[2]
+
+        # Stress
         stress = [v for v in line[3:6]]
         stress.extend([0, 0, 0])  # no off-diagonal stress components from GPUMD atm
-        self.results['stress'] = -GPa * np.array(stress)
-        if np.any(np.isnan(stress)) or np.isnan(self.results['energy']):
+        stress = -GPa * np.array(stress)
+
+        if np.any(np.isnan(stress)) or np.isnan(energy):
             raise ValueError(f'Failed to extract energy and/or stresses:\n {line}')
+        return energy, stress
+    
+    def _read_potential_energy_and_stresses(self):
+        """Reads potential energy and stresses."""
+        self.results['energy'], self.results['stress'] = \
+            self.get_potential_energy_and_stresses_from_file()
+
+    def get_forces_from_file(self):
+        """
+        Extract forces (in eV/A) from last snapshot in force.out
+        """
+        data = np.loadtxt(os.path.join(self._directory, 'force.out'))
+        return data[-len(self.atoms):, :]
 
     def _read_forces(self):
         """Reads forces (the last snapshot in force.out) in eV/A"""
-        data = np.loadtxt(os.path.join(self._directory, 'force.out'))
-        self.results['forces'] = data[-len(self.atoms):, :]
+        self.results['forces'] = self.get_forces_from_file()
 
     def read_results(self):
         """
