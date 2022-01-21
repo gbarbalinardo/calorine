@@ -88,8 +88,3 @@ def convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=False, inc
 
     fobj.close()
     print(f'Converted trajectory of length {snapshot_index}')
-
-
-dirname = '/home/erik/Dropbox/cubic_size6_T100'
-traj_fname = 'test.traj'
-convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True, include_forces=True)
