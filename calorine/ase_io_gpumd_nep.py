@@ -50,11 +50,11 @@ def write_gpumd(fd, atoms, maximum_neighbors=None, cutoff=None,
     """
 
     # Check velocties parameter
-    if atoms.get_velocities() is None:
+    velocities = atoms.get_velocities()
+    if velocities is None or np.max(np.abs(velocities)) < 1e-6:
         has_velocity = 0
     else:
         has_velocity = 1
-        velocities = atoms.get_velocities()
 
     # Check groupings parameter
     if groupings is None:
