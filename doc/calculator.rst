@@ -8,6 +8,6 @@ Module
 ------
 
 .. automodule:: calorine.ase_calculator
-   :ignore-module-all:
+   :members:
 
 .. currentmodule:: calorine.ase_calculator

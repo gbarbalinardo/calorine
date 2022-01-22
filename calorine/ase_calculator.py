@@ -5,13 +5,51 @@ import warnings
 from collections.abc import Iterable
 
 import numpy as np
+from ase import Atoms
 from ase.calculators.calculator import FileIOCalculator
-from ase.units import GPa
 from ase.io import read as ase_read
+from ase.units import GPa
 from .io import write_xyz
 
 
 class GPUMD_NEP(FileIOCalculator):
+    """This class provides an ASE calculator for GPUMD.
+
+    Parameters
+    ----------
+    potential_filename : str
+        Path to nep.txt potential
+    directory : str
+        Directory to run GPUMD in. If None, a temporary directory
+        will be created and removed once the calculations are finished.
+        If specified, the directory will not be deleted. In the latter
+        case, it is advisable to do no more than one calculation with
+        this calculator (unless you know exactly what you are doing).
+    maximum_neighbors: int
+        Maximum number of neighbors any atom can ever have.
+        If None, the code will try to come up with a reasonable
+        estimate. 1024 is always safe.
+    cutoff: float
+        Initial cutoff distance used for building the neighbor list.
+        Defaults to force cutoff + 1 Angstrom
+    label : str
+        Label for this calculator
+    atoms : Atoms
+        atoms to attach this calculator to
+    command : str
+        Command to run GPUMD with.
+        Default: `gpumd < {prefix}.txt > /dev/null`
+    prefix
+        Filename (excluding file ending) for run script.
+        Default: `to_run`
+
+    Example
+    -------
+
+    >>> GPUMD_NEP('nep.txt')
+    >>> GPUMD_NEP.get_potential_energy()
+    """
+
     command = 'gpumd < PREFIX.txt'
     implemented_properties = ['energy', 'forces', 'stress']
 
@@ -29,44 +67,16 @@ class GPUMD_NEP(FileIOCalculator):
                                ('neighbor', 1),
                                ('run', 1)]
 
-    def __init__(self, potential_filename,
-                 maximum_neighbors=None,
-                 directory=None,
-                 cutoff=None,
-                 label='gpumd_nep',
-                 atoms=None,
-                 command=command,
-                 prefix='to_run'):
-        """ASE interface to GPUMD.
+    def __init__(self,
+                 potential_filename: str,
+                 maximum_neighbors: int = None,
+                 directory: str = None,
+                 cutoff: float = None,
+                 label: str = 'gpumd_nep',
+                 atoms: Atoms = None,
+                 command: str = command,
+                 prefix: str = 'to_run'):
 
-        Parameters
-        ----------
-        potential_filename : str
-            Path to nep.txt potential
-        directory : str
-            Directory to run GPUMD in. If None, a temporary directory
-            will be created and removed once the calculations are finished.
-            If specified, the directory will not be deleted. In the latter
-            case, it is advisable to do no more than one calculation with
-            this calculator (unless you know exactly what you are doing).
-        maximum_neighbors: int
-            Maximum number of neighbors any atom can ever have.
-            If None, the code will try to come up with a reasonable
-            estimate. 1024 is always safe.
-        cutoff: float
-            Initial cutoff distance used for building the neighbor list.
-            Defaults to force cutoff + 1 Angstrom
-        label : str
-            Label for this calculator
-        atoms : Atoms
-            atoms to attach this calculator to
-        command : str
-            Command to run GPUMD with.
-            Default: `gpumd < {prefix}.txt > /dev/null`
-        prefix
-            Filename (excluding file ending) for run script.
-            Default: `to_run`
-        """
         # Determine run command
         # Determine whether to save stdout or not
         if directory is None and '>' not in command:
@@ -84,8 +94,8 @@ class GPUMD_NEP(FileIOCalculator):
         if self._use_temporary_directory:
             self._make_new_tmp_directory()
         else:
-            self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
-                                                   self._directory)
+            self._potential_path = os.path.relpath(
+                os.path.abspath(self.potential_filename), self._directory)
 
         FileIOCalculator.__init__(self, directory=self._directory, label=label,
                                   atoms=atoms)

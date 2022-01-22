@@ -584,11 +584,9 @@ def convert_gpumd_run_to_traj(dirname: str,
 
     Example
     -------
-    ```
-    dirname = 'gpumd-run'
-    traj_fname = 'traj_T100.traj'
-    convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
-    ```
+    >>> dirname = 'gpumd-run'
+    >>> traj_fname = 'traj_T100.traj'
+    >>> convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
     """
 
     # setup trajectory file
