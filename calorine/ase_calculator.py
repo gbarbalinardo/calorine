@@ -5,11 +5,10 @@ import warnings
 from collections.abc import Iterable
 
 import numpy as np
-
 from ase.calculators.calculator import FileIOCalculator
 from ase.units import GPa
-from .ase_io_gpumd_nep import read, write
 from ase.io import read as ase_read
+from .io import write_xyz
 
 
 class GPUMD_NEP(FileIOCalculator):
@@ -71,7 +70,7 @@ class GPUMD_NEP(FileIOCalculator):
         # Determine run command
         # Determine whether to save stdout or not
         if directory is None and '>' not in command:
-            # No need to save stdout if we run in temporary directory 
+            # No need to save stdout if we run in temporary directory
             command += '> /dev/null'
         elif '>' not in self.command:
             command += '> stdout'
@@ -163,10 +162,10 @@ class GPUMD_NEP(FileIOCalculator):
         FileIOCalculator.write_input(self, self.atoms)
         self._write_runfile(parameters)
         self._write_jobfile()
-        write(filename=os.path.join(self._directory, 'xyz.in'),
-              atoms=self.atoms,
-              maximum_neighbors=self.maximum_neighbors,
-              cutoff=self.cutoff)
+        write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
+                  atoms=self.atoms,
+                  maximum_neighbors=self.maximum_neighbors,
+                  cutoff=self.cutoff)
         self.execute()
 
         # Extract last snapshot if needed
@@ -217,10 +216,10 @@ class GPUMD_NEP(FileIOCalculator):
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
         self._write_single_point_calculation_runfile()
         self._write_jobfile()
-        write(filename=os.path.join(self._directory, 'xyz.in'),
-              atoms=atoms,
-              maximum_neighbors=self.maximum_neighbors,
-              cutoff=self.cutoff)
+        write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
+                  atoms=atoms,
+                  maximum_neighbors=self.maximum_neighbors,
+                  cutoff=self.cutoff)
 
     def _write_single_point_calculation_runfile(self):
         """Single point calculations can be done by performing a one-step
@@ -239,7 +238,7 @@ class GPUMD_NEP(FileIOCalculator):
             Values can be either floats, integers, or lists/tuples.
         """
         if len(os.listdir(self._directory)) > 0:
-                warnings.warn(f'{self._directory} is not empty.')
+            warnings.warn(f'{self._directory} is not empty.')
 
         with open(os.path.join(self._directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced
@@ -288,7 +287,7 @@ class GPUMD_NEP(FileIOCalculator):
         if np.any(np.isnan(stress)) or np.isnan(energy):
             raise ValueError(f'Failed to extract energy and/or stresses:\n {line}')
         return energy, stress
-    
+
     def _read_potential_energy_and_stresses(self):
         """Reads potential energy and stresses."""
         self.results['energy'], self.results['stress'] = \

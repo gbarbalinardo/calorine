@@ -3,14 +3,16 @@ import imp
 import os
 import socket
 from glob import glob
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
-from ase import Atom, Atoms
+from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
-from ase.data import atomic_masses
 from ase.db import connect
 from ase.db.row import AtomsRow
+from ase.io.extxyz import iread_xyz
+from ase.io.trajectory import Trajectory
+from ase.neighborlist import NeighborList
 from pandas import DataFrame
 
 
@@ -94,71 +96,64 @@ def read_settings(filename: str) -> dict:
     return settings
 
 
-def read_structure(filename: str) -> Atoms:
-    """Reads the structure from a file in ``xyz.in`` format from GPUMD and
-    returns the structure as an ASE Atoms object.
-    See https://gpumd.zheyongfan.org/index.php/The_xyz.in_input_file
-    for a description of the file format.
+def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
+    """
+    Read the structure input file (`xyz.in`) for GPUMD and return the
+    structure along with run input parameters from the file.
 
     Parameters
     ----------
     filename
-        input file name
+        Name of file from which to read the structure
 
+    Returns
+    -------
+    tuple comprising the structure and the parameters from the first row of the file
     """
-    structure = Atoms()
-    velocities = []
-    with open(filename, 'r') as f:
 
-        natoms = 0
-        for k, line in enumerate(f, start=1):
+    with open(filename, 'r') as fd:
 
-            flds = np.fromstring(line, dtype=float, sep=' ')
+        # Parse first line
+        first_line = next(fd)
+        input_parameters = {}
+        keys = ['number_of_atoms', 'maximum_neighbors', 'cutoff',
+                'use_triclinic', 'has_velocity', 'number_of_groups']
+        types = [float if key == 'cutoff' else int for key in keys]
+        for k, (key, typ) in enumerate(zip(keys, types)):
+            input_parameters[key] = typ(first_line.split()[k])
 
-            if k == 1:
-                # 1st line:
-                # N M cutoff 0 has_velocity number_of_grouping_methods
-                # M = maximum number of neighbors
-                if len(flds) != 6:
-                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
-                natoms = flds[0].astype(int)
+        # Parse second line
+        second_line = next(fd)
+        second_arr = np.array(second_line.split())
+        pbc = second_arr[:3].astype(bool)
+        if input_parameters['use_triclinic']:
+            cell = second_arr[3:].astype(float).reshape((3, 3))
+        else:
+            cell = np.diag(second_arr[3:].astype(float))
 
-            elif k == 2:
-                # 2nd line:
-                structure.pbc = flds[:3].astype(int)
-                if len(flds) == 6:
-                    # Format A: pbc_x pbc_y pbc_z L_x L_y L_z
-                    cell = flds[3:]
-                elif len(flds) == 12:
-                    # Format B: pbc_a pbc_b pbc_c a_x a_y a_z b_x b_y b_z c_x c_y c_z
-                    cell = flds[3:].reshape((3, 3))
-                else:
-                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
-                structure.set_cell(cell)
+        # Parse all remaining rows
+        n_rows = input_parameters['number_of_atoms']
+        n_columns = 5 + input_parameters['has_velocity'] * 3
+        n_columns += input_parameters['number_of_groups']
+        rest_lines = [next(fd) for _ in range(n_rows)]
+        rest_arr = np.array([line.split() for line in rest_lines])
+        assert rest_arr.shape == (n_rows, n_columns)
 
-            else:
-                # remaining lines
-                # t0 x0 y0 z0 m0 [vx0] [vy0] [vz0] [group0_0] [group1_0] [group2_0]...
-                # t0: internal type
-                if len(flds) < 5:
-                    raise ValueError(f'Line {k} does not comply with format definition:\n{line}')
-                position = flds[1:4]
-                mass = flds[4]
-                number = np.argmin(np.abs(atomic_masses - mass))
-                if len(flds) >= 8:
-                    velocity = flds[5:8]
-                    velocities.append(velocity)
-                atom = Atom(symbol=number, mass=mass, position=position)
-                structure.append(atom)
+    # Extract atom types, positions and masses
+    symbols = rest_arr[:, 0].astype('str')
+    positions = rest_arr[:, 1:4].astype(float)
 
-    if len(structure) != natoms:
-        raise ValueError(f'The umber of atoms read ({len(structure)}) is inconsistent'
-                         f' with the expected number of atoms ({natoms}).')
-
-    if velocities:
+    # Create the Atoms object
+    structure = Atoms(symbols=symbols, positions=positions, pbc=pbc, cell=cell)
+    if input_parameters['has_velocity']:
+        velocities = rest_arr[:, 5:8].astype(float)
         structure.set_velocities(velocities)
+    if input_parameters['number_of_groups']:
+        start_col = 5 + 3 * input_parameters['has_velocity']
+        groups = rest_arr[:, start_col:].astype(int)
+        structure.info = {i: {'groups': groups[i, :]} for i in range(n_rows)}
 
-    return structure
+    return structure, input_parameters
 
 
 def read_kappa(filename: str) -> DataFrame:
@@ -379,7 +374,7 @@ def update_database(db_file: str,
 
     # compile information
     settings = read_settings(os.path.join(runpath, config_filename))
-    structure = read_structure(os.path.join(runpath, 'xyz.in'))
+    structure = read_xyz(os.path.join(runpath, 'xyz.in'))
     structure.calc = SinglePointCalculator(structure)
     structure.calc.name = 'gpumd'
     structure.calc.parameters = settings
@@ -450,3 +445,203 @@ def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[
         for key, data in row.data['hacs'].items():
             kp_data[key] = DataFrame.from_dict(data)
     return row.calculator_parameters, kp_data, thermos
+
+
+def write_xyz(filename: str,
+              structure: Atoms,
+              maximum_neighbors: int = None,
+              cutoff: float = None,
+              groupings: List[List[List[int]]] = None,
+              use_triclinic: bool = False):
+    """
+    Writes a structure into GPUMD input format (`xyz.in`).
+
+    Parameters
+    ----------
+    filename
+        Name of file to which the structure should be written
+    structure
+        Input structure
+    maximum_neighbors
+        Maximum number of neighbors any atom can ever have (not relevant when
+        using force constant potentials)
+    cutoff
+        Initial cutoff distance used for building the neighbor list (not
+        relevant when using force constant potentials)
+    groupings
+        Groups into which the individual atoms should be divided in the form of
+        a list of list of lists. Specifically, the outer list corresponds to
+        the grouping methods, of which there can be three at the most, which
+        contains a list of groups in the form of lists of site indices. The
+        sum of the lengths of the latter must be the same as the total number
+        of atoms.
+    use_triclinic
+        Use format for triclinic cells
+
+    Raises
+    ------
+    ValueError
+        Raised if parameters are incompatible
+    """
+
+    # Check velocties parameter
+    velocities = structure.get_velocities()
+    if velocities is None or np.max(np.abs(velocities)) < 1e-6:
+        has_velocity = 0
+    else:
+        has_velocity = 1
+
+    # Check groupings parameter
+    if groupings is None:
+        number_of_grouping_methods = 0
+    else:
+        number_of_grouping_methods = len(groupings)
+        if number_of_grouping_methods > 3:
+            raise ValueError('There can be no more than 3 grouping methods!')
+        for g, grouping in enumerate(groupings):
+            all_indices = [i for group in grouping for i in group]
+            if len(all_indices) != len(structure) or \
+                    set(all_indices) != set(range(len(structure))):
+                raise ValueError(f'The indices listed in grouping method {g} are'
+                                 ' not compatible with the input'
+                                 ' structure!')
+
+    # If not specified, estimate the maximum_neighbors
+    if maximum_neighbors is None:
+        if cutoff is None:
+            cutoff = 0.1
+            maximum_neighbors = 1
+        else:
+            nl = NeighborList([cutoff / 2] * len(structure), skin=2, bothways=True)
+            nl.update(structure)
+            maximum_neighbors = 0
+            for atom in structure:
+                maximum_neighbors = max(maximum_neighbors,
+                                        len(nl.get_neighbors(atom.index)[0]))
+            maximum_neighbors *= 2
+            maximum_neighbors = min(maximum_neighbors, 1024)
+
+    # Add header and cell parameters
+    lines = []
+    if structure.cell.orthorhombic and not use_triclinic:
+        triclinic = 0
+    else:
+        triclinic = 1
+    lines.append('{} {} {} {} {} {}'.format(len(structure), maximum_neighbors,
+                                            cutoff, triclinic, has_velocity,
+                                            number_of_grouping_methods))
+    if triclinic:
+        lines.append((' {}' * 12)[1:].format(*structure.pbc.astype(int),
+                                             *structure.cell[:].flatten()))
+    else:
+        lines.append((' {}' * 6)[1:].format(*structure.pbc.astype(int),
+                                            *structure.cell.lengths()))
+
+    # Add lines for all atoms
+    for a, atm in enumerate(structure):
+        line = (' {}' * 5)[1:].format(atm.symbol, *atm.position, atm.mass)
+        if has_velocity:
+            line += (' {}' * 3).format(*velocities[a])
+        if groupings is not None:
+            for grouping in groupings:
+                for i, group in enumerate(grouping):
+                    if a in group:
+                        line += ' {}'.format(i)
+                        break
+        lines.append(line)
+
+    # Write file
+    with open(filename, 'w') as fd:
+        fd.write('\n'.join(lines))
+
+
+def _generator_vf(fname: str,
+                  n_atoms: int):
+    """
+    Generator for velocity and force data from GPUMD
+    """
+    with open(fname) as f:
+        while True:
+            data = np.loadtxt(f, max_rows=n_atoms, dtype=float)
+            if len(data) == 0:
+                break
+            yield data
+
+
+def convert_gpumd_run_to_traj(dirname: str,
+                              traj_fname: str,
+                              include_velocities: bool = False,
+                              include_forces: bool = False):
+    """Convert a gpumd trajectory (movie.xyz, velocity.out, force.out) to
+    an ASE trajectory file.
+
+    Parameters
+    ----------
+    dirname
+        gpumd run directory
+    traj_fname
+        output trajectory filename
+
+    Example
+    -------
+    ```
+    dirname = 'gpumd-run'
+    traj_fname = 'traj_T100.traj'
+    convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
+    ```
+    """
+
+    # setup trajectory file
+    traj = Trajectory(traj_fname, mode='w')
+
+    # filenames
+    fname_xyz = os.path.join(dirname, 'movie.xyz')
+    fname_v = os.path.join(dirname, 'velocity.out')
+    fname_f = os.path.join(dirname, 'force.out')
+    if not os.path.isfile(fname_xyz):
+        raise ValueError(f'{fname_xyz} does not exist')
+
+    # read first line to get number of atoms
+    fobj = open(fname_xyz, 'r')
+    n_atoms = int(fobj.readline())
+    print('natoms', n_atoms)
+    fobj.seek(0)
+
+    # setup generators
+    indices = slice(None, None, 1)
+    gen_xyz = iread_xyz(fobj, indices=indices)
+    gen_v = _generator_vf(fname_v, n_atoms)
+    gen_f = _generator_vf(fname_f, n_atoms)
+
+    # loop over all snapshots
+    snapshot_index = 0
+    while True:
+        if snapshot_index % 100 == 0:
+            print('  snapshot', snapshot_index)
+
+        # get xyz
+        try:
+            atoms = next(gen_xyz)
+        except Exception:
+            break
+        assert len(atoms) == n_atoms
+
+        # get velocities
+        if include_velocities:
+            v = next(gen_v)
+            assert v.shape == (n_atoms, 3)
+            atoms.set_velocities(v)
+
+        # get forces
+        if include_forces:
+            f = next(gen_f)
+            assert f.shape == (n_atoms, 3)
+            calc = SinglePointCalculator(atoms, forces=f)
+            atoms.calc = calc
+
+        # finalize and write
+        snapshot_index += 1
+        traj.write(atoms)
+
+    fobj.close()
+    print(f'Converted trajectory of length {snapshot_index}')
