@@ -4,6 +4,18 @@
 Analysis functions
 ==================
 
+Several functions are available for plotting results (see, e.g., :func:`calorine.analysis.plot_kappas_with_average`).
+These functions are primarily intended to be used for quick visualizations, e.g., in a jupyter notebook::
+
+    plot_kappas_with_average(kappas)
+
+There is also a function to obtain averages over many runs (:func:`calorine.analysis.get_run_average`), which takes care of computing correlation lengths and producing error estimates::
+
+    get_run_average(kappas, nequil=300)
+
+Module
+------
+
 .. automodule:: calorine.analysis
    :ignore-module-all:
 

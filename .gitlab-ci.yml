@@ -8,12 +8,20 @@ style_check:
     - flake8 calorine/
   allow_failure: True
 
-include:
-  - template: Code-Quality.gitlab-ci.yml
-
-code_quality:
+standard_tests:
+  stage: test
+  tags:
+    - linux
+  script:
+    - xdoctest calorine
+    - coverage run -m pytest -vs tests/
+    - coverage report -m
+    - coverage html
+  coverage: '/TOTAL.+ ([0-9]{1,3}%)/'
   artifacts:
-    paths: [gl-code-quality-report.json]
+    expire_in: 14 days
+    paths:
+      - htmlcov/
 
 pages:
   stage: deploy
