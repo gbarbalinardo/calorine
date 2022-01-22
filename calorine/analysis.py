@@ -88,7 +88,8 @@ def plot_kappas_split(kappas: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a ``kappa.out`` file
+        dictionary with each entry containing a dataframe read from a ``kappa.out``
+        or ``hac.out`` file
     nsim_max
         maximum number columns (=runs) to show
     title
@@ -153,7 +154,8 @@ def plot_kappas_with_average(kappas: Dict[str, DataFrame],
     Parameters
     ----------
     kappas
-        dictionary with each entry containing a dataframe read from a ``kappa.out`` file
+        dictionary with each entry containing a dataframe read from a ``kappa.out``
+        or ``hac.out`` file
     title
         title string (optional)
     """
