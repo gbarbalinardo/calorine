@@ -173,7 +173,7 @@ class GPUMD_NEP(FileIOCalculator):
         self._write_runfile(parameters)
         self._write_jobfile()
         write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
-                  atoms=self.atoms,
+                  structure=self.atoms,
                   maximum_neighbors=self.maximum_neighbors,
                   cutoff=self.cutoff)
         self.execute()
@@ -227,7 +227,7 @@ class GPUMD_NEP(FileIOCalculator):
         self._write_single_point_calculation_runfile()
         self._write_jobfile()
         write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
-                  atoms=atoms,
+                  structure=atoms,
                   maximum_neighbors=self.maximum_neighbors,
                   cutoff=self.cutoff)
 
