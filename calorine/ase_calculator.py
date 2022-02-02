@@ -123,8 +123,6 @@ class GPUMD_NEP(FileIOCalculator):
         if self.cutoff < max(self.model_cutoffs) + 0.9:
             raise ValueError('Use a cutoff 1 Angstrom longer than longest '
                              f'force cutoff ({max(self.model_cutoffs)} A)')
-        if atoms:
-            self._check_cutoff_versus_cell_vector(atoms)
 
         # Set maximum neighbors
         self.maximum_neighbors = maximum_neighbors
@@ -346,7 +344,6 @@ class GPUMD_NEP(FileIOCalculator):
         Set Atoms object.
         Used also when attaching calculator to Atoms object.
         """
-        self._check_cutoff_versus_cell_vector(atoms)
         self.atoms = atoms
 
     def set_directory(self, directory):
@@ -359,15 +356,3 @@ class GPUMD_NEP(FileIOCalculator):
         self._use_temporary_directory = False
         self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
                                                self._directory)
-
-    def _check_cutoff_versus_cell_vector(self, atoms):
-        """
-        Check whether the atoms object is large enough given
-        the range of forces in the model.
-        """
-        shortest_cell_vector = min([np.linalg.norm(a) for a in atoms.cell])
-        if max(self.model_cutoffs) > shortest_cell_vector / 2:
-            raise ValueError('Need to use Atoms object with L/2 > force cutoff, where '
-                             f'L is the shortest cell vector ({shortest_cell_vector:.2f} A)'
-                             ' and force cutoff is the longest force cutoff in the'
-                             f' model ({max(self.model_cutoffs):.2f} A)')
