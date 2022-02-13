@@ -37,6 +37,8 @@ def read_settings(filename: str) -> dict:
                 flds = line.split()
                 if len(flds) == 0:
                     continue
+                if flds[0].startswith('#'):
+                    continue
                 if flds[0] == 'compute_hnemd':
                     settings['dump_hnemd'] = int(flds[1])
                     settings['Fe_x'] = float(flds[2])
@@ -91,9 +93,78 @@ def read_settings(filename: str) -> dict:
                             pass
                 else:
                     settings[flds[0]] = ' '.join(flds[1:])
+    elif filename.endswith('nep.in'):
+        with open(filename) as f:
+            for line in f.readlines():
+                flds = line.split()
+                if len(flds) == 0:
+                    continue
+                if flds[0].startswith('#'):
+                    continue
+                settings[flds[0]] = ' '.join(flds[1:])
     else:
         raise ValueError(f'Unknown configuration file format for {filename}')
     return settings
+
+
+def read_loss(filename: str) -> DataFrame:
+    """Parses a file in ``loss.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_output_files_for_the_nep_executable#The_loss.out_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    data = np.loadtxt(filename)
+    if len(data[0]) != 10:
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected 10 columns.')
+    tags = 'total_loss L1 L2'
+    tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
+    tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    generations = range(100, len(data) * 100 + 1, 100)
+    df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
+    return df
+
+
+def read_nep(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
+    """Parses a file in ``nep.txt`` format from GPUMD and returns the
+    content as a tuple of a dict and a list. The dict contains the
+    information contained in the header, whereas the list contains the
+    weights and rescaling factors.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    header = []
+    parameters = []
+    with open(filename) as f:
+        for k, line in enumerate(f.readlines()):
+            flds = line.split()
+            if len(flds) == 0:
+                continue
+            if k <= 4:
+                header.append(tuple(flds))
+            elif len(flds) == 1:
+                parameters.append(float(flds[0]))
+            else:
+                raise IOError(f'Failed to parse line {k} from {filename}')
+    settings = {}
+    for flds in header:
+        if flds[0] in ['cutoff']:
+            settings[flds[0]] = tuple(map(float, flds[1:]))
+        elif flds[0] in ['n_max', 'l_max', 'ANN']:
+            settings[flds[0]] = tuple(map(int, flds[1:]))
+        else:
+            settings[flds[0]] = flds[1:]
+    return settings, parameters
 
 
 def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
