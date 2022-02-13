@@ -38,7 +38,7 @@ class GPUMD_NEP(FileIOCalculator):
         atoms to attach this calculator to
     command : str
         Command to run GPUMD with.
-        Default: `gpumd < {prefix}.txt > /dev/null`
+        Default: `gpumd < PREFIX.txt`
     prefix
         Filename (excluding file ending) for run script.
         Default: `to_run`
@@ -96,7 +96,7 @@ class GPUMD_NEP(FileIOCalculator):
         else:
             self._potential_path = os.path.relpath(
                 os.path.abspath(self.potential_filename), self._directory)
-
+    
         FileIOCalculator.__init__(self, directory=self._directory, label=label,
                                   atoms=atoms)
 
