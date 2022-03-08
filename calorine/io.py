@@ -145,12 +145,15 @@ def read_nep(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
     """
     header = []
     parameters = []
+    nheader = 4
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
             if len(flds) == 0:
                 continue
-            if k <= 4:
+            if k == 0 and 'zbl' in flds[0]:
+                nheader += 1
+            if k <= nheader:
                 header.append(tuple(flds))
             elif len(flds) == 1:
                 parameters.append(float(flds[0]))
