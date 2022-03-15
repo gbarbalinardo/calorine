@@ -13,6 +13,7 @@ from ase.db.row import AtomsRow
 from ase.io.extxyz import iread_xyz
 from ase.io.trajectory import Trajectory
 from ase.neighborlist import NeighborList
+from ase import units
 from pandas import DataFrame
 
 
@@ -663,6 +664,9 @@ def convert_gpumd_run_to_traj(dirname: str,
     >>> convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
     """
 
+    # picoseconds to (amu / eV)**0.5 * Ang
+    ps_to_ase = 1e-12 * units.second
+
     # setup trajectory file
     traj = Trajectory(traj_fname, mode='w')
 
@@ -702,7 +706,7 @@ def convert_gpumd_run_to_traj(dirname: str,
         if include_velocities:
             v = next(gen_v)
             assert v.shape == (n_atoms, 3)
-            atoms.set_velocities(v)
+            atoms.set_velocities(v / ps_to_ase)
 
         # get forces
         if include_forces:
