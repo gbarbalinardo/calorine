@@ -52,6 +52,7 @@ class GPUMD_NEP(FileIOCalculator):
 
     command = 'gpumd < PREFIX.txt'
     implemented_properties = ['energy', 'forces', 'stress']
+    discard_results_on_any_change = True
 
     # We use list of tuples to define parameters for
     # MD simulations. Looks like a dictionary, but sometimes
@@ -338,6 +339,14 @@ class GPUMD_NEP(FileIOCalculator):
             self._directory = tempfile.mkdtemp()
         self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
                                                self._directory)
+
+    def set_atoms(self, atoms):
+        """
+        Set Atoms object.
+        Used also when attaching calculator to Atoms object.
+        """
+        self.atoms = atoms
+        self.results = {}
 
     def set_directory(self, directory):
         """
