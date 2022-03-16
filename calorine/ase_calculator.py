@@ -83,7 +83,7 @@ class GPUMD_NEP(FileIOCalculator):
         if directory is None and '>' not in command:
             # No need to save stdout if we run in temporary directory
             command += '> /dev/null'
-        elif '>' not in self.command:
+        elif '>' not in command:
             command += '> stdout'
         self.command = command
 
@@ -133,7 +133,8 @@ class GPUMD_NEP(FileIOCalculator):
 
         self.prefix = prefix
 
-    def run_custom_md(self, parameters, return_last_atoms=False):
+
+    def run_custom_md(self, parameters, return_last_atoms=False, only_prepare=False):
         """
         Run a custom MD simulation.
 
@@ -155,6 +156,9 @@ class GPUMD_NEP(FileIOCalculator):
         return_last_atoms : Atoms
             If True, the last saved snapshot will be returned.
             Default: False
+        only_prepare : bool
+            If True, the necessary input files will be written but the
+            MD run will not be executed. Default: False
 
         Returns
         -------
@@ -175,6 +179,10 @@ class GPUMD_NEP(FileIOCalculator):
                   structure=self.atoms,
                   maximum_neighbors=self.maximum_neighbors,
                   cutoff=self.cutoff)
+
+        if only_prepare:
+            return None
+
         self.execute()
 
         # Extract last snapshot if needed
