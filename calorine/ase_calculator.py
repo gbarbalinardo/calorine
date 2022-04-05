@@ -133,7 +133,6 @@ class GPUMD_NEP(FileIOCalculator):
 
         self.prefix = prefix
 
-
     def run_custom_md(self, parameters, return_last_atoms=False, only_prepare=False):
         """
         Run a custom MD simulation.

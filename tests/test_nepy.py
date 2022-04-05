@@ -1,0 +1,90 @@
+import pytest
+import numpy as np
+from ase import Atoms
+from calorine.nepy.nep import get_descriptors, _clean_tmp_dir
+
+PbTe = Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
+             cell=([100, 0, 0], [0, 100, 0], [0, 0, 100]))
+CO = Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)])
+
+
+def _load_nep_from_file(file: str) -> str:
+    """Load a NEP model from file into a stringified version
+
+    Parameters
+    ----------
+    file
+        Path to nep.txt.
+
+    Returns
+    -------
+    str
+        Stringified NEP model.
+    """
+    with open(file, 'r') as f:
+        model = f.read()
+    return model
+
+
+def _load_descriptors_from_file(file: str) -> np.ndarray:
+    """Load saved reference descriptors from file.
+
+    Parameters
+    ----------
+    file
+        Path to descriptor file
+
+    Returns
+    -------
+    numpy.ndarray
+        Resulting desciptors of shape (N atoms, descriptor components)
+    """
+    descriptors = []
+    with open(file, 'r') as f:
+        for line in f.readlines():
+            descriptors.append([float(val.strip()) for val in line.split(' ') if not val == '\n'])
+    return np.array(descriptors)
+
+
+def test_get_descriptors_setup_dummy_NEP2_model():
+    'Verifies the dummy NEP model is properly formatted.'
+    get_descriptors(PbTe, debug=True)
+    tmp_dir = './tmp_nepy/'
+    PbTe_dummy = _load_nep_from_file(f'{tmp_dir}/nep.txt')
+    _clean_tmp_dir(tmp_dir)
+    expected_PbTe_dummy = _load_nep_from_file(
+        'tests/expected_descriptors/PbTe_NEP2_dummy.txt')
+    assert PbTe_dummy == expected_PbTe_dummy
+
+
+def test_get_descriptors_no_cell():
+    'Should get descriptors for atoms without a specified cell, and raise a warning.'
+    with pytest.warns(UserWarning) as record:
+        descriptors = get_descriptors(CO)
+    assert len(record) == 1
+    assert record[0].message.args[0] == 'Using default unit cell (box with side 100 Å).'
+    assert descriptors.shape == (2, 52)
+
+
+def test_get_descriptors_NEP2_independent_of_species():
+    'NEP2 should give the same descriptors regardless of atom species.'
+    descriptors_PbTe = get_descriptors(PbTe)
+    descriptors_CO = get_descriptors(CO)
+    assert np.allclose(descriptors_CO, descriptors_PbTe, atol=1e-12, rtol=0)
+
+
+def test_get_descriptors_NEP2_dummy():
+    'Case: No NEP model supplied; using dummy NEP2 model. Compares results to output from `nep_cpu`'
+    descriptors_PbTe = get_descriptors(PbTe)
+    expected_PbTe = _load_descriptors_from_file(
+        'tests/expected_descriptors/PbTe_2atom_NEP2_dummy.out')
+    assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)
+
+
+def test_get_descriptors_NEP3():
+    'Case: NEP3 model supplied. Compares results to output from `nep_cpu`'
+    nep3 = 'tests/expected_descriptors/PbTe_NEP3.txt'
+    descriptors_PbTe = get_descriptors(PbTe, potential_filename=nep3)
+    expected_PbTe = _load_descriptors_from_file(
+        'tests/expected_descriptors/PbTe_2atom_NEP3.out')
+    assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)

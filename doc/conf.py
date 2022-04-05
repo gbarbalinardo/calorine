@@ -3,7 +3,6 @@
 
 import os
 import sys
-import re
 import sphinx_rtd_theme
 
 sys.path.insert(0, os.path.abspath('../../'))
@@ -20,7 +19,7 @@ extensions = [
     'sphinx.ext.autosummary',
     'sphinx.ext.napoleon',
     'sphinx.ext.graphviz',
-    'sphinx_autodoc_typehints',  # Load after napoleon
+    'sphinx_autodoc_typehints',
     'sphinx_sitemap',
     'cloud_sptheme.ext.table_styling']
 
