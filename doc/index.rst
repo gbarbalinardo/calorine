@@ -12,3 +12,4 @@ It provides an ASE calculator as well as IO functions for reading and writing :p
    calculator
    io
    analysis
+   nepy

@@ -20,14 +20,15 @@ def test_write_read_xyz():
     cutoff = 9.0
     maximum_neighbors = 99
     use_triclinic = True
-    write_xyz(f.name, structure_orig, cutoff=cutoff, maximum_neighbors=maximum_neighbors, use_triclinic=use_triclinic)
+    write_xyz(f.name, structure_orig, cutoff=cutoff,
+              maximum_neighbors=maximum_neighbors, use_triclinic=use_triclinic)
     res = read_xyz(f.name)
     structure_read, settings_read = res
 
     assert np.isclose(settings_read['cutoff'], cutoff)
     assert settings_read['maximum_neighbors'] == maximum_neighbors
     assert settings_read['use_triclinic'] == use_triclinic
-    assert settings_read['has_velocity'] == False
+    assert not settings_read['has_velocity']
 
     cutoff = 9.0
     write_xyz(f.name, structure_orig, cutoff=cutoff)
@@ -37,5 +38,5 @@ def test_write_read_xyz():
 
     assert np.isclose(settings_read['cutoff'], cutoff)
     assert settings_read['maximum_neighbors'] == 1024
-    assert settings_read['use_triclinic'] == True
-    assert settings_read['has_velocity'] == False
+    assert settings_read['use_triclinic']
+    assert not settings_read['has_velocity']
