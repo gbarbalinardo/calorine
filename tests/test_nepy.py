@@ -5,7 +5,9 @@ from calorine.nepy.nep import get_descriptors, _clean_tmp_dir
 
 PbTe = Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
              cell=([100, 0, 0], [0, 100, 0], [0, 0, 100]))
+C = Atoms('C', positions=[(0, 0, 0)])
 CO = Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)])
+CON = Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)])
 
 
 def _load_nep_from_file(file: str) -> str:
@@ -71,6 +73,28 @@ def test_get_descriptors_NEP2_independent_of_species():
     descriptors_PbTe = get_descriptors(PbTe)
     descriptors_CO = get_descriptors(CO)
     assert np.allclose(descriptors_CO, descriptors_PbTe, atol=1e-12, rtol=0)
+
+
+def test_get_descriptors_dummy_NEP2_model_several_atom_species():
+    'Verifies the dummy NEP model has the correct number of parameters.'
+    # C
+    get_descriptors(C, debug=True)
+    tmp_dir = './tmp_nepy/'
+    C_dummy_parameters = _load_nep_from_file(f'{tmp_dir}/nep.txt').split('\n')[6:]
+    _clean_tmp_dir(tmp_dir)
+    assert len(C_dummy_parameters) == 1698
+    # CO
+    get_descriptors(CO, debug=True)
+    tmp_dir = './tmp_nepy/'
+    CO_dummy_parameters = _load_nep_from_file(f'{tmp_dir}/nep.txt').split('\n')[6:]
+    _clean_tmp_dir(tmp_dir)
+    assert len(CO_dummy_parameters) == 1773
+    # CON
+    get_descriptors(CON, debug=True)
+    tmp_dir = './tmp_nepy/'
+    CON_dummy_parameters = _load_nep_from_file(f'{tmp_dir}/nep.txt').split('\n')[6:]
+    _clean_tmp_dir(tmp_dir)
+    assert len(CON_dummy_parameters) == 1898
 
 
 def test_get_descriptors_NEP2_dummy():

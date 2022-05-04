@@ -32,7 +32,11 @@ def _create_dummy_nep2(potential_filename: str, symbols: List[str]) -> None:
         # Write rest of header
         f.write('cutoff 6 4\nn_max 15 8\nl_max 4\nANN 30 0\n')
         # Write dummy parameters
-        for _ in range(1721+52):
+        # The number of parameters in the network is:
+        # N_par = (N_des+2)N_neu + 1 + N_typ**2 (n_max^R + n_max^A + 2)
+        # Default settings: 1621 + N_typ**2 * 25
+        # The last 52 1:s are the normalization parameters for the descriptors.
+        for _ in range(1621 + len(unique_symbols)**2 * 25 + 52):
             f.write(f'  {1e0:e}\n')
 
 
