@@ -60,8 +60,7 @@ def _create_tmp_dir(debug: bool) -> str:
             os.mkdir(tmp_dir)
             return tmp_dir
         except FileExistsError:
-            print("Please delete or move the conflicting directory.")
-            raise
+            raise FileExistsError('Please delete or move the conflicting directory.')
     return tempfile.mkdtemp()
 
 
@@ -114,7 +113,7 @@ def get_descriptors(
     """
     local_structure = structure.copy()
     if local_structure.cell.rank == 0:
-        warnings.warn("Using default unit cell (box with side 100 Å).")
+        warnings.warn('Using default unit cell (box with side 100 Å).')
         _set_default_cell(local_structure)
 
     N_atoms = len(local_structure)
