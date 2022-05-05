@@ -7,6 +7,7 @@ PbTe = Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
              cell=([100, 0, 0], [0, 100, 0], [0, 0, 100]))
 C = Atoms('C', positions=[(0, 0, 0)])
 CO = Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)])
+CC = Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)])
 CON = Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)])
 
 
@@ -49,7 +50,7 @@ def _load_descriptors_from_file(file: str) -> np.ndarray:
 
 
 def test_get_descriptors_setup_dummy_NEP2_model():
-    'Verifies the dummy NEP model is properly formatted.'
+    """Verifies the dummy NEP model is properly formatted."""
     get_descriptors(PbTe, debug=True)
     tmp_dir = './tmp_nepy/'
     PbTe_dummy = _load_nep_from_file(f'{tmp_dir}/nep.txt')
@@ -60,7 +61,7 @@ def test_get_descriptors_setup_dummy_NEP2_model():
 
 
 def test_get_descriptors_no_cell():
-    'Should get descriptors for atoms without a specified cell, and raise a warning.'
+    """Should get descriptors for atoms without a specified cell, and raise a warning."""
     with pytest.warns(UserWarning) as record:
         descriptors = get_descriptors(CO)
     assert len(record) == 1
@@ -69,14 +70,22 @@ def test_get_descriptors_no_cell():
 
 
 def test_get_descriptors_NEP2_independent_of_species():
-    'NEP2 should give the same descriptors regardless of atom species.'
+    """NEP2 should give the same descriptors regardless of atom species."""
     descriptors_PbTe = get_descriptors(PbTe)
     descriptors_CO = get_descriptors(CO)
     assert np.allclose(descriptors_CO, descriptors_PbTe, atol=1e-12, rtol=0)
 
 
-def test_get_descriptors_dummy_NEP2_model_several_atom_species():
-    'Verifies the dummy NEP model has the correct number of parameters.'
+def test_get_descriptors_NEP2_several_atoms_same_species():
+    """NEP2 should get the descritors for a single component system"""
+    descriptors_CC = get_descriptors(CC)
+    assert descriptors_CC.shape == (2, 52)
+    assert descriptors_CC.dtype == np.float64
+    assert not np.all(np.isclose(descriptors_CC, 0))
+
+
+def test_get_descriptors_dummy_NEP2_several_atom_species():
+    """Verifies the dummy NEP model has the correct number of parameters."""
     # C
     get_descriptors(C, debug=True)
     tmp_dir = './tmp_nepy/'
@@ -98,7 +107,9 @@ def test_get_descriptors_dummy_NEP2_model_several_atom_species():
 
 
 def test_get_descriptors_NEP2_dummy():
-    'Case: No NEP model supplied; using dummy NEP2 model. Compares results to output from `nep_cpu`'
+    """Case: No NEP model supplied; using dummy NEP2 model.
+       Compares results to output from `nep_cpu`
+    """
     descriptors_PbTe = get_descriptors(PbTe)
     expected_PbTe = _load_descriptors_from_file(
         'tests/expected_descriptors/PbTe_2atom_NEP2_dummy.out')
@@ -106,9 +117,28 @@ def test_get_descriptors_NEP2_dummy():
 
 
 def test_get_descriptors_NEP3():
-    'Case: NEP3 model supplied. Compares results to output from `nep_cpu`'
+    """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/expected_descriptors/PbTe_NEP3.txt'
     descriptors_PbTe = get_descriptors(PbTe, potential_filename=nep3)
     expected_PbTe = _load_descriptors_from_file(
         'tests/expected_descriptors/PbTe_2atom_NEP3.out')
     assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)
+
+
+def test_get_descriptors_debug():
+    """Check that the generated files are accessible in the debug directory"""
+    get_descriptors(PbTe, debug=True)
+    tmp_dir = './tmp_nepy/'
+    PbTe_dummy = _load_nep_from_file(f'{tmp_dir}/nep.txt')
+    _clean_tmp_dir(tmp_dir)
+    assert 'nep 2 Te Pb' in PbTe_dummy
+
+
+def test_get_descriptors_debug_directory_exists():
+    """Should fail if debug directory already exists from an earlier calculation"""
+    get_descriptors(PbTe, debug=True)
+    tmp_dir = './tmp_nepy/'
+    with pytest.raises(FileExistsError)as e:
+        get_descriptors(PbTe, debug=True)
+    assert 'Please delete or move the conflicting directory' in str(e)
+    _clean_tmp_dir(tmp_dir)

@@ -1211,7 +1211,7 @@ void find_neighbor_list_small_box(
 {
   get_expanded_box(rc_radial, box.data(), num_cells, ebox);
 
-  const int size_x12 = g_NL_radial.size();
+  const int size_x12 = N * MN;
   const double* g_x = position.data();
   const double* g_y = position.data() + N;
   const double* g_z = position.data() + N * 2;
@@ -1493,9 +1493,9 @@ void NEP3::compute(
 
   if (zbl.enabled) {
     find_force_ZBL_small_box(
-      N, zbl, NN_angular.data(), NL_angular.data(), type.data(), r12.data(), r12.data() + size_x12,
-      r12.data() + size_x12 * 2, force.data(), force.data() + N, force.data() + N * 2,
-      virial.data(), potential.data());
+      N, zbl, NN_angular.data(), NL_angular.data(), type.data(), r12.data() + size_x12 * 3,
+      r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, force.data(), force.data() + N,
+      force.data() + N * 2, virial.data(), potential.data());
   }
 }
 
