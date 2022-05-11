@@ -1,4 +1,4 @@
-image: registry.gitlab.com/materials-modeling/icet/cicd:latest
+image: registry.gitlab.com/materials-modeling/calorine/cicd
 
 variables:
   INSTDIR_LINUX: "local_installation_linux"
