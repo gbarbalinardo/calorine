@@ -129,7 +129,7 @@ if __name__ == '__main__':
         long_description=long_description,
         ext_modules=[nepy_cpp_module],
         install_requires=['ase',
-                          'numpy<1.21',
+                          'numpy',
                           'pandas>=0.23',
                           'matplotlib'],
         packages=find_packages(),
