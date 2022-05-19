@@ -3,8 +3,7 @@
 Main module of the calorine package.
 """
 
-from .io import (convert_gpumd_run_to_traj,
-                 read_kappa,
+from .io import (read_kappa,
                  read_thermo,
                  read_settings,
                  read_xyz,
@@ -20,8 +19,7 @@ __maintainer__ = 'The calorine developers team'
 __status__ = 'Stable'
 __url__ = 'http://calorine.materialsmodeling.org/'
 
-__all__ = ['convert_gpumd_run_to_traj',
-           'GPUMD_NEP',
+__all__ = ['GPUMD_NEP',
            'read_thermo',
            'read_kappa',
            'read_settings',

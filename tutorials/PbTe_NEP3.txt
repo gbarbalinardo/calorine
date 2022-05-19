@@ -1,1 +1,1 @@
-../tests/expected_descriptors/PbTe_NEP3.txt
+../tests/nep_models/PbTe_NEP3.txt
