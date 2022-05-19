@@ -45,6 +45,7 @@ Module
 ------
 
 .. automodule:: calorine.io
+   :members:
    :ignore-module-all:
 
 .. currentmodule:: calorine.io

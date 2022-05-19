@@ -21,7 +21,7 @@ extensions = [
     'sphinx.ext.graphviz',
     'sphinx_autodoc_typehints',
     'sphinx_sitemap',
-    'cloud_sptheme.ext.table_styling']
+    'nbsphinx']
 
 graphviz_output_format = 'svg'
 templates_path = ['_templates']
@@ -38,12 +38,6 @@ copyright = 'CMMT'
 project = 'calorine'
 author = 'various'
 
-autodoc_default_options = {
-    'members': True,
-    'undoc-members': False,
-    'inherited-members': True,
-}
-
 site_url = 'https://calorine.materialsmodeling.org/'
 html_css_files = ['custom.css']
 html_logo = '_static/logo.png'
@@ -57,8 +51,10 @@ intersphinx_mapping = {
     'python': ('https://docs.python.org/3/', None),
     'numpy': ('https://docs.scipy.org/doc/numpy/', None),
     'scipy': ('https://docs.scipy.org/doc/scipy/reference/', None),
-    }
+}
 
+# Settings for nbsphinx
+nbsphinx_execute = 'never'
 
 # Options for LaTeX output
 _PREAMBLE = r"""

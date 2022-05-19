@@ -17,6 +17,7 @@ Module
 ------
 
 .. automodule:: calorine.analysis
+   :members:
    :ignore-module-all:
 
 .. currentmodule:: calorine.analysis

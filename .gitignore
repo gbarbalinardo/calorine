@@ -4,6 +4,7 @@ local/
 tmp*
 html/
 public*/
+my_*/
 
 # data files that should not be included
 log.*
