@@ -4,10 +4,9 @@
 ASE calculator
 ==============
 
-Module
-------
-
-.. automodule:: calorine.ase_calculator
-   :members:
-
 .. currentmodule:: calorine.ase_calculator
+
+.. autoclass:: GPUMD_NEP
+   :members: run_custom_md, set_atoms, set_directory, single_point_parameters, command
+
+

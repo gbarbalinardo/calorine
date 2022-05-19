@@ -46,8 +46,9 @@ class GPUMD_NEP(FileIOCalculator):
     Example
     -------
 
-    >>> GPUMD_NEP('nep.txt')
-    >>> GPUMD_NEP.get_potential_energy()
+    >>> calc = GPUMD_NEP('nep.txt')
+    >>> atoms.calc = calc
+    >>> atoms.get_potential_energy()
     """
 
     command = 'gpumd < PREFIX.txt'
@@ -65,7 +66,6 @@ class GPUMD_NEP(FileIOCalculator):
                                # for some reason NVE does not yield stresses for some
                                # configurations, so we do NVT
                                ('ensemble', ['nvt_lan', 1e-24, 1e-24, 1000]),
-                               ('neighbor', 1),
                                ('run', 1)]
 
     def __init__(self,
@@ -142,15 +142,15 @@ class GPUMD_NEP(FileIOCalculator):
         parameters : List[Tuple[str, float]]
             Parameters to be specified in the run.in file.
             The potential keyword is set automatically, all other
-            keywords need to be set via this argument.
+            keywords need to be set via this argument. Example::
 
-            Example: [('dump_thermo', 1000),
-                      ('dump_position', 1000),
-                      ('velocity', 300),
-                      ('time_step', 1),
-                      ('ensemble', ['nvt_ber', 300, 300, 100]),
-                      ('neighbor', 1),
-                      ('run', 100000)]
+                    [('dump_thermo', 1000),
+                     ('dump_position', 1000),
+                     ('velocity', 300),
+                     ('time_step', 1),
+                     ('ensemble', ['nvt_ber', 300, 300, 100]),
+                     ('neighbor', 1),
+                     ('run', 100000)]
 
         return_last_atoms : Atoms
             If True, the last saved snapshot will be returned.
