@@ -56,7 +56,7 @@ def test_get_descriptors_setup_dummy_NEP2_model():
     PbTe_dummy = _load_nep_from_file(f'{tmp_dir}/nep.txt')
     _clean_tmp_dir(tmp_dir)
     expected_PbTe_dummy = _load_nep_from_file(
-        'tests/expected_descriptors/PbTe_NEP2_dummy.txt')
+        'tests/nep_models/PbTe_NEP2_dummy.txt')
     assert PbTe_dummy == expected_PbTe_dummy
 
 
@@ -118,7 +118,7 @@ def test_get_descriptors_NEP2_dummy():
 
 def test_get_descriptors_NEP3():
     """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/expected_descriptors/PbTe_NEP3.txt'
+    nep3 = 'tests/nep_models/PbTe_NEP3.txt'
     descriptors_PbTe = get_descriptors(PbTe, potential_filename=nep3)
     expected_PbTe = _load_descriptors_from_file(
         'tests/expected_descriptors/PbTe_2atom_NEP3.out')

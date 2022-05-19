@@ -1,19 +1,8 @@
-import getpass
-import imp
-import os
-import socket
-from glob import glob
 from typing import Dict, List, Tuple
 
 import numpy as np
 from ase import Atoms
-from ase.calculators.singlepoint import SinglePointCalculator
-from ase.db import connect
-from ase.db.row import AtomsRow
-from ase.io.extxyz import iread_xyz
-from ase.io.trajectory import Trajectory
 from ase.neighborlist import NeighborList
-from ase import units
 from pandas import DataFrame
 
 
@@ -26,13 +15,7 @@ def read_settings(filename: str) -> dict:
         input file name
     """
     settings = {}
-    if filename.endswith('config'):
-        mod = imp.load_source('mod', filename)
-        for attr in dir(mod):
-            if attr.startswith('_'):
-                continue
-            settings[attr] = getattr(mod, attr)
-    elif filename.endswith('run.in'):
+    if filename.endswith('run.in'):
         with open(filename) as f:
             for line in f.readlines():
                 flds = line.split()
@@ -69,13 +52,16 @@ def read_settings(filename: str) -> dict:
                         settings['delta_temperature'] = float(flds[4])
                         settings['label_source'] = flds[5]
                         settings['label_sink'] = flds[6]
+                    else:
+                        raise ValueError(f'Run.in contains invalid ensemble {settings["ensemble"]}.'
+                                         f' Expected nvt, npt or heat.')
                 elif flds[0] == 'time_step':
                     settings['time_step'] = float(flds[1])
                 elif flds[0] == 'dump_thermo':
                     settings['dump_thermo'] = int(flds[1])
-                elif flds[0] == 'dump_position':
-                    settings['neighbor'] = int(flds[1])
                 elif flds[0] == 'neighbor':
+                    settings['neighbor'] = int(flds[1])
+                elif flds[0] == 'dump_position':
                     settings['dump_position'] = int(flds[1])
                 elif flds[0] == 'velocity':
                     settings['velocity'] = float(flds[1])
@@ -86,12 +72,11 @@ def read_settings(filename: str) -> dict:
                     potential_filename = flds[1]
                     if 'fcp.txt' in potential_filename:
                         try:
-                            with open(os.path.join(os.path.dirname(filename),
-                                                   os.path.basename(potential_filename)),
-                                      'r') as f:
+                            with open(potential_filename, 'r') as f:
                                 settings['fcp_order'] = int(f.readlines()[1].split()[0])
-                        except IOError:
-                            pass
+                        except IOError as e:
+                            raise IOError(
+                                f'Failed to read fcp potential in file {potential_filename}') from e
                 else:
                     settings[flds[0]] = ' '.join(flds[1:])
     elif filename.endswith('nep.in'):
@@ -121,6 +106,9 @@ def read_loss(filename: str) -> DataFrame:
 
     """
     data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in loss.out, append a dimension
+        data = data.reshape(1, -1)
     if len(data[0]) != 10:
         raise ValueError(f'Input file contains {len(data[0])} data columns.'
                          f' Expected 10 columns.')
@@ -146,7 +134,7 @@ def read_nep(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
     """
     header = []
     parameters = []
-    nheader = 4
+    nheader = 6
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
@@ -164,11 +152,108 @@ def read_nep(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
     for flds in header:
         if flds[0] in ['cutoff']:
             settings[flds[0]] = tuple(map(float, flds[1:]))
-        elif flds[0] in ['n_max', 'l_max', 'ANN']:
+        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
             settings[flds[0]] = tuple(map(int, flds[1:]))
         else:
             settings[flds[0]] = flds[1:]
     return settings, parameters
+
+
+def read_kappa(filename: str) -> DataFrame:
+    """Parses a file in ``kappa.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_kappa.out_output_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in kappa.out, append a dimension
+        data = data.reshape(1, -1)
+    tags = 'kx_in kx_out ky_in ky_out kz_tot'.split()
+    if len(data[0]) != len(tags):
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected {len(tags)} columns.')
+    df = DataFrame(data=data, columns=tags)
+    df['kx_tot'] = df.kx_in + df.kx_out
+    df['ky_tot'] = df.ky_in + df.ky_out
+    return df
+
+
+def read_hac(filename: str) -> DataFrame:
+    """Parses a file in ``hac.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_hac.out_output_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in hac.out, append a dimension
+        data = data.reshape(1, -1)
+    tags = 'time'
+    tags += ' jin_jtot_x jout_jtot_x jin_jtot_y jout_jtot_y jtot_jtot_z'
+    tags += ' kx_in kx_out ky_in ky_out kz_tot'
+    tags = tags.split()
+    if len(data[0]) != len(tags):
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected {len(tags)} columns.')
+    df = DataFrame(data=data, columns=tags)
+    df['kx_tot'] = df.kx_in + df.kx_out
+    df['ky_tot'] = df.ky_in + df.ky_out
+    # remove columns with less relevant data to save space
+    for col in df:
+        if 'jtot' in col or '_in' in col:
+            del df[col]
+    return df
+
+
+def read_thermo(filename: str,
+                natoms: int = 1) -> DataFrame:
+    """Parses a file in ``thermo.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_thermo.out_output_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    natoms
+        number of atoms; used to normalize energies
+
+    """
+    data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in loss.out, append a dimension
+        data = data.reshape(1, -1)
+    if len(data[0]) == 9:
+        # orthorhombic box
+        tags = 'temperature kinetic_energy potential_energy'
+        tags += ' Px Py Pz Lx Ly Lz'
+    elif len(data[0]) == 15:
+        # triclinic box
+        tags = 'temperature kinetic_energy potential_energy'
+        tags += ' Px Py Pz'
+        tags += ' h_xx h_xy h_xz h_yx h_yy h_yz h_zx h_zy h_zz'
+    else:
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected 9 or 15 columns.')
+    df = DataFrame(data=data, columns=tags.split())
+    assert natoms > 0, 'natoms must be positive'
+    df.kinetic_energy /= natoms
+    df.potential_energy /= natoms
+    return df
 
 
 def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
@@ -229,297 +314,6 @@ def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
         structure.info = {i: {'groups': groups[i, :]} for i in range(n_rows)}
 
     return structure, input_parameters
-
-
-def read_kappa(filename: str) -> DataFrame:
-    """Parses a file in ``kappa.out`` format from GPUMD and returns the
-    content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_kappa.out_output_file.
-
-    Parameters
-    ----------
-    filename
-        input file name
-
-    """
-    data = np.loadtxt(filename)
-    tags = 'kx_in kx_out ky_in ky_out kz_tot'.split()
-    if len(data[0]) != len(tags):
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected {len(tags)} columns.')
-    df = DataFrame(data=data, columns=tags)
-    df['kx_tot'] = df.kx_in + df.kx_out
-    df['ky_tot'] = df.ky_in + df.ky_out
-    return df
-
-
-def read_kappas(runpath: str,
-                verbose: bool = False) -> Dict[str, DataFrame]:
-    """Parses all ``kappa.out`` files located in subdirectories of
-    ``runpath`` and returns them as a dictionary. The keys of the
-    dictionary are the subdirectory names and the values are data
-    frames.
-
-    Parameters
-    ----------
-    runpath
-        path to main directory
-    verbose
-        if True print information while parsing
-
-    """
-    if verbose:
-        print(f'Reading from {runpath}')
-    kappas = {}
-    for fname in sorted(glob(os.path.join(runpath, '*/kappa.out'))):
-        tag = os.path.dirname(fname).split('/')[-1]
-        if verbose:
-            print(fname, tag)
-        kappas[tag] = read_kappa(fname)
-    if verbose:
-        print(f'Read {len(kappas)} kappa data sets.')
-    return kappas
-
-
-def read_hac(filename: str) -> DataFrame:
-    """Parses a file in ``hac.out`` format from GPUMD and returns the
-    content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_hac.out_output_file.
-
-    Parameters
-    ----------
-    filename
-        input file name
-
-    """
-    data = np.loadtxt(filename)
-    tags = 'time'
-    tags += ' jin_jtot_x jout_jtot_x jin_jtot_y jout_jtot_y jtot_jtot_z'
-    tags += ' kx_in kx_out ky_in ky_out kz_tot'
-    tags = tags.split()
-    if len(data[0]) != len(tags):
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected {len(tags)} columns.')
-    df = DataFrame(data=data, columns=tags)
-    df['kx_tot'] = df.kx_in + df.kx_out
-    df['ky_tot'] = df.ky_in + df.ky_out
-    # remove columns with less relevant data to save space
-    for col in df:
-        if 'jtot' in col or '_in' in col:
-            del df[col]
-    return df
-
-
-def read_hacs(runpath: str,
-              verbose: bool = False) -> Dict[str, DataFrame]:
-    """Parses all ``hac.out`` files located in subdirectories of
-    ``runpath`` and returns them as a dictionary. The keys of the
-    dictionary are the subdirectory names and the values are data
-    frames.
-
-    Parameters
-    ----------
-    runpath
-        path to main directory
-    verbose
-        if True print information while parsing
-
-    """
-    if verbose:
-        print(f'Reading from {runpath}')
-    hacs = {}
-    for fname in sorted(glob(os.path.join(runpath, '*/hac.out'))):
-        tag = os.path.dirname(fname).split('/')[-1]
-        if verbose:
-            print(fname, tag)
-        hacs[tag] = read_hac(fname)
-    if verbose:
-        print(f'Read {len(hacs)} hac data sets.')
-    return hacs
-
-
-def read_thermo(filename: str,
-                natoms: int = 1) -> DataFrame:
-    """Parses a file in ``thermo.out`` format from GPUMD and returns the
-    content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_thermo.out_output_file.
-
-    Parameters
-    ----------
-    filename
-        input file name
-    natoms
-        number of atoms; used to normalize energies
-
-    """
-    data = np.loadtxt(filename)
-    if len(data[0]) == 9:
-        # orthorhombic box
-        tags = 'temperature kinetic_energy potential_energy'
-        tags += ' Px Py Pz Lx Ly Lz'
-    elif len(data[0]) == 15:
-        # triclinic box
-        tags = 'temperature kinetic_energy potential_energy'
-        tags += ' Px Py Pz'
-        tags += ' h_xx h_xy h_xz h_yx h_yy h_yz h_zx h_zy h_zz'
-    else:
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected 9 or 15 columns.')
-    df = DataFrame(data=data, columns=tags.split())
-    assert natoms > 0, 'natoms must be positive'
-    df.kinetic_energy /= natoms
-    df.potential_energy /= natoms
-    return df
-
-
-def read_thermos(runpath: str,
-                 verbose: bool = False) -> Dict[str, DataFrame]:
-    """Parses all ``thermo.out`` files located in subdirectories of
-    ``runpath`` and returns them as a dictionary. The keys of the
-    dictionary are the subdirectory names and the values are data
-    frames.
-
-    Parameters
-    ----------
-    runpath
-        path to main directory
-    verbose
-        if True print information while parsing
-
-    """
-    if verbose:
-        print(f'Reading from {runpath}')
-    thermos = {}
-    for fname in sorted(glob(os.path.join(runpath, '*/thermo.out'))):
-        tag = os.path.dirname(fname).split('/')[-1]
-        if verbose:
-            print(fname, tag)
-        thermos[tag] = read_thermo(fname)
-    if verbose:
-        print(f'Read {len(thermos)} thermo data sets.')
-    return thermos
-
-
-def update_database(db_file: str,
-                    runpath: str,
-                    overwrite: bool = False,
-                    ndirs: int = 1,
-                    config_filename: str = 'run.in') -> int:
-    """Parses the runs in the given run directory and compiles the
-    information into an entry of the database. The index of the entry
-    is returned. It is assumed that there is a series of
-    subdirectories in ``runpath``, which each contain a ``kappa.out``
-    or ``hac.out`` and a ``thermo.out`` file. The ``runpath`` should
-    contain a configuration file (``run.in`` or ``config``) and a
-    structure file (``xyz.in``).
-
-    The last part of the run directory name is used as a unique
-    identifier. If an entry with the name already exists it will be
-    updated. If not a new row is added.
-
-    Parameters
-    ----------
-    db_file
-        path to database file
-    runpath
-        path to main run directory
-    overwrite
-        if True overwrite ancentry with the same directory name;
-        if False skip the entry
-    ndirs
-        number of directory levels that are used to generate the dirname field
-    config_filename
-        name of configuration; possible values: `run.in`, `config`
-
-    """
-    dirname = '/'.join(os.path.normpath(runpath).split('/')[-ndirs:])
-
-    with connect(db_file) as db:
-        try:
-            row = db.get(dirname=dirname)
-            index = row.id
-        except KeyError:
-            index = None
-        if index is not None and not overwrite:
-            print(f'Skipping row {index}; dirname: {dirname}')
-            return
-
-    # compile information
-    settings = read_settings(os.path.join(runpath, config_filename))
-    structure = read_xyz(os.path.join(runpath, 'xyz.in'))
-    structure.calc = SinglePointCalculator(structure)
-    structure.calc.name = 'gpumd'
-    structure.calc.parameters = settings
-
-    data = {}
-    kappas = read_kappas(runpath)
-    if len(kappas):
-        data['kappas'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
-                          for key, df in kappas.items()}
-    hacs = read_hacs(runpath)
-    if len(hacs):
-        data['hacs'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
-                        for key, df in hacs.items()}
-    thermos = read_thermos(runpath)
-    if len(thermos):
-        data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
-                           for key, df in thermos.items()}
-
-    # compile data that will be stored in fields
-    hostname = socket.gethostname()
-    username = getpass.getuser()
-    information = {'dirname': dirname,
-                   'hostname': hostname,
-                   'username': username,
-                   'data': data,
-                   'n_runs': len(data['thermos'])}
-    for tag in ['temperature', 'Fe_x', 'Fe_y', 'Fe_z', 'fcp_order']:
-        if tag in settings:
-            information[tag] = settings[tag]
-
-    # add to or update database
-    with connect(db_file) as db:
-        try:
-            row = db.get(dirname=dirname)
-            index = row.id
-        except KeyError:
-            index = None
-
-        if index is None:
-            print(f'Adding row; dirname: {dirname}')
-            index = db.write(structure, **information)
-        else:
-            print(f'Updating row {index}; dirname: {dirname}')
-            db.update(index, structure, **information)
-
-    return index
-
-
-def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[str, DataFrame]]:
-    """Parses a database entry and returns a tuple comprising the run
-    settings, the thermal conductivity data (from ``kappa.out`` or
-    ``hac.out`` files) and the thermodynamic data (from ``thermo.out`` files).
-
-    Parameters
-    ----------
-    row
-        row from ASE database
-
-    """
-    thermos = {}
-    for key, data in row.data['thermos'].items():
-        thermos[key] = DataFrame.from_dict(data)
-        kp_data = {}
-    if 'kappas' in row.data:
-        for key, data in row.data['kappas'].items():
-            kp_data[key] = DataFrame.from_dict(data)
-    elif 'hacs' in row.data:
-        for key, data in row.data['hacs'].items():
-            kp_data[key] = DataFrame.from_dict(data)
-    return row.calculator_parameters, kp_data, thermos
 
 
 def write_xyz(filename: str,
@@ -622,7 +416,6 @@ def write_xyz(filename: str,
                 for i, group in enumerate(grouping):
                     if a in group:
                         line += ' {}'.format(i)
-                        break
         lines.append(line)
 
     # Write file
@@ -630,94 +423,228 @@ def write_xyz(filename: str,
         fd.write('\n'.join(lines))
 
 
-def _generator_vf(fname: str,
-                  n_atoms: int):
-    """
-    Generator for velocity and force data from GPUMD
-    """
-    with open(fname) as f:
-        while True:
-            data = np.loadtxt(f, max_rows=n_atoms, dtype=float)
-            if len(data) == 0:
-                break
-            yield data
+# Deprecated! With the `dump_exyz` command one gets `dump.xyz` files
+# that contain positions, velocities and forces
+# def _generator_vf(fname: str,
+#                   n_atoms: int):
+#     """
+#     Generator for velocity and force data from GPUMD
+#     """
+#     with open(fname) as f:
+#         while True:
+#             data = np.loadtxt(f, max_rows=n_atoms, dtype=float)
+#             if len(data) == 0:
+#                 break
+#             yield data
 
 
-def convert_gpumd_run_to_traj(dirname: str,
-                              traj_fname: str,
-                              include_velocities: bool = False,
-                              include_forces: bool = False):
-    """Convert a gpumd trajectory (movie.xyz, velocity.out, force.out) to
-    an ASE trajectory file.
+# def convert_gpumd_run_to_traj(dirname: str,
+#                               traj_fname: str,
+#                               include_velocities: bool = False,
+#                               include_forces: bool = False):
+#     """Convert a gpumd trajectory (movie.xyz, velocity.out, force.out) to
+#     an ASE trajectory file.
 
-    Parameters
-    ----------
-    dirname
-        gpumd run directory
-    traj_fname
-        output trajectory filename
+#     Parameters
+#     ----------
+#     dirname
+#         gpumd run directory
+#     traj_fname
+#         output trajectory filename
 
-    Example
-    -------
-    >>> dirname = 'gpumd-run'
-    >>> traj_fname = 'traj_T100.traj'
-    >>> convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
-    """
+#     Example
+#     -------
+#     >>> dirname = 'gpumd-run'
+#     >>> traj_fname = 'traj_T100.traj'
+#     >>> convert_gpumd_run_to_traj(dirname, traj_fname, include_velocities=True)
+#     """
 
-    # picoseconds to (amu / eV)**0.5 * Ang
-    ps_to_ase = 1e-12 * units.second
+#     # picoseconds to (amu / eV)**0.5 * Ang
+#     ps_to_ase = 1e-12 * units.second
 
-    # setup trajectory file
-    traj = Trajectory(traj_fname, mode='w')
+#     # setup trajectory file
+#     traj = Trajectory(traj_fname, mode='w')
 
-    # filenames
-    fname_xyz = os.path.join(dirname, 'movie.xyz')
-    fname_v = os.path.join(dirname, 'velocity.out')
-    fname_f = os.path.join(dirname, 'force.out')
-    if not os.path.isfile(fname_xyz):
-        raise ValueError(f'{fname_xyz} does not exist')
+#     # filenames
+#     fname_xyz = os.path.join(dirname, 'movie.xyz')
+#     fname_v = os.path.join(dirname, 'velocity.out')
+#     fname_f = os.path.join(dirname, 'force.out')
+#     if not os.path.isfile(fname_xyz):
+#         raise ValueError(f'{fname_xyz} does not exist')
 
-    # read first line to get number of atoms
-    fobj = open(fname_xyz, 'r')
-    n_atoms = int(fobj.readline())
-    print('natoms', n_atoms)
-    fobj.seek(0)
+#     # read first line to get number of atoms
+#     fobj = open(fname_xyz, 'r')
+#     n_atoms = int(fobj.readline())
+#     print('natoms', n_atoms)
+#     fobj.seek(0)
 
-    # setup generators
-    indices = slice(None, None, 1)
-    gen_xyz = iread_xyz(fobj, indices=indices)
-    gen_v = _generator_vf(fname_v, n_atoms)
-    gen_f = _generator_vf(fname_f, n_atoms)
+#     # setup generators
+#     indices = slice(None, None, 1)
+#     gen_xyz = iread_xyz(fobj, indices=indices)
+#     gen_v = _generator_vf(fname_v, n_atoms)
+#     gen_f = _generator_vf(fname_f, n_atoms)
 
-    # loop over all snapshots
-    snapshot_index = 0
-    while True:
-        if snapshot_index % 100 == 0:
-            print('  snapshot', snapshot_index)
+#     # loop over all snapshots
+#     snapshot_index = 0
+#     while True:
+#         if snapshot_index % 100 == 0:
+#             print('  snapshot', snapshot_index)
 
-        # get xyz
-        try:
-            atoms = next(gen_xyz)
-        except Exception:
-            break
-        assert len(atoms) == n_atoms
+#         # get xyz
+#         try:
+#             atoms = next(gen_xyz)
+#         except Exception:
+#             break
+#         assert len(atoms) == n_atoms
 
-        # get velocities
-        if include_velocities:
-            v = next(gen_v)
-            assert v.shape == (n_atoms, 3)
-            atoms.set_velocities(v / ps_to_ase)
+#         # get velocities
+#         if include_velocities:
+#             v = next(gen_v)
+#             assert v.shape == (n_atoms, 3), 'Velocities have wrong shape!'
+#             atoms.set_velocities(v / ps_to_ase)
 
-        # get forces
-        if include_forces:
-            f = next(gen_f)
-            assert f.shape == (n_atoms, 3)
-            calc = SinglePointCalculator(atoms, forces=f)
-            atoms.calc = calc
+#         # get forces
+#         if include_forces:
+#             f = next(gen_f)
+#             assert f.shape == (n_atoms, 3), 'Forces have wrong shape!'
+#             calc = SinglePointCalculator(atoms, forces=f)
+#             atoms.calc = calc
 
-        # finalize and write
-        snapshot_index += 1
-        traj.write(atoms)
+#         # finalize and write
+#         snapshot_index += 1
+#         traj.write(atoms)
 
-    fobj.close()
-    print(f'Converted trajectory of length {snapshot_index}')
+#     fobj.close()
+#     print(f'Converted trajectory of length {snapshot_index}')
+
+
+# Deprecated! Demonstrate in examples
+# def update_database(db_file: str,
+#                     runpath: str,
+#                     overwrite: bool = False,
+#                     ndirs: int = 1,
+#                     config_filename: str = 'run.in') -> int:
+#     """Parses the runs in the given run directory and compiles the
+#     information into an entry of the database. The index of the entry
+#     is returned. It is assumed that there is a series of
+#     subdirectories in ``runpath``, which each contain a ``kappa.out``
+#     or ``hac.out`` and a ``thermo.out`` file. The ``runpath`` should
+#     contain a configuration file (``run.in`` or ``config``) and a
+#     structure file (``xyz.in``).
+
+#     The last part of the run directory name is used as a unique
+#     identifier. If an entry with the name already exists it will be
+#     updated. If not a new row is added.
+
+#     Parameters
+#     ----------
+#     db_file
+#         path to database file
+#     runpath
+#         path to main run directory
+#     overwrite
+#         if True overwrite ancentry with the same directory name;
+#         if False skip the entry
+#     ndirs
+#         number of directory levels that are used to generate the dirname field
+#     config_filename
+#         name of configuration; possible values: `run.in`, `config`
+
+#     """
+#     dirname = '/'.join(os.path.normpath(runpath).split('/')[-ndirs:])
+
+#     with connect(db_file) as db:
+#         try:
+#             row = db.get(dirname=dirname)
+#             index = row.id
+#         except KeyError:
+#             index = None
+#         if index is not None and not overwrite:
+#             print(f'Skipping row {index}; dirname: {dirname}')
+#             return
+
+#     # compile information
+#     settings = read_settings(os.path.join(runpath, config_filename))
+#     structure = read_xyz(os.path.join(runpath, 'xyz.in'))
+#     structure.calc = SinglePointCalculator(structure)
+#     structure.calc.name = 'gpumd'
+#     structure.calc.parameters = settings
+
+#     data = {}
+
+#     kappas = {}
+#     for fname in sorted(glob(os.path.join(runpath, '*/kappa.out'))):
+#         tag = os.path.dirname(fname).split('/')[-1]
+#         kappas[tag] = read_thermo(fname)
+#     if len(kappas):
+#         data['kappas'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+#                           for key, df in kappas.items()}
+
+#     hacs = {}
+#     for fname in sorted(glob(os.path.join(runpath, '*/hac.out'))):
+#         tag = os.path.dirname(fname).split('/')[-1]
+#         hacs[tag] = read_thermo(fname)
+#     if len(hacs):
+#         data['hacs'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+#                         for key, df in hacs.items()}
+
+#     thermos = {}
+#     for fname in sorted(glob(os.path.join(runpath, '*/thermo.out'))):
+#         tag = os.path.dirname(fname).split('/')[-1]
+#         thermos[tag] = read_thermo(fname)
+#     if len(thermos):
+#         data['thermos'] = {key: {col: series.to_numpy() for col, series in df.iteritems()}
+#                            for key, df in thermos.items()}
+
+#     # compile data that will be stored in fields
+#     hostname = socket.gethostname()
+#     username = getpass.getuser()
+#     information = {'dirname': dirname,
+#                    'hostname': hostname,
+#                    'username': username,
+#                    'data': data,
+#                    'n_runs': len(data['thermos'])}
+#     for tag in ['temperature', 'Fe_x', 'Fe_y', 'Fe_z', 'fcp_order']:
+#         if tag in settings:
+#             information[tag] = settings[tag]
+
+#     # add to or update database
+#     with connect(db_file) as db:
+#         try:
+#             row = db.get(dirname=dirname)
+#             index = row.id
+#         except KeyError:
+#             index = None
+
+#         if index is None:
+#             print(f'Adding row; dirname: {dirname}')
+#             index = db.write(structure, **information)
+#         else:
+#             print(f'Updating row {index}; dirname: {dirname}')
+#             db.update(index, structure, **information)
+
+#     return index
+
+
+# def read_from_database(row: AtomsRow) -> Tuple[dict, Dict[str, DataFrame], Dict[str, DataFrame]]:
+#     """Parses a database entry and returns a tuple comprising the run
+#     settings, the thermal conductivity data (from ``kappa.out`` or
+#     ``hac.out`` files) and the thermodynamic data (from ``thermo.out`` files).
+
+#     Parameters
+#     ----------
+#     row
+#         row from ASE database
+
+#     """
+#     thermos = {}
+#     for key, data in row.data['thermos'].items():
+#         thermos[key] = DataFrame.from_dict(data)
+#         kp_data = {}
+#     if 'kappas' in row.data:
+#         for key, data in row.data['kappas'].items():
+#             kp_data[key] = DataFrame.from_dict(data)
+#     elif 'hacs' in row.data:
+#         for key, data in row.data['hacs'].items():
+#             kp_data[key] = DataFrame.from_dict(data)
+#     return row.calculator_parameters, kp_data, thermos
