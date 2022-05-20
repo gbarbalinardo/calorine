@@ -1,6 +1,7 @@
 import os
 import tempfile
 import shutil
+import subprocess
 import warnings
 from collections.abc import Iterable
 
@@ -82,9 +83,9 @@ class GPUMD_NEP(FileIOCalculator):
         # Determine whether to save stdout or not
         if directory is None and '>' not in command:
             # No need to save stdout if we run in temporary directory
-            command += '> /dev/null'
+            command += ' > /dev/null'
         elif '>' not in command:
-            command += '> stdout'
+            command += ' > stdout'
         self.command = command
 
         self.potential_filename = potential_filename
@@ -170,6 +171,10 @@ class GPUMD_NEP(FileIOCalculator):
             raise ValueError('Refusing to run in temporary directory '
                              'and not returning atoms; all results will be gone.')
 
+        if self._use_temporary_directory and only_prepare:
+            raise ValueError('Refusing to only prepare in temporary directory, '
+                             'all files will be removed.')
+
         # Write files and run
         FileIOCalculator.write_input(self, self.atoms)
         self._write_runfile(parameters)
@@ -182,7 +187,22 @@ class GPUMD_NEP(FileIOCalculator):
         if only_prepare:
             return None
 
-        self.execute()
+        # Execute the calculation.
+        # Once a new release of ASE is made
+        # (>3.22.1), the below lines can be replaced with
+        # self.execute()
+        command = self.command
+        if 'PREFIX' in command:
+            command = command.replace('PREFIX', self.prefix)
+        proc = subprocess.Popen(command, shell=True, cwd=self.directory)
+
+        errorcode = proc.wait()
+        if errorcode:
+            path = os.path.abspath(self.directory)
+            msg = ('Calculator "{}" failed with command "{}" failed in '
+                   '{} with error code {}'.format(self.name, command,
+                                                  path, errorcode))
+            raise RuntimeError(msg)
 
         # Extract last snapshot if needed
         if return_last_atoms:
@@ -197,32 +217,6 @@ class GPUMD_NEP(FileIOCalculator):
         else:
             return None
 
-    def relax(self,
-              force_tolerance=1e-6,
-              max_number_of_steps=10000):
-        """
-        Run a relaxation with fixed cell size and shape,
-        using steepest descent as implemented in GPUMD.
-
-        Parameters
-        ----------
-        force_tolerance
-            Force tolerance in eV/A.
-            Default: 1e-6
-        max_number_of_steps
-            The maximum number of steps run before quitting
-            even if force tolerance is not reached.
-            Default: 10,000
-
-        Returns
-        -------
-        The relaxed structure object.
-        """
-        parameters = [*self.single_point_parameters,
-                      ('minimize', ['sd', force_tolerance, max_number_of_steps]),
-                      *self.single_point_parameters]
-        return self.run_custom_md(parameters=parameters, return_last_atoms=True)
-
     def write_input(self, atoms, properties=None, system_changes=None):
         """
         Write the input files necessary for a single-point calculation.
@@ -230,18 +224,12 @@ class GPUMD_NEP(FileIOCalculator):
         if self._use_temporary_directory:
             self._make_new_tmp_directory()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
-        self._write_single_point_calculation_runfile()
+        self._write_runfile(parameters=self.single_point_parameters)
         self._write_jobfile()
         write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
                   structure=atoms,
                   maximum_neighbors=self.maximum_neighbors,
                   cutoff=self.cutoff)
-
-    def _write_single_point_calculation_runfile(self):
-        """Single point calculations can be done by performing a one-step
-        molecular dynamics simulation in GPUMD. This function writes the
-        corresponding input file."""
-        self._write_runfile(parameters=self.single_point_parameters)
 
     def _write_runfile(self, parameters):
         """Write run.in file to define input parameters for MD simulation.
@@ -266,7 +254,7 @@ class GPUMD_NEP(FileIOCalculator):
             # Write all keywords with parameter(s)
             for key, val in parameters:
                 f.write(f'{key} ')
-                if isinstance(val, Iterable):
+                if isinstance(val, Iterable) and not isinstance(val, str):
                     for v in val:
                         f.write(f'{v} ')
                 else:
