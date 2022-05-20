@@ -2,7 +2,7 @@ import os
 import contextlib
 import shutil
 import tempfile
-from typing import List
+from typing import List, Tuple
 import warnings
 import numpy as np
 from ase import Atoms
@@ -147,3 +147,52 @@ def get_descriptors(
     if use_dummy_nep2_potential and debug:
         print(f'DEBUG - Directory containing dummy nep.in: {tmp_dir}')
     return descriptors_per_atom
+
+
+def get_potential_forces_and_virials(structure: Atoms,
+                                     potential_filename: str = None,
+                                     debug: bool = False) -> Tuple[np.ndarray]:
+    """Calculates the per-atom potential, forces and virials for a given structure.
+    A NEP model defined by a nep.txt-file needs to be provided.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential. Defaults to None.
+    debug
+        Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+
+    Returns
+    -------
+        (potential, forces, virials) for the supplied structure,
+        with shapes (N_atoms,), (N_atoms,3), (N_atoms,9)
+    """
+    if potential_filename is None:
+        raise ValueError('Potential must be defined!')
+    local_structure = structure.copy()
+    if local_structure.cell.rank == 0:
+        warnings.warn('Using default unit cell (box with side 100 Å).')
+        _set_default_cell(local_structure)
+
+    N_atoms = len(local_structure)
+    c = local_structure.get_cell(complete=True).flatten()
+    box = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
+
+    symbols = local_structure.get_chemical_symbols()
+    positions = list(local_structure.get_positions().T.flatten())  # [x1, ..., xN, y1, ... yN,...]
+
+    # Disable output from C++ code by default
+    if debug:
+        energies, forces, virials = _nepy.get_potential_forces_and_virials(
+            potential_filename, N_atoms, box, symbols, positions)
+    else:
+        with open(os.devnull, 'w') as f:
+            with contextlib.redirect_stdout(f):
+                with contextlib.redirect_stderr(f):
+                    energies, forces, virials = _nepy.get_potential_forces_and_virials(
+                        potential_filename, N_atoms, box, symbols, positions)
+    forces_per_atom = np.array(forces).reshape(-1, N_atoms).T
+    virials_per_atom = np.array(virials).reshape(-1, N_atoms).T
+    return np.array(energies), forces_per_atom, virials_per_atom

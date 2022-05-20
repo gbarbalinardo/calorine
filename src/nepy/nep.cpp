@@ -1447,6 +1447,7 @@ void NEP3::compute(
     exit(1);
   }
   if (N != potential.size()) {
+    std::cout << potential.size();
     std::cout << "Type and potential sizes are inconsistent.\n";
     exit(1);
   }
