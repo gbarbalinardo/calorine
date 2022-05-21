@@ -70,9 +70,35 @@ pages:
   tags:
     - linux
   script:
-    - sphinx-build -W doc/ public/
-    - ls -l public/
+    # prepare homepage
+    - mkdir -p public/dev
+    # --------------------------
+    # DEVELOPMENT VERSION
+    - git checkout master
+    - tag=$(git describe | tail -1)
+    - echo "tag= $tag"
+    # code coverage report
+    - cp -dr htmlcov/ public/dev/coverage/
+    # build user guide
+    - sed -i "s/version = ''/version = '$tag'/" doc/conf.py
+    - cat doc/conf.py
+    - sphinx-build -W doc/ public/dev/
+    # --------------------------
+    # STABLE VERSION
+    - git checkout -- doc/conf.py
+    - tag=$(git tag | tail -1)
+    - echo "tag= $tag"
+    - git checkout $tag
+    # reinstall to make sure we are referring to the correct version
+    - rm -fr $INSTDIR_LINUX
+    - pip3 install --target=$INSTDIR_LINUX .
+    # code coverage report
     - cp -dr htmlcov/ public/coverage/
+    # build user guide
+    - sphinx-build -W doc/ public/
+    # --------------------------
+    # clean up
+    - ls -l public/
     - chmod go-rwX -R public/
   artifacts:
     expire_in: 2 days
