@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import os
+import re
 import sys
 import sphinx_rtd_theme
 
@@ -21,6 +22,7 @@ extensions = [
     'sphinx.ext.graphviz',
     'sphinx_autodoc_typehints',
     'sphinx_sitemap',
+    'cloud_sptheme.ext.table_styling',
     'nbsphinx']
 
 graphviz_output_format = 'svg'
@@ -32,11 +34,15 @@ pygments_style = 'sphinx'
 todo_include_todos = True
 
 # Collect basic information from main module
-version = '0.1'
+with open('../calorine/__init__.py') as fd:
+    lines = '\n'.join(fd.readlines())
+version = ''
+if len(version) == 0:
+    version = re.search("__version__ = '(.*)'", lines).group(1)
 release = ''
-copyright = 'CMMT'
-project = 'calorine'
-author = 'various'
+copyright = re.search("__copyright__ = '(.*)'", lines).group(1)
+project = re.search("__project__ = '(.*)'", lines).group(1)
+author = re.search("__maintainer__ = '(.*)'", lines).group(1)
 
 site_url = 'https://calorine.materialsmodeling.org/'
 html_css_files = ['custom.css']
@@ -46,12 +52,20 @@ html_theme = 'sphinx_rtd_theme'
 html_theme_path = [sphinx_rtd_theme.get_html_theme_path()]
 html_static_path = ['_static']
 html_theme_options = {'display_version': True}
+html_context = {
+    'current_version': version,
+    'versions':
+        [('latest stable release',
+          '{}'.format(site_url)),
+         ('development version',
+          '{}/dev'.format(site_url))]}
 htmlhelp_basename = 'calorinedoc'
-intersphinx_mapping = {
-    'python': ('https://docs.python.org/3/', None),
-    'numpy': ('https://docs.scipy.org/doc/numpy/', None),
-    'scipy': ('https://docs.scipy.org/doc/scipy/reference/', None),
-}
+intersphinx_mapping = \
+    {'ase':     ('https://wiki.fysik.dtu.dk/ase', None),
+     'numpy':   ('https://numpy.org/doc/stable/', None),
+     'h5py':    ('http://docs.h5py.org/en/latest/', None),
+     'scipy':   ('https://scipy.github.io/devdocs/', None),
+     'sklearn': ('https://scikit-learn.org/stable', None)}
 
 # Settings for nbsphinx
 nbsphinx_execute = 'never'
