@@ -45,7 +45,7 @@ def calculator(request, tmpdir) -> GPUMD_NEP:
     elif nep_version == 2:
         fname = nep2_fname
     else:
-        raise NotImplementedError('Only NEP3 is currently tested.')
+        raise NotImplementedError('Only NEP2 and NEP3 are currently tested.')
     if specified_dir:
         return GPUMD_NEP(fname,
                          directory=tmpdir)
@@ -315,7 +315,8 @@ def test_write_jobfile(calculator):
 
 @pytest.mark.parametrize('calculator, target_energy, target_stress',
                          [((3, True), -4.8747868538,
-                           [-0.17525766, -0.17440966, -0.17390886, 0, 0, 0])],
+                           [-0.17525766, -0.17440966, -0.17390886,
+                            -7.08215934e-08, -5.95844148e-08, -5.78122793e-03])],
                          indirect=['calculator'],
                          )
 def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, calculator,
@@ -370,8 +371,10 @@ def test_get_forces(PbTe, calculator, expected_forces):
 
 
 @pytest.mark.parametrize('calculator, expected_stress',
-                         [((3, True), [-0.15837644, -0.15825044, -0.15815363, 0, 0, 0]),
-                          ((3, False), [-0.15837644, -0.15825044, -0.15815363, 0, 0, 0]),
+                         [((3, True), [-0.15837644, -0.15825044, -0.15815363,
+                                       -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
+                          ((3, False), [-0.15837644, -0.15825044, -0.15815363,
+                                        -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
                           ((2, False), [0, 0, 0, 0, 0, 0])],
                          indirect=['calculator'],
                          )

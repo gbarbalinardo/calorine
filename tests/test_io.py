@@ -1,7 +1,9 @@
+import tempfile
+import pytest
+
+import numpy as np
 from ase import Atoms
 from ase.io import read, write
-import pytest
-import numpy as np
 from ase.build import bulk
 from calorine.io import read_settings, read_loss, read_nep, \
     read_thermo, read_kappa, read_hac, read_xyz, write_xyz
@@ -304,28 +306,84 @@ def test_read_hac_malformed_file(tmpdir):
 # --- read_thermo ---
 def test_read_thermo_orthorhombic():
     """Reads a thermo.out file with an orthorhombic structure"""
-    thermo = read_thermo('tests/example_files/thermo_ortho.out')
+    thermo = read_thermo('tests/example_files/thermo_ortho_v3.2.out')
     columns_check = thermo.columns == ['temperature', 'kinetic_energy', 'potential_energy',
-                                       'Px', 'Py', 'Pz',
-                                       'Lx', 'Ly', 'Lz']
+                                       'stress_xx', 'stress_yy', 'stress_zz',
+                                       'cell_xx', 'cell_yy', 'cell_zz']
     assert columns_check.all()
 
 
 def test_read_thermo_triclinic():
     """Reads a thermo.out file with an triclinic structure"""
-    thermo = read_thermo('tests/example_files/thermo_tri.out')
+    thermo = read_thermo('tests/example_files/thermo_tri_v3.2.out')
     columns_check = thermo.columns == ['temperature', 'kinetic_energy', 'potential_energy',
-                                       'Px', 'Py', 'Pz',
-                                       'h_xx', 'h_xy', 'h_xz',
-                                       'h_yx', 'h_yy', 'h_yz',
-                                       'h_zx', 'h_zy', 'h_zz'
+                                       'stress_xx', 'stress_yy', 'stress_zz',
+                                       'cell_xx', 'cell_xy', 'cell_xz',
+                                       'cell_yx', 'cell_yy', 'cell_yz',
+                                       'cell_zx', 'cell_zy', 'cell_zz'
                                        ]
     assert columns_check.all()
 
 
+@pytest.mark.parametrize('test_input',
+                         [
+                             # 9 columns --> orthorhombic cell pre GPUMD v3.3.1
+                             (['temperature', 'kinetic_energy', 'potential_energy',
+                               'stress_xx', 'stress_yy', 'stress_zz',
+                               'cell_xx', 'cell_yy', 'cell_zz']),
+                             # 15 columns --> triclinc cell pre GPUMD v3.3.1
+                             (['temperature', 'kinetic_energy', 'potential_energy',
+                               'stress_xx', 'stress_yy', 'stress_zz',
+                               'cell_xx', 'cell_xy', 'cell_xz',
+                               'cell_yx', 'cell_yy', 'cell_yz',
+                               'cell_zx', 'cell_zy', 'cell_zz']),
+                             # 12 columns --> orthorhombic cell GPUMD v3.3.1 forward
+                             (['temperature', 'kinetic_energy', 'potential_energy',
+                               'stress_xx', 'stress_yy', 'stress_zz',
+                               'stress_yz', 'stress_xz', 'stress_xy',
+                               'cell_xx', 'cell_yy', 'cell_zz']),
+                             # 18 columns --> triclinic cell GPUMD v3.3.1 forward
+                             (['temperature', 'kinetic_energy', 'potential_energy',
+                               'stress_xx', 'stress_yy', 'stress_zz',
+                               'stress_yz', 'stress_xz', 'stress_xy',
+                               'cell_xx', 'cell_xy', 'cell_xz',
+                               'cell_yx', 'cell_yy', 'cell_yz',
+                               'cell_zx', 'cell_zy', 'cell_zz'])
+                         ])
+def test_read_thermo_pass(test_input):
+    """Reads dummy thermo.out files and checks that the correct columns are being returned"""
+    s = ' '.join(map(str, range(len(test_input)))) + '\n'
+    tmpfile = tempfile.NamedTemporaryFile()
+    with open(tmpfile.name, 'w') as f:
+        for _ in range(10):
+            f.write(s)
+    with open(tmpfile.name, 'r') as f:
+        thermo = read_thermo(f.name)
+    tmpfile.close()
+    columns_check = thermo.columns == test_input
+    assert columns_check.all()
+
+
+def test_read_thermo_fail():
+    """Checks that ValueError is raised if the number of columns is incorrect"""
+    for n in range(1, 20):
+        s = ' '.join(map(str, range(n))) + '\n'
+        tmpfile = tempfile.NamedTemporaryFile()
+        with open(tmpfile.name, 'w') as f:
+            for _ in range(10):
+                f.write(s)
+        with open(tmpfile.name, 'r') as f:
+            if n in [9, 15, 12, 18]:
+                _ = read_thermo(f.name)
+            else:
+                with pytest.raises(ValueError):
+                    read_thermo(f.name)
+        tmpfile.close()
+
+
 def test_read_thermo_malformed_file(tmpdir):
     """Tries to read a malformed thermo.out file"""
-    p = tmpdir.join('termo_invalid.out')
+    p = tmpdir.join('thermo_invalid.out')
     p.write('NaN NaN NaN NaN NaN NaN\n')
     with pytest.raises(ValueError):
         read_thermo(f'{p}')
