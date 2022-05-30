@@ -23,18 +23,3 @@ Installing the development version
 If installation via pip fails or if you want to use the most recent (development) version you can do::
 
     pip install --user git+https://gitlab.com/materials-modeling/calorine.git
-
-Manual installation (primarily for developers)
-----------------------------------------------
-
-To manually install :program:`calorine`, you can do:
-
-    git clone git@gitlab.com:materials-modeling/calorine.git
-    cd calorine
-    export PYTHONPATH=$PYTHONPATH:$PWD
-    cd src/nepy
-    c++ -O3 -Wall -shared -std=c++11 -fPIC -I/usr/include/python3.8 nepy.cpp -o _nepy$(python3-config --extension-suffix)
-    export PYTHONPATH=$PYTHONPATH:$PWD
-
-The last three lines are only necessary if you want to install the PyBind interface.
-Note that `python3.8` should be replaced with the Python version installed on your machine.
