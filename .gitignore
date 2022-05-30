@@ -5,6 +5,7 @@ tmp*
 html/
 public*/
 my_*/
+report.xml
 
 # data files that should not be included
 log.*

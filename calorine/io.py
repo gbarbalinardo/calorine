@@ -240,15 +240,26 @@ def read_thermo(filename: str,
     if len(data[0]) == 9:
         # orthorhombic box
         tags = 'temperature kinetic_energy potential_energy'
-        tags += ' Px Py Pz Lx Ly Lz'
+        tags += ' stress_xx stress_yy stress_zz'
+        tags += ' cell_xx cell_yy cell_zz'
+    elif len(data[0]) == 12:
+        # orthorhombic box with stresses in Voigt notation (v3.3.1+)
+        tags = 'temperature kinetic_energy potential_energy'
+        tags += ' stress_xx stress_yy stress_zz stress_yz stress_xz stress_xy'
+        tags += ' cell_xx cell_yy cell_zz'
     elif len(data[0]) == 15:
         # triclinic box
         tags = 'temperature kinetic_energy potential_energy'
-        tags += ' Px Py Pz'
-        tags += ' h_xx h_xy h_xz h_yx h_yy h_yz h_zx h_zy h_zz'
+        tags += ' stress_xx stress_yy stress_zz'
+        tags += ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
+    elif len(data[0]) == 18:
+        # triclinic box with stresses in Voigt notation (v3.3.1+)
+        tags = 'temperature kinetic_energy potential_energy'
+        tags += ' stress_xx stress_yy stress_zz stress_yz stress_xz stress_xy'
+        tags += ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
     else:
         raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected 9 or 15 columns.')
+                         ' Expected 9, 12, 15 or 18 columns.')
     df = DataFrame(data=data, columns=tags.split())
     assert natoms > 0, 'natoms must be positive'
     df.kinetic_energy /= natoms

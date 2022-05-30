@@ -284,8 +284,7 @@ class GPUMD_NEP(FileIOCalculator):
         energy = line[2]
 
         # Stress
-        stress = [v for v in line[3:6]]
-        stress.extend([0, 0, 0])  # no off-diagonal stress components from GPUMD atm
+        stress = [v for v in line[3:9]]
         stress = -GPa * np.array(stress)
 
         if np.any(np.isnan(stress)) or np.isnan(energy):
