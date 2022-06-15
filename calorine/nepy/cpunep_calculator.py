@@ -4,6 +4,7 @@ from typing import List
 import numpy as np
 from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
+from tempfile import TemporaryFile
 import _nepy
 
 
@@ -78,11 +79,10 @@ class CPUNEP(Calculator):
             self.nepy = _nepy.NEPY(self.potential_filename, self.N_atoms,
                                    cell, symbols, positions)
         else:
-            with open(os.devnull, 'w') as f:
+            with TemporaryFile('w') as f:
                 with contextlib.redirect_stdout(f):
-                    with contextlib.redirect_stderr(f):
-                        self.nepy = _nepy.NEPY(self.potential_filename,
-                                               self.N_atoms, cell, symbols, positions)
+                    self.nepy = _nepy.NEPY(self.potential_filename,
+                                           self.N_atoms, cell, symbols, positions)
 
     def set_atoms(self, atoms: Atoms):
         """Updates the Atoms object.
