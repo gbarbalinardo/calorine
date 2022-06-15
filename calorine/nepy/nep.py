@@ -5,8 +5,8 @@ import tempfile
 from typing import List, Tuple
 import warnings
 import numpy as np
-from ase import Atoms
 import _nepy
+from ase import Atoms
 
 
 def _create_dummy_nep2(potential_filename: str, symbols: List[str]) -> None:
@@ -75,7 +75,7 @@ def _clean_tmp_dir(directory: str) -> None:
     shutil.rmtree(directory)
 
 
-def _set_default_cell(structure: Atoms, box_length: float = 100):
+def set_default_cell(structure: Atoms, box_length: float = 100):
     """Adds a cubic box to an Atoms object. Atoms object is edited in-place.
 
     Parameters
@@ -113,12 +113,12 @@ def get_descriptors(
     """
     local_structure = structure.copy()
     if local_structure.cell.rank == 0:
-        warnings.warn('Using default unit cell (box with side 100 Å).')
-        _set_default_cell(local_structure)
+        warnings.warn('Using default unit cell (cubic with side 100 Å).')
+        set_default_cell(local_structure)
 
     N_atoms = len(local_structure)
     c = local_structure.get_cell(complete=True).flatten()
-    box = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
+    cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
 
     symbols = local_structure.get_chemical_symbols()
     positions = list(local_structure.get_positions().T.flatten())  # [x1, ..., xN, y1, ... yN,...]
@@ -131,15 +131,14 @@ def get_descriptors(
 
     # Disable output from C++ code by default
     if debug:
-        all_descriptors = _nepy.get_descriptors(
-            potential_filename, N_atoms, box, symbols, positions)
+        nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
     else:
         with open(os.devnull, 'w') as f:
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
-                    all_descriptors = _nepy.get_descriptors(
-                        potential_filename, N_atoms, box, symbols, positions)
+                    nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
 
+    all_descriptors = nepy.get_descriptors()
     descriptors_per_atom = np.array(all_descriptors).reshape(-1, N_atoms).T
 
     if use_dummy_nep2_potential and not debug:
@@ -173,26 +172,26 @@ def get_potential_forces_and_virials(structure: Atoms,
         raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     if local_structure.cell.rank == 0:
-        warnings.warn('Using default unit cell (box with side 100 Å).')
-        _set_default_cell(local_structure)
+        warnings.warn('Using default unit cell (cubic with side 100 Å).')
+        set_default_cell(local_structure)
 
     N_atoms = len(local_structure)
     c = local_structure.get_cell(complete=True).flatten()
-    box = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
+    cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
 
     symbols = local_structure.get_chemical_symbols()
     positions = list(local_structure.get_positions().T.flatten())  # [x1, ..., xN, y1, ... yN,...]
 
     # Disable output from C++ code by default
     if debug:
-        energies, forces, virials = _nepy.get_potential_forces_and_virials(
-            potential_filename, N_atoms, box, symbols, positions)
+        nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
     else:
         with open(os.devnull, 'w') as f:
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
-                    energies, forces, virials = _nepy.get_potential_forces_and_virials(
-                        potential_filename, N_atoms, box, symbols, positions)
+                    nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
+
+    energies, forces, virials = nepy.get_potential_forces_and_virials()
     forces_per_atom = np.array(forces).reshape(-1, N_atoms).T
     virials_per_atom = np.array(virials).reshape(-1, N_atoms).T
     return np.array(energies), forces_per_atom, virials_per_atom

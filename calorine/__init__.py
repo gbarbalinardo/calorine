@@ -8,7 +8,7 @@ from .io import (read_kappa,
                  read_settings,
                  read_xyz,
                  write_xyz)
-from .ase_calculator import GPUMD_NEP
+from .gpunep_calculator import GPUNEP
 
 __project__ = 'calorine'
 __description__ = 'Some like it hot'
@@ -19,7 +19,7 @@ __maintainer__ = 'The calorine developers team'
 __status__ = 'Stable'
 __url__ = 'http://calorine.materialsmodeling.org/'
 
-__all__ = ['GPUMD_NEP',
+__all__ = ['GPUNEP',
            'read_thermo',
            'read_kappa',
            'read_settings',

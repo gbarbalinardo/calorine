@@ -46,7 +46,7 @@ def test_get_descriptors_no_cell():
     with pytest.warns(UserWarning) as record:
         descriptors = get_descriptors(CO)
     assert len(record) == 1
-    assert record[0].message.args[0] == 'Using default unit cell (box with side 100 Å).'
+    assert record[0].message.args[0] == 'Using default unit cell (cubic with side 100 Å).'
     assert descriptors.shape == (2, 52)
 
 
@@ -172,7 +172,7 @@ def test_get_potential_forces_and_virials_no_cell():
         energies, forces, virials = get_potential_forces_and_virials(
             CO, potential_filename=nep2_dummy)
     assert len(record) == 1
-    assert record[0].message.args[0] == 'Using default unit cell (box with side 100 Å).'
+    assert record[0].message.args[0] == 'Using default unit cell (cubic with side 100 Å).'
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
@@ -208,6 +208,7 @@ def test_get_potential_forces_and_virials_several_different_species():
     expected_forces_PbTe = np.loadtxt(
         'tests/expected_descriptors/CON_3atom_NEP2_dummy_force.out')
     assert np.allclose(forces, expected_forces_PbTe, atol=1e-12, rtol=0)
+    assert np.allclose(forces, np.zeros((3, 3)), atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_no_potential():
