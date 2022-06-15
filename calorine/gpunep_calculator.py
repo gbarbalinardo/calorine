@@ -13,8 +13,13 @@ from ase.units import GPa
 from .io import write_xyz
 
 
-class GPUMD_NEP(FileIOCalculator):
-    """This class provides an ASE calculator for GPUMD.
+class GPUNEP(FileIOCalculator):
+    """This class provides an ASE calculator for NEP calculations with
+    GPUMD.
+
+    This calculator writes files that are input to the `gpumd`
+    executable. It is thus likely to be slow if many calculations
+    are to be performed.
 
     Parameters
     ----------
@@ -47,7 +52,7 @@ class GPUMD_NEP(FileIOCalculator):
     Example
     -------
 
-    >>> calc = GPUMD_NEP('nep.txt')
+    >>> calc = GPUNEP('nep.txt')
     >>> atoms.calc = calc
     >>> atoms.get_potential_energy()
     """
@@ -74,7 +79,7 @@ class GPUMD_NEP(FileIOCalculator):
                  maximum_neighbors: int = None,
                  directory: str = None,
                  cutoff: float = None,
-                 label: str = 'gpumd_nep',
+                 label: str = 'GPUNEP',
                  atoms: Atoms = None,
                  command: str = command,
                  prefix: str = 'to_run'):

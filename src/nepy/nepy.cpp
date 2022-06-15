@@ -1,3 +1,4 @@
+#include "nepy.h"
 #include "nep.cpp"
 #include "nep.h"
 #include <cmath>
@@ -9,15 +10,46 @@
 
 namespace py = pybind11;
 
-/// Local struct to hold an atomic configuration.
-struct Atom
+NEPY::NEPY(const std::string &potential_filename, int N_atoms, std::vector<double> cell, std::vector<std::string> atom_symbols, std::vector<double> positions) : nep(potential_filename), potential_filename(potential_filename)
 {
-  int N;
-  std::vector<int> type;
-  std::vector<double> box, position;
-};
+  /**
+   @brief Wrapper class for NEP3 in nep.cpp.
+   @details This class wraps the setup functionality of the NEP3 class in nep.cpp.
+   @param potential_filename   Path to the NEP model (/path/nep.txt).
+   @param N_atoms              The number of atoms in the structure.
+   @param cell                  The cell vectors for the structure.
+   @param atom_symbols         The atomic symbol for each atom in the structure.
+   @param positions            The position for each atom in the structure.
+  */
+  atom.N = N_atoms;
+  atom.position = positions;
+  atom.cell = cell;
+  atom.type.resize(atom.N);
 
-std::vector<std::string> getAtomSymbols(std::string potential_filename)
+  std::vector<std::string>
+      model_atom_symbols = _getAtomSymbols(potential_filename); // load atom symbols used in model
+  _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
+}
+
+std::vector<double> NEPY::getDescriptors()
+{
+  std::vector<double> descriptor(atom.N * nep.annmb.dim);
+  nep.find_descriptor(
+      atom.type, atom.cell, atom.position, descriptor);
+  return descriptor;
+}
+
+std::tuple<std::vector<double>, std::vector<double>, std::vector<double>> NEPY::getPotentialForcesAndVirials()
+{
+  std::vector<double> potential(atom.N);
+  std::vector<double> force(atom.N * 3);
+  std::vector<double> virial(atom.N * 9);
+  nep.compute(
+      atom.type, atom.cell, atom.position, potential, force, virial);
+  return std::make_tuple(potential, force, virial);
+}
+
+std::vector<std::string> NEPY::_getAtomSymbols(std::string potential_filename)
 /**
  @brief Fetches atomic symbols
  @details This function fetches the atomic symbols from the header of a NEP model. These are later used to ensure consistent indices for the atom types.
@@ -43,13 +75,12 @@ std::vector<std::string> getAtomSymbols(std::string potential_filename)
   return atom_symbols;
 }
 
-void convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols, std::vector<std::string> model_atom_symbols, std::vector<int> &type)
+void NEPY::_convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols, std::vector<std::string> model_atom_symbols, std::vector<int> &type)
 {
   for (int n = 0; n < N; n++)
   {
     // Convert atom type to index for consistency with nep.txt (potential_filename)
     std::string atom_symbol = atom_symbols[n];
-    std::cout << atom_symbol << "\n";
     bool is_allowed_element = false;
     for (int t = 0; (unsigned)t < model_atom_symbols.size(); ++t)
     {
@@ -57,7 +88,6 @@ void convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols, std::
       {
         type[n] = t;
         is_allowed_element = true;
-        std::cout << type[n] << "\n";
       }
     }
     if (!is_allowed_element)
@@ -68,94 +98,57 @@ void convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols, std::
   }
 }
 
-std::vector<double> getDescriptors(std::string potential_filename, int N_atoms, std::vector<double> box, std::vector<std::string> atom_symbols, std::vector<double> positions)
+void NEPY::setPositions(std::vector<double> positions)
 {
-  /**
-  @brief Get descriptors for structure.
-  @details This function computes the NEP descriptors given a structure and a NEP model defined by a `nep.txt` file.
-  @param potential_filename   Path to the NEP model (/path/nep.txt).
-  @param N_atoms              The number of atoms in the structure.
-  @param box                  The cell vectors for the structure.
-  @param atom_symbols         The atomic symbol for each atom in the structure.
-  @param positions            The position for each atom in the structure.
-*/
-
-  /* Initialize atoms object */
-  Atom atom;
-  atom.N = N_atoms;
-  atom.type.resize(atom.N);
-  atom.position.resize(atom.N * 3);
-  atom.box.resize(9);
-  /* Write positions, cell and atom types */
-  atom.position = positions;
-  atom.box = box;
-  std::vector<std::string>
-      model_atom_symbols = getAtomSymbols(potential_filename); // load atom symbols used in model
-  convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
-
-  /* Define NEP model and get descriptors */
-  NEP3 nep(potential_filename);
-  std::vector<double> descriptor(atom.N * nep.annmb.dim);
-  nep.find_descriptor(
-      atom.type, atom.box, atom.position, descriptor);
-  return descriptor;
+  for (int i = 0; i < atom.N * 3; i++)
+  {
+    atom.position[i] = positions[i];
+  }
 }
 
-std::tuple<std::vector<double>, std::vector<double>, std::vector<double>> getPotentialForcesAndVirials(std::string potential_filename, int N_atoms, std::vector<double> box, std::vector<std::string> atom_symbols, std::vector<double> positions)
+void NEPY::setCell(std::vector<double> cell)
 {
-  /**
-  @brief Get per atom potential, forces and virials for a structure.
-  @details This function computes the NEP descriptors given a structure and a NEP model defined by a `nep.txt` file.
-  @param potential_filename   Path to the NEP model (/path/nep.txt).
-  @param N_atoms              The number of atoms in the structure.
-  @param box                  The cell vectors for the structure.
-  @param atom_symbols         The atomic symbol for each atom in the structure.
-  @param positions            The position for each atom in the structure.
-*/
+  for (int i = 0; i < 9; i++)
+  {
+    atom.cell[i] = cell[i];
+  }
+}
 
-  /* Initialize atoms object */
-  Atom atom;
-  atom.N = N_atoms;
-  atom.type.resize(atom.N);
-  atom.position.resize(atom.N * 3);
-  atom.box.resize(9);
-  /* Write positions, cell and atom types */
-  atom.position = positions;
-  atom.box = box;
+void NEPY::setSymbols(std::vector<std::string> atom_symbols)
+{
   std::vector<std::string>
-      model_atom_symbols = getAtomSymbols(potential_filename); // load atom symbols used in model
-  convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
-  /* Define NEP model and get descriptors */
-  NEP3 nep(potential_filename);
-  std::vector<double> potential(atom.N);
-  std::vector<double> force(atom.N * 3);
-  std::vector<double> virial(atom.N * 9);
-  nep.compute(
-      atom.type, atom.box, atom.position, potential, force, virial);
-  return std::make_tuple(potential, force, virial);
+      model_atom_symbols = _getAtomSymbols(potential_filename); // load atom symbols used in model
+  _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
 }
 
 PYBIND11_MODULE(_nepy, m)
 {
   m.doc() = "Pybind11 interface for NEP";
-  m.def(
-      "get_descriptors",
-      &getDescriptors,
-      "A function for extracting NEP descriptors",
-      py::arg("potential_filename"),
-      py::arg("N_atoms"),
-      py::arg("box"),
-      py::arg("atom_symbols"),
-      py::arg("positions"),
-      py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>());
-  m.def(
-      "get_potential_forces_and_virials",
-      &getPotentialForcesAndVirials,
-      "A function for extracting energies, forces and virials for a system with a given NEP potential",
-      py::arg("potential_filename"),
-      py::arg("N_atoms"),
-      py::arg("box"),
-      py::arg("atom_symbols"),
-      py::arg("positions"),
-      py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>());
+  py::class_<NEPY>(m, "NEPY")
+      .def(
+          py::init<const std::string &, int, std::vector<double>, std::vector<std::string>, std::vector<double>>(),
+          py::arg("potential_filename"),
+          py::arg("N_atoms"),
+          py::arg("cell"),
+          py::arg("atom_symbols"),
+          py::arg("positions"),
+          py::call_guard<py::scoped_ostream_redirect, py::scoped_estream_redirect>())
+      .def("set_positions",
+           &NEPY::setPositions,
+           "Set atom positions",
+           py::arg("positions"))
+      .def("set_cell",
+           &NEPY::setCell,
+           "Set cell",
+           py::arg("cell"))
+      .def("set_symbols",
+           &NEPY::setSymbols,
+           "Set atom symbols",
+           py::arg("atom_symbols"))
+      .def("get_descriptors",
+           &NEPY::getDescriptors,
+           "Get descriptors")
+      .def("get_potential_forces_and_virials",
+           &NEPY::getPotentialForcesAndVirials,
+           "Get potential, forces and virials");
 }

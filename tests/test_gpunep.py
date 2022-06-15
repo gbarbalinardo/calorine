@@ -1,6 +1,6 @@
 import pytest
 from typing import List, Tuple
-from calorine.ase_calculator import GPUMD_NEP
+from calorine import GPUNEP
 import numpy as np
 from ase import Atoms
 from ase.build import bulk
@@ -34,7 +34,7 @@ def custom_parameters() -> List[Tuple]:
 
 
 @pytest.fixture
-def calculator(request, tmpdir) -> GPUMD_NEP:
+def calculator(request, tmpdir) -> GPUNEP:
     """
     Calculator with either a specified directory (tmpdir) or
     automatically created with GPUMD.
@@ -47,10 +47,10 @@ def calculator(request, tmpdir) -> GPUMD_NEP:
     else:
         raise NotImplementedError('Only NEP2 and NEP3 are currently tested.')
     if specified_dir:
-        return GPUMD_NEP(fname,
-                         directory=tmpdir)
+        return GPUNEP(fname,
+                      directory=tmpdir)
     else:
-        return GPUMD_NEP(fname)
+        return GPUNEP(fname)
 
 
 @pytest.fixture
@@ -107,8 +107,8 @@ def runfile_matches_parameters(fname, parameters, potential_filename):
                           (nep2_fname, ('Te', 'Pb'), [6, 4])])
 def test_init(fname, species, model_cutoffs):
     """Test initialization of calculator."""
-    calc = GPUMD_NEP(fname)
-    assert isinstance(calc, GPUMD_NEP)
+    calc = GPUNEP(fname)
+    assert isinstance(calc, GPUNEP)
     assert calc.command == 'gpumd < PREFIX.txt > /dev/null'
     assert calc.prefix == 'to_run'
     assert calc.potential_filename == fname
@@ -128,13 +128,13 @@ def test_init(fname, species, model_cutoffs):
                            'custom_label', 'custom_command > out', 'prefix')])
 def test_init_with_custom_settings(fname, max_neigh, directory, cutoff, label, command, prefix):
     """Test initialization with custom settings."""
-    calc = GPUMD_NEP(fname,
-                     maximum_neighbors=max_neigh,
-                     directory=directory,
-                     cutoff=cutoff,
-                     label=label,
-                     command=command,
-                     prefix=prefix)
+    calc = GPUNEP(fname,
+                  maximum_neighbors=max_neigh,
+                  directory=directory,
+                  cutoff=cutoff,
+                  label=label,
+                  command=command,
+                  prefix=prefix)
     if '>' in command:
         assert calc.command == command
     else:
@@ -149,23 +149,23 @@ def test_init_with_custom_settings(fname, max_neigh, directory, cutoff, label, c
 def test_init_with_nonexistent_model():
     """Test initialization when model file does not exist."""
     with pytest.raises(FileNotFoundError) as e:
-        GPUMD_NEP('no-such-model.txt')
+        GPUNEP('no-such-model.txt')
     assert 'does not exist' in str(e)
 
 
 def test_init_with_too_short_cutoff():
     """Test initialization when cutoff is too short compared to model cutoffs."""
     with pytest.raises(ValueError) as e:
-        GPUMD_NEP(nep3_fname,
-                  cutoff=8)
+        GPUNEP(nep3_fname,
+               cutoff=8)
     assert 'Use a cutoff 1 Angstrom longer' in str(e)
 
 
 def test_init_with_too_many_maximum_neighbors():
     """Test initialization maximum neighbors is larger than 1024."""
     with pytest.raises(ValueError) as e:
-        GPUMD_NEP(nep3_fname,
-                  maximum_neighbors=1025)
+        GPUNEP(nep3_fname,
+               maximum_neighbors=1025)
     assert 'maximum_neighbors cannot be larger than 1024' in str(e)
 
 
@@ -253,7 +253,7 @@ def test_run_custom_md_with_bad_input(PbTe, calculator, custom_parameters):
     custom_parameters[0] = ('bad', 'input')
     with pytest.raises(RuntimeError) as e:
         calculator.run_custom_md(custom_parameters, return_last_atoms=True)
-    assert 'Calculator "gpumd_nep" failed with command' in str(e)
+    assert 'Calculator "gpunep" failed with command' in str(e)
 
 
 @pytest.mark.parametrize('calculator',

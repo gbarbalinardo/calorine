@@ -15,7 +15,7 @@ It provides an ASE calculator, IO functions for reading and writing :program:`GP
    :maxdepth: 2
    :caption: Tutorials
 
-   tutorials/ase_calculator
+   tutorials/gpunep_calculator
 
 .. toctree::
    :maxdepth: 2
