@@ -74,7 +74,6 @@ pages:
     - mkdir -p public/dev
     # --------------------------
     # DEVELOPMENT VERSION
-    - git checkout master
     - tag=$(git describe | tail -1)
     - echo "tag= $tag"
     # code coverage report
