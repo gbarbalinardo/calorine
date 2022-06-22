@@ -105,6 +105,7 @@ pages:
       - public
   only:
     - master
+    - tags
 
 pypi:
   stage: deploy
