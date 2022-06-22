@@ -52,6 +52,8 @@ class CPUNEP(Calculator):
             raise FileNotFoundError(f'{potential_filename} does not exist.')
         self.potential_filename = potential_filename
 
+        # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
+        self.set_atoms(atoms)
         Calculator.__init__(self, label=label, atoms=atoms)
         if atoms is not None:
             self._setup_nepy()
@@ -93,6 +95,8 @@ class CPUNEP(Calculator):
             Atoms to attach the calculator to
         """
         self.atoms = atoms
+        self.results = {}
+        self.nepy = None
 
     def _update_symbols(self):
         """Update atom symbols in NEPY.
