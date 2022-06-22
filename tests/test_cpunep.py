@@ -156,8 +156,11 @@ def test_get_potential_and_forces_update_positions():
     copy.set_positions([[0, 0, 0], [0, 0, 2.2]])
     energy_after = copy.get_potential_energy()
     forces_after = copy.get_forces()
-    assert energy_initial != energy_after
-    assert not np.allclose(forces_initial, forces_after, atol=1e-12, rtol=0)
+
+    diff_energy = np.abs(energy_after - energy_initial)
+    diff_force = forces_initial - forces_after
+    assert np.isclose(diff_energy, 1.80751674, atol=1e-8, rtol=0)
+    assert np.allclose(diff_force, [[0, 0, 4.65672972], [0, 0, -4.65672972]], atol=1e-8, rtol=0)
 
 
 def test_get_potential_and_forces_update_cell():
@@ -171,12 +174,15 @@ def test_get_potential_and_forces_update_cell():
     forces_initial = copy.get_forces()
 
     # Change box
-    copy.set_cell([[20, 0, 0], [0, 20, 0], [0, 0, 20]])
+    copy.set_cell([[20, 0, 0], [0, 20, 0], [0, 0, 20]], scale_atoms=True)
 
     energy_after = copy.get_potential_energy()
     forces_after = copy.get_forces()
-    assert np.isclose(energy_initial, energy_after, atol=1e-12, rtol=0)
-    assert np.allclose(forces_initial, forces_after, atol=1e-12, rtol=0)
+
+    diff_energy = np.abs(energy_after - energy_initial)
+    diff_force = forces_initial - forces_after
+    assert np.isclose(diff_energy, 0.72005750, atol=1e-8, rtol=0)
+    assert np.allclose(diff_force, [[0, 0, 6.58735098], [0, 0, -6.58735098]], atol=1e-8, rtol=0)
 
 
 def test_get_potential_and_forces_update_numbers():
@@ -196,8 +202,41 @@ def test_get_potential_and_forces_update_numbers():
 
     energy_after = copy.get_potential_energy()
     forces_after = copy.get_forces()
-    assert not np.isclose(energy_initial, energy_after, atol=1e-12, rtol=0)
-    assert not np.allclose(forces_initial, forces_after, atol=1e-12, rtol=0)
+
+    diff_energy = np.abs(energy_after - energy_initial)
+    diff_force = forces_initial - forces_after
+    assert np.isclose(diff_energy, 1.86577361, atol=1e-8, rtol=0)
+    assert np.allclose(diff_force, [[0, 0, 1.07038059], [0, 0, -1.07038059]], atol=1e-8, rtol=0)
+
+
+def test_reset_calculator_on_atoms_change():
+    """Reset the calculator when changing the system.
+    """
+    nep3 = 'tests/nep_models/PbTe_NEP3.txt'
+    calc = CPUNEP(nep3)
+
+    copy = PbTe.copy()
+    copy.calc = calc
+    energy_initial = copy.get_potential_energy()
+    forces_initial = copy.get_forces()
+
+    # Copy system
+    atoms_copy = copy.copy()
+    original_cell = copy.cell.copy()
+    atoms_copy.calc = calc
+
+    assert calc.results == {}
+    assert calc.nepy is None
+
+    # Scale cell
+    atoms_copy.set_cell(1.1*original_cell, scale_atoms=True)
+    energy_after = atoms_copy.get_potential_energy()
+    forces_after = atoms_copy.get_forces()
+
+    diff_energy = np.abs(energy_after - energy_initial)
+    diff_force = forces_initial - forces_after
+    assert np.isclose(diff_energy, 0.28572432, atol=1e-8, rtol=0)
+    assert np.allclose(diff_force, [[0, 0, 0.27278336], [0, 0, -0.27278336]], atol=1e-8, rtol=0)
 
 
 def test_get_potential_and_forces_no_cell():
