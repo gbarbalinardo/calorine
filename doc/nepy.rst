@@ -1,8 +1,8 @@
 .. index::
-   single: Function reference; NEPY
+   single: Function reference
 
-NEPY: NEP C++ interface
-=======================
+NEP C++ interface
+=================
 
 Module
 ------
