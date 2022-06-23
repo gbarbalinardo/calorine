@@ -3,7 +3,7 @@ Installation
 
 .. note::
 
-    This page only concerns installation of :program:`calorine`.
+    This page only concerns the installation of :program:`calorine`.
     If you want to install :program:`GPUMD`, please consult the `GPUMD documenation <https://gpumd.zheyongfan.org/>`_
 
 Installation via `pip`
@@ -22,4 +22,4 @@ Installing the development version
 
 If installation via pip fails or if you want to use the most recent (development) version you can do::
 
-    pip install --user git+https://gitlab.com/materials-modeling/calorine.git
+    pip3 install --user git+https://gitlab.com/materials-modeling/calorine.git
