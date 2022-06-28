@@ -28,24 +28,46 @@ style_check:
   script:
     - flake8 calorine/ tests/ doc/
 
-standard_tests:
+.basic_tests:
   stage: test
-  needs:
-    - build:linux
-  tags:
-    - linux
+  coverage: '/TOTAL.+ ([0-9]{1,3}%)/'
   script:
     #- xdoctest calorine   # commented out until we have fixed the doctests
     - coverage run -m pytest --verbose --junitxml=report.xml tests/
     - coverage report -m
     - coverage html
-  coverage: "/TOTAL.+ ([0-9]{1,3}%)/"
+
+basic_tests:linux:
+  extends: .basic_tests
+  needs:
+    - build:linux
+  tags:
+    - linux
   artifacts:
     expire_in: 2 days
     paths:
       - htmlcov/
     reports:
       junit: report.xml
+
+.test_tutorials:
+  stage: test
+  tags:
+    - linux
+  needs:
+    - build:linux
+  script:
+    - cd tutorials
+    - pytest --nbmake --nbmake-timeout=3600 *.ipynb
+
+test_tutorials:manual:
+  extends: .test_tutorials
+  when: manual
+
+test_tutorials:schedules:
+  extends: .test_tutorials
+  only:
+   - schedules
 
 test_documentation:
   stage: test
@@ -62,6 +84,7 @@ test_documentation:
   script:
     - sphinx-build -W doc/ public/
     - ls -l public/
+
 
 #------------------- deploy stage -------------------
 
