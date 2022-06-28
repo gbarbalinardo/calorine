@@ -1,11 +1,11 @@
 import pytest
 
-from calorine.data_analysis import (analyze_data,
-                                    get_autocorrelation_function,
-                                    get_correlation_length,
-                                    get_error_estimate,
-                                    _estimate_correlation_length_from_acf,
-                                    _estimate_error)
+from calorine.analysis import (analyze_data,
+                               get_autocorrelation_function,
+                               get_correlation_length,
+                               get_error_estimate,
+                               _estimate_correlation_length_from_acf,
+                               _estimate_error)
 import numpy as np
 
 
