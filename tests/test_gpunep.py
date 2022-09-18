@@ -7,7 +7,7 @@ from ase.build import bulk
 import os
 
 nep2_fname = 'tests/nep_models/PbTe_NEP2_dummy.txt'
-nep3_fname = 'tests/nep_models/PbTe_NEP3.txt'
+nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
 
 
 @pytest.fixture

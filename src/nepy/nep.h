@@ -83,6 +83,25 @@ public:
     const std::vector<double>& position,
     std::vector<double>& descriptor);
 
+  void find_latent_space(
+    const std::vector<int>& type,
+    const std::vector<double>& box,
+    const std::vector<double>& position,
+    std::vector<double>& latent_space);
+
+  void compute_for_lammps(
+    int inum,                // list->inum
+    int* ilist,              // list->ilist
+    int* numneigh,           // list->numneigh
+    int** firstneigh,        // list->firstneigh
+    int* type,               // atom->type
+    double** x,              // atom->x
+    double& total_potential, // eng_vdwl
+    double* potential,       // &eatom[0] or nullptr
+    double** f,              // atom->f
+    double** virial          // cvatom or nullptr
+  );
+
   int num_atoms = 0;
   int num_cells[3];
   double ebox[18];

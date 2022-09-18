@@ -2,9 +2,9 @@ import os
 import contextlib
 from typing import List
 import numpy as np
+from tempfile import TemporaryFile
 from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
-from tempfile import TemporaryFile
 import _nepy
 
 
@@ -37,7 +37,7 @@ class CPUNEP(Calculator):
     >>> atoms.get_potential_energy()
     """
 
-    implemented_properties = ['energy', 'energies', 'forces']
+    implemented_properties = ['energy', 'energies', 'forces', 'stress']
     debug = False
     nepy = None
 
@@ -150,12 +150,14 @@ class CPUNEP(Calculator):
             elif change == 'cell':
                 self._update_cell()
 
-        energies, forces, _ = self.nepy.get_potential_forces_and_virials()
+        energies, forces, virials = self.nepy.get_potential_forces_and_virials()
         energies_per_atom = np.array(energies)
         energy = energies_per_atom.sum()
         forces_per_atom = np.array(forces).reshape(-1, self.N_atoms).T
-        # virials_per_atom = np.array(virials).reshape(-1, self.N_atoms).T
+        virials_per_atom = np.array(virials).reshape(-1, self.N_atoms).T
+        stress = -(np.sum(virials_per_atom, axis=0) / atoms.get_volume()).reshape(3, 3)
 
         self.results['energy'] = energy
         self.results['energies'] = energies_per_atom
         self.results['forces'] = forces_per_atom
+        self.results['stress'] = stress
