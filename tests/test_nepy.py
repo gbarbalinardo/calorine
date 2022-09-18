@@ -11,6 +11,11 @@ CC = Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)])
 CON = Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)])
 
 
+def get_expected(path):
+    """Load forces or virials from file"""
+    return np.loadtxt(path)
+
+
 def _load_nep_from_file(file: str) -> str:
     """Load a NEP model from file into a stringified version
 
@@ -93,16 +98,16 @@ def test_get_descriptors_NEP2_dummy():
     """
     descriptors_PbTe = get_descriptors(PbTe)
     expected_PbTe = np.loadtxt(
-        'tests/expected_descriptors/PbTe_2atom_NEP2_dummy.out')
+        'tests/example_output/PbTe_NEP2_dummy_PbTe_2atom_descriptor.out')
     assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)
 
 
 def test_get_descriptors_NEP3():
     """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/PbTe_NEP3.txt'
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     descriptors_PbTe = get_descriptors(PbTe, potential_filename=nep3)
     expected_PbTe = np.loadtxt(
-        'tests/expected_descriptors/PbTe_2atom_NEP3.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_descriptor.out')
     assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)
 
 
@@ -128,41 +133,54 @@ def test_get_descriptors_debug_directory_exists():
 # --- get_potential_forces_and_virials ---
 def test_get_potential_forces_and_virials_NEP3():
     """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/PbTe_NEP3.txt'
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     energies, forces, virials = get_potential_forces_and_virials(
         PbTe, potential_filename=nep3)
+
+    expected_forces = get_expected(
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
+    expected_virials = get_expected(
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out')
+
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
-    expected_forces = np.loadtxt(
-        'tests/expected_descriptors/PbTe_2atom_NEP3_force.out')
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_NEP3_debug():
     """Compares result with debug flag enabled."""
-    nep3 = 'tests/nep_models/PbTe_NEP3.txt'
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     energies, forces, virials = get_potential_forces_and_virials(
         PbTe, potential_filename=nep3, debug=True)
+
+    expected_forces = get_expected(
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
+    expected_virials = get_expected(
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out')
+
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
-    expected_forces = np.loadtxt(
-        'tests/expected_descriptors/PbTe_2atom_NEP3_force.out')
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_dummy_NEP2():
     """Dummy NEP2 model supplied. Compares results to output from `nep_cpu` for another system"""
-    nep3 = 'tests/nep_models/CO_NEP2_dummy.txt'
+    nep2_dummy = 'tests/nep_models/CO_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        CO, potential_filename=nep3)
+        CO, potential_filename=nep2_dummy)
+
+    expected_forces = get_expected('tests/example_output/CO_NEP2_dummy_CO_2atom_force.out')
+    expected_virials = get_expected('tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out')
+
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
-    expected_forces = np.loadtxt(
-        'tests/expected_descriptors/CO_2atom_NEP2_dummy_force.out')
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_no_cell():
@@ -171,14 +189,17 @@ def test_get_potential_forces_and_virials_no_cell():
     with pytest.warns(UserWarning) as record:
         energies, forces, virials = get_potential_forces_and_virials(
             CO, potential_filename=nep2_dummy)
+
+    expected_forces = get_expected('tests/example_output/CO_NEP2_dummy_CO_2atom_force.out')
+    expected_virials = get_expected('tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out')
+
     assert len(record) == 1
     assert record[0].message.args[0] == 'Using default unit cell (cubic with side 100 Å).'
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
-    expected_forces = np.loadtxt(
-        'tests/expected_descriptors/CO_2atom_NEP2_dummy_force.out')
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_several_of_same_species():
@@ -186,12 +207,15 @@ def test_get_potential_forces_and_virials_several_of_same_species():
     nep = 'tests/nep_models/C_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
         CC, potential_filename=nep)
+
+    expected_forces = get_expected('tests/example_output/C_NEP2_dummy_C_2atom_force.out')
+    expected_virials = get_expected('tests/example_output/C_NEP2_dummy_C_2atom_virial.out')
+
     assert energies.shape == (2,)
     assert forces.shape == (2, 3)
     assert virials.shape == (2, 9)
-    expected_forces_PbTe = np.loadtxt(
-        'tests/expected_descriptors/C_2atom_NEP2_dummy_force.out')
-    assert np.allclose(forces, expected_forces_PbTe, atol=1e-12, rtol=0)
+    assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_several_different_species():
@@ -202,13 +226,18 @@ def test_get_potential_forces_and_virials_several_different_species():
     nep = 'tests/nep_models/CON_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
         CON, potential_filename=nep)
+
+    expected_forces = get_expected('tests/example_output/CON_NEP2_dummy_CON_3atom_force.out')
+    expected_virials = get_expected('tests/example_output/CON_NEP2_dummy_CON_3atom_virial.out')
+
     assert energies.shape == (3,)
     assert forces.shape == (3, 3)
     assert virials.shape == (3, 9)
-    expected_forces_PbTe = np.loadtxt(
-        'tests/expected_descriptors/CON_3atom_NEP2_dummy_force.out')
-    assert np.allclose(forces, expected_forces_PbTe, atol=1e-12, rtol=0)
+
+    assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
     assert np.allclose(forces, np.zeros((3, 3)), atol=1e-12, rtol=0)
+    assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
+    assert np.allclose(virials, np.zeros((3, 9)), atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_virials_no_potential():

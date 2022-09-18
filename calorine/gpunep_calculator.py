@@ -290,7 +290,7 @@ class GPUNEP(FileIOCalculator):
 
         # Stress
         stress = [v for v in line[3:9]]
-        stress = -GPa * np.array(stress)
+        stress = -GPa * np.array(stress)  # to eV/A^3
 
         if np.any(np.isnan(stress)) or np.isnan(energy):
             raise ValueError(f'Failed to extract energy and/or stresses:\n {line}')
