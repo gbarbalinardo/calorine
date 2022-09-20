@@ -10,7 +10,7 @@ from ase import Atoms
 from ase.calculators.calculator import FileIOCalculator
 from ase.io import read as ase_read
 from ase.units import GPa
-from .io import write_xyz
+from ..gpumd import write_xyz
 
 
 class GPUNEP(FileIOCalculator):

@@ -1,10 +1,12 @@
-import pytest
+import os
 from typing import List, Tuple
-from calorine import GPUNEP
+
 import numpy as np
+import pytest
 from ase import Atoms
 from ase.build import bulk
-import os
+from calorine.calculators import GPUNEP
+
 
 nep2_fname = 'tests/nep_models/PbTe_NEP2_dummy.txt'
 nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'

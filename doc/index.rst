@@ -1,8 +1,8 @@
 :program:`calorine`
 *******************
 
-:program:`calorine` is a small Python module for managing `GPUMD <https://gpumd.zheyongfan.org/>`_ simulations.
-It provides an ASE calculator, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows extraction of NEP descriptors for a given atomic structure and calculation of energies and forces from Python.
+:program:`calorine` is a Python library for constructing and sampling neuroevolution potentials (NEPs) via `GPUMD <https://gpumd.zheyongfan.org/>`_.
+It provides ASE calculators, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows inspection NEP models.
 
 
 .. toctree::
@@ -15,14 +15,20 @@ It provides an ASE calculator, IO functions for reading and writing :program:`GP
    :maxdepth: 2
    :caption: Tutorials
 
-   tutorials/nep_calculators
-   tutorials/nepy
+   tutorials/calculators
+   tutorials/nep_descriptors
 
 .. toctree::
    :maxdepth: 2
    :caption: Function reference
 
-   calculator
-   io
-   analysis
-   nepy
+   calculators
+   gpumd
+   nep
+   tools
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Backmatter
+
+   genindex

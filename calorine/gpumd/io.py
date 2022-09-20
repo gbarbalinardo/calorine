@@ -1,4 +1,4 @@
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import numpy as np
 from ase import Atoms
@@ -6,8 +6,8 @@ from ase.neighborlist import NeighborList
 from pandas import DataFrame
 
 
-def read_settings(filename: str) -> dict:
-    """Returns the settings from a configuration file as a dictionary.
+def read_runfile(filename: str) -> Dict[str, Any]:
+    """Returns the content of a configuration file (`run.in`) as a dictionary.
 
     Parameters
     ----------
@@ -15,148 +15,70 @@ def read_settings(filename: str) -> dict:
         input file name
     """
     settings = {}
-    if filename.endswith('run.in'):
-        with open(filename) as f:
-            for line in f.readlines():
-                flds = line.split()
-                if len(flds) == 0:
-                    continue
-                if flds[0].startswith('#'):
-                    continue
-                if flds[0] == 'compute_hnemd':
-                    settings['dump_hnemd'] = int(flds[1])
-                    settings['Fe_x'] = float(flds[2])
-                    settings['Fe_y'] = float(flds[3])
-                    settings['Fe_z'] = float(flds[4])
-                elif flds[0] == 'compute_hac':
-                    settings['sampling_interval'] = int(flds[1])
-                    settings['correlation_steps'] = int(flds[2])
-                    settings['output_interval'] = int(flds[3])
-                elif flds[0] == 'ensemble':
-                    settings['ensemble'] = flds[1]
-                    if settings['ensemble'].startswith('nvt'):
-                        settings['temperature'] = float(flds[2])
-                        settings['temperature_final'] = float(flds[3])
-                        settings['thermostat_coupling'] = float(flds[4])
-                    elif settings['ensemble'].startswith('npt'):
-                        settings['temperature'] = float(flds[2])
-                        settings['temperature_final'] = float(flds[3])
-                        settings['thermostat_coupling'] = float(flds[4])
-                        settings['pressure_x'] = float(flds[5])
-                        settings['pressure_y'] = float(flds[6])
-                        settings['pressure_z'] = float(flds[7])
-                        settings['pressure_coupling'] = float(flds[8])
-                    elif settings['ensemble'].startswith('heat'):
-                        settings['temperature'] = float(flds[2])
-                        settings['thermostat_coupling'] = float(flds[3])
-                        settings['delta_temperature'] = float(flds[4])
-                        settings['label_source'] = flds[5]
-                        settings['label_sink'] = flds[6]
-                    else:
-                        raise ValueError(f'Run.in contains invalid ensemble {settings["ensemble"]}.'
-                                         f' Expected nvt, npt or heat.')
-                elif flds[0] == 'time_step':
-                    settings['time_step'] = float(flds[1])
-                elif flds[0] == 'dump_thermo':
-                    settings['dump_thermo'] = int(flds[1])
-                elif flds[0] == 'neighbor':
-                    settings['neighbor'] = int(flds[1])
-                elif flds[0] == 'dump_position':
-                    settings['dump_position'] = int(flds[1])
-                elif flds[0] == 'velocity':
-                    settings['velocity'] = float(flds[1])
-                elif flds[0] == 'run':
-                    settings['run'] = int(flds[1])
-                elif flds[0] == 'potential':
-                    settings[flds[0]] = ' '.join(flds[1:])
-                    potential_filename = flds[1]
-                    if 'fcp.txt' in potential_filename:
-                        try:
-                            with open(potential_filename, 'r') as f:
-                                settings['fcp_order'] = int(f.readlines()[1].split()[0])
-                        except IOError as e:
-                            raise IOError(
-                                f'Failed to read fcp potential in file {potential_filename}') from e
-                else:
-                    settings[flds[0]] = ' '.join(flds[1:])
-    elif filename.endswith('nep.in'):
-        with open(filename) as f:
-            for line in f.readlines():
-                flds = line.split()
-                if len(flds) == 0:
-                    continue
-                if flds[0].startswith('#'):
-                    continue
-                settings[flds[0]] = ' '.join(flds[1:])
-    else:
-        raise ValueError(f'Unknown configuration file format for {filename}')
-    return settings
-
-
-def read_loss(filename: str) -> DataFrame:
-    """Parses a file in ``loss.out`` format from GPUMD and returns the
-    content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_output_files_for_the_nep_executable#The_loss.out_file.
-
-    Parameters
-    ----------
-    filename
-        input file name
-
-    """
-    data = np.loadtxt(filename)
-    if isinstance(data[0], np.float64):
-        # If only a single row in loss.out, append a dimension
-        data = data.reshape(1, -1)
-    if len(data[0]) != 10:
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected 10 columns.')
-    tags = 'total_loss L1 L2'
-    tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
-    tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
-    generations = range(100, len(data) * 100 + 1, 100)
-    df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
-    return df
-
-
-def read_nep(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
-    """Parses a file in ``nep.txt`` format from GPUMD and returns the
-    content as a tuple of a dict and a list. The dict contains the
-    information contained in the header, whereas the list contains the
-    weights and rescaling factors.
-
-    Parameters
-    ----------
-    filename
-        input file name
-
-    """
-    header = []
-    parameters = []
-    nheader = 6
     with open(filename) as f:
-        for k, line in enumerate(f.readlines()):
+        for line in f.readlines():
             flds = line.split()
             if len(flds) == 0:
                 continue
-            if k == 0 and 'zbl' in flds[0]:
-                nheader += 1
-            if k <= nheader:
-                header.append(tuple(flds))
-            elif len(flds) == 1:
-                parameters.append(float(flds[0]))
+            if flds[0].startswith('#'):
+                continue
+            if flds[0] == 'compute_hnemd':
+                settings['dump_hnemd'] = int(flds[1])
+                settings['Fe_x'] = float(flds[2])
+                settings['Fe_y'] = float(flds[3])
+                settings['Fe_z'] = float(flds[4])
+            elif flds[0] == 'compute_hac':
+                settings['sampling_interval'] = int(flds[1])
+                settings['correlation_steps'] = int(flds[2])
+                settings['output_interval'] = int(flds[3])
+            elif flds[0] == 'ensemble':
+                settings['ensemble'] = flds[1]
+                if settings['ensemble'].startswith('nvt'):
+                    settings['temperature'] = float(flds[2])
+                    settings['temperature_final'] = float(flds[3])
+                    settings['thermostat_coupling'] = float(flds[4])
+                elif settings['ensemble'].startswith('npt'):
+                    settings['temperature'] = float(flds[2])
+                    settings['temperature_final'] = float(flds[3])
+                    settings['thermostat_coupling'] = float(flds[4])
+                    settings['pressure_x'] = float(flds[5])
+                    settings['pressure_y'] = float(flds[6])
+                    settings['pressure_z'] = float(flds[7])
+                    settings['pressure_coupling'] = float(flds[8])
+                elif settings['ensemble'].startswith('heat'):
+                    settings['temperature'] = float(flds[2])
+                    settings['thermostat_coupling'] = float(flds[3])
+                    settings['delta_temperature'] = float(flds[4])
+                    settings['label_source'] = flds[5]
+                    settings['label_sink'] = flds[6]
+                else:
+                    raise ValueError(f'Run.in contains invalid ensemble {settings["ensemble"]}.'
+                                     f' Expected nvt, npt or heat.')
+            elif flds[0] == 'time_step':
+                settings['time_step'] = float(flds[1])
+            elif flds[0] == 'dump_thermo':
+                settings['dump_thermo'] = int(flds[1])
+            elif flds[0] == 'neighbor':
+                settings['neighbor'] = int(flds[1])
+            elif flds[0] == 'dump_position':
+                settings['dump_position'] = int(flds[1])
+            elif flds[0] == 'velocity':
+                settings['velocity'] = float(flds[1])
+            elif flds[0] == 'run':
+                settings['run'] = int(flds[1])
+            elif flds[0] == 'potential':
+                settings[flds[0]] = ' '.join(flds[1:])
+                potential_filename = flds[1]
+                if 'fcp.txt' in potential_filename:
+                    try:
+                        with open(potential_filename, 'r') as f:
+                            settings['fcp_order'] = int(f.readlines()[1].split()[0])
+                    except IOError as e:
+                        raise IOError(
+                            f'Failed to read fcp potential in file {potential_filename}') from e
             else:
-                raise IOError(f'Failed to parse line {k} from {filename}')
-    settings = {}
-    for flds in header:
-        if flds[0] in ['cutoff']:
-            settings[flds[0]] = tuple(map(float, flds[1:]))
-        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
-            settings[flds[0]] = tuple(map(int, flds[1:]))
-        else:
-            settings[flds[0]] = flds[1:]
-    return settings, parameters
+                settings[flds[0]] = ' '.join(flds[1:])
+    return settings
 
 
 def read_kappa(filename: str) -> DataFrame:

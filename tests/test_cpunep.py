@@ -1,11 +1,11 @@
-import pytest
 import contextlib
 import numpy as np
+import pytest
 from ase import Atoms
 from ase.build import bulk
 from ase.stress import full_3x3_to_voigt_6_stress
-from calorine import GPUNEP
-from calorine.nepy import CPUNEP
+from calorine.calculators import CPUNEP, GPUNEP
+
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])

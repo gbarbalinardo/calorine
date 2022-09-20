@@ -1,7 +1,74 @@
-from typing import Dict, Iterable, List, NamedTuple, TextIO, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
 from os.path import exists, join as join_path
 import numpy as np
 from ase import Atoms
+from pandas import DataFrame
+
+
+def read_loss(filename: str) -> DataFrame:
+    """Parses a file in ``loss.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found at
+    https://gpumd.zheyongfan.org/index.php/The_output_files_for_the_nep_executable#The_loss.out_file.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in loss.out, append a dimension
+        data = data.reshape(1, -1)
+    if len(data[0]) != 10:
+        raise ValueError(f'Input file contains {len(data[0])} data columns.'
+                         f' Expected 10 columns.')
+    tags = 'total_loss L1 L2'
+    tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
+    tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    generations = range(100, len(data) * 100 + 1, 100)
+    df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
+    return df
+
+
+def read_potential(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
+    """Parses a file in ``nep.txt`` format from GPUMD and returns the
+    content as a tuple of a dict and a list. The dict contains the
+    information contained in the header, whereas the list contains the
+    weights and rescaling factors.
+
+    Parameters
+    ----------
+    filename
+        input file name
+
+    """
+    header = []
+    parameters = []
+    nheader = 6
+    with open(filename) as f:
+        for k, line in enumerate(f.readlines()):
+            flds = line.split()
+            if len(flds) == 0:
+                continue
+            if k == 0 and 'zbl' in flds[0]:
+                nheader += 1
+            if k <= nheader:
+                header.append(tuple(flds))
+            elif len(flds) == 1:
+                parameters.append(float(flds[0]))
+            else:
+                raise IOError(f'Failed to parse line {k} from {filename}')
+    settings = {}
+    for flds in header:
+        if flds[0] in ['cutoff']:
+            settings[flds[0]] = tuple(map(float, flds[1:]))
+        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
+            settings[flds[0]] = tuple(map(int, flds[1:]))
+        else:
+            settings[flds[0]] = flds[1:]
+    return settings, parameters
 
 
 def _write_structure_in_nep_format(structure: Atoms,
@@ -44,8 +111,8 @@ def _write_structure_in_nep_format(structure: Atoms,
         f.write('\n')
 
 
-def write_structures_in_nep_format(outfile: str,
-                                   structures: List[Atoms]) -> None:
+def write_structures(outfile: str,
+                     structures: List[Atoms]) -> None:
     """Writes structures for training/testing in format readable by nep executable.
 
     Parameters
@@ -68,8 +135,8 @@ def write_structures_in_nep_format(outfile: str,
             _write_structure_in_nep_format(structure, f)
 
 
-def write_nep_parameters(parameters: NamedTuple,
-                         dirname: str) -> None:
+def write_nepfile(parameters: NamedTuple,
+                  dirname: str) -> None:
     """Writes parameters file for NEP construction.
 
     Parameters
@@ -87,6 +154,26 @@ def write_nep_parameters(parameters: NamedTuple,
             else:
                 f.write(f'{val}')
             f.write('\n')
+
+
+def read_nepfile(filename: str) -> Dict[str, Any]:
+    """Returns the content of a configuration file (`nep.in`) as a dictionary.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    """
+    settings = {}
+    with open(filename) as f:
+        for line in f.readlines():
+            flds = line.split()
+            if len(flds) == 0:
+                continue
+            if flds[0].startswith('#'):
+                continue
+            settings[flds[0]] = ' '.join(flds[1:])
+    return settings
 
 
 def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
