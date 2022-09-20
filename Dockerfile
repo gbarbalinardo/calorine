@@ -33,7 +33,8 @@ RUN \
     ase \
     matplotlib \
     numpy \
-    pandas
+    pandas \
+    pybind11
 
 # Packages for building documentation
 RUN \

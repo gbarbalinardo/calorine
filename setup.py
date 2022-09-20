@@ -3,19 +3,16 @@
 
 import re
 import sys
-from glob import glob
 
 import setuptools
-from setuptools import Extension, find_packages, setup
+from setuptools import find_packages, setup
 from setuptools.command.build_ext import build_ext
+from pybind11.setup_helpers import Pybind11Extension
 
 
-nepy_cpp_module = Extension(
+nepy_cpp_module = Pybind11Extension(
     '_nepy',
-    glob('src/nepy/nepy.cpp'),
-    include_dirs=[
-        'src/nepy/pybind11/include/',
-    ],
+    ['src/nepy/nepy.cpp'],
     language='c++')
 
 
@@ -71,20 +68,18 @@ class BuildExt(build_ext):
             opts.append("-DVERSION_INFO='{}'"
                         .format(self.distribution.get_version()))
             opts.append(cpp_flag(self.compiler))
-            opts.append('-O3')
             if has_flag(self.compiler, '-fvisibility=hidden'):
                 opts.append('-fvisibility=hidden')
         elif ct == 'msvc':
             opts.append("/DVERSION_INFO=\\'{}\\'"
                         .format(self.distribution.get_version()))
+        opts.append('-O3')
+        opts.append('-shared')
+        opts.append('-fPIC')
         for ext in self.extensions:
             ext.extra_compile_args = opts
             ext.extra_link_args = opts
         build_ext.build_extensions(self)
-
-
-if sys.version_info < (3, 7, 0, 'final', 0):
-    raise SystemExit('Python 3.7 or later is required!')
 
 
 with open('README.rst', encoding='utf-8') as fd:
@@ -111,9 +106,9 @@ classifiers = [
     'Operating System :: OS Independent',
     'Programming Language :: Python :: 3 :: Only',
     'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.7',
     'Programming Language :: Python :: 3.8',
     'Programming Language :: Python :: 3.9',
+    'Programming Language :: Python :: 3.10',
     'Intended Audience :: Science/Research',
     'License :: OSI Approved :: {}'.format(license),
     'Topic :: Scientific/Engineering :: Physics']
@@ -129,10 +124,12 @@ if __name__ == '__main__':
         long_description=long_description,
         ext_modules=[nepy_cpp_module],
         install_requires=['ase',
+                          'matplotlib',
                           'numpy',
                           'pandas>=0.23',
-                          'matplotlib'],
+                          'pybind11'],
         packages=find_packages(),
+        python_requires=">=3.8",
         cmdclass={'build_ext': BuildExt},
         zip_safe=False,
         classifiers=classifiers,
