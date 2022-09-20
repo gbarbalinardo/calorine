@@ -1,1 +1,1 @@
-../tests/nep_models/PbTe_NEP3.txt
+../tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt

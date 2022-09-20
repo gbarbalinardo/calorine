@@ -3,7 +3,7 @@ from os.path import exists, join as join_path
 from typing import List, NamedTuple, Optional
 import numpy as np
 from ase import Atoms
-from .io import write_nep_parameters, write_structures_in_nep_format
+from .io import write_nepfile, write_structures
 
 
 def setup_training(parameters: NamedTuple,
@@ -33,8 +33,8 @@ def setup_training(parameters: NamedTuple,
         root directory in which to create the input files
     n_splits
         number of splits of the input structures in training and test sets that ought to be
-         performed; by default no split will be done and all input structures will be used
-         for training
+        performed; by default no split will be done and all input structures will be used
+        for training
     train_fraction
         fraction of structures to be used for training
     seed
@@ -73,7 +73,7 @@ def _prepare_training(parameters: NamedTuple,
     dirname = join_path(rootdir, subdir)
     makedirs(dirname, exist_ok=True)
     _write_structures(structures, dirname, list(set(range(len(structures)))), [0])
-    write_nep_parameters(parameters, dirname)
+    write_nepfile(parameters, dirname)
 
     if n_splits is None:
         return
@@ -98,7 +98,7 @@ def _prepare_training(parameters: NamedTuple,
         dirname = join_path(rootdir, subdir)
         makedirs(dirname, exist_ok=True)
         _write_structures(structures, dirname, train_selection, test_selection)
-        write_nep_parameters(parameters, dirname)
+        write_nepfile(parameters, dirname)
 
 
 def _write_structures(structures: List[Atoms],
@@ -109,10 +109,10 @@ def _write_structures(structures: List[Atoms],
 
     See class-level docstring for documentation of parameters.
     """
-    write_structures_in_nep_format(
+    write_structures(
         join_path(dirname, 'train.in'),
         [s for k, s in enumerate(structures) if k in train_selection])
-    write_structures_in_nep_format(
+    write_structures(
         join_path(dirname, 'test.in'),
         [s for k, s in enumerate(structures) if k in test_selection])
     with open(join_path(dirname, 'structures.txt'), 'w') as f:

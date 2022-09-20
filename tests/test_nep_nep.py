@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
 from ase import Atoms
-from calorine.nepy.nep import get_descriptors, get_potential_forces_and_virials, _clean_tmp_dir
+from calorine.nep.nep import get_descriptors, get_potential_forces_and_virials, _clean_tmp_dir
 
 PbTe = Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
              cell=([100, 0, 0], [0, 100, 0], [0, 0, 100]))

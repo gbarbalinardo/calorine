@@ -89,10 +89,9 @@ def set_default_cell(structure: Atoms, box_length: float = 100):
     structure.center()
 
 
-def get_descriptors(
-        structure: Atoms,
-        potential_filename: str = None,
-        debug: bool = False) -> np.ndarray:
+def get_descriptors(structure: Atoms,
+                    potential_filename: str = None,
+                    debug: bool = False) -> np.ndarray:
     """Calculates the NEP descriptors for a given structure. A NEP model defined by a nep.txt
     can additionally be provided to get the NEP3 model specific descriptors. If no model is
     provided, a dummy NEP2 model suitable for the provided structure will be created and used.
@@ -165,8 +164,9 @@ def get_potential_forces_and_virials(structure: Atoms,
 
     Returns
     -------
-        (potential, forces, virials) for the supplied structure,
-        with shapes (N_atoms,), (N_atoms,3), (N_atoms,9)
+    potential with shape `(N_atoms,)`
+    forces with shape `(N_atoms, 3)`
+    virials with shape `(N_atoms, 9)`
     """
     if potential_filename is None:
         raise ValueError('Potential must be defined!')
