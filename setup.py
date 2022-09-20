@@ -129,7 +129,7 @@ if __name__ == '__main__':
                           'pandas>=0.23',
                           'pybind11'],
         packages=find_packages(),
-        python_requires=">=3.8",
+        python_requires='>=3.8',
         cmdclass={'build_ext': BuildExt},
         zip_safe=False,
         classifiers=classifiers,

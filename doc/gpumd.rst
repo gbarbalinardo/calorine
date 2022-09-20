@@ -1,8 +1,8 @@
 .. index::
-   single: Function reference; GPUMD interface
+   single: Function reference; GPUMD IO
 
-GPUMD interface
-===============
+GPUMD IO
+========
 
 .. automodule:: calorine.gpumd
    :members:
