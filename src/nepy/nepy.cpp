@@ -1,12 +1,12 @@
+#include <cmath>
+#include <unistd.h>
+#include <pybind11/pybind11.h>
+#include <pybind11/numpy.h>
+#include <pybind11/stl.h>
+#include <pybind11/iostream.h>
 #include "nepy.h"
 #include "nep.cpp"
 #include "nep.h"
-#include <cmath>
-#include <unistd.h>
-#include "pybind11/include/pybind11.h"
-#include "pybind11/include/numpy.h"
-#include "pybind11/include/stl.h"
-#include "pybind11/include/iostream.h"
 
 namespace py = pybind11;
 

@@ -6,6 +6,7 @@ html/
 public*/
 my_*/
 report.xml
+.pytest_cache
 
 # data files that should not be included
 log.*
