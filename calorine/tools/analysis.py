@@ -69,8 +69,8 @@ def get_correlation_length(data: np.ndarray) -> Optional[int]:
     correlation function never drops below :math:`\\exp(-2)` ``np.nan`` is
     returned.
 
-    If the correlation length cannot be computed since the ACF is
-    unconverged the function returns `None`.
+    If the correlation length cannot be computed since the auto-correlation
+    function is unconverged the function returns `None`.
 
     Parameters
     ----------
@@ -101,8 +101,8 @@ def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> Optional[f
     interval and :math:`N_s` is the number of independent measurements
     (with correlation taken into account).
 
-    If the correlation length cannot be computed since the ACF is
-    unconverged the function returns `None`.
+    If the correlation length cannot be computed since the auto-correlation
+    function is unconverged the function returns `None`.
 
     Parameters
     ----------
@@ -122,8 +122,8 @@ def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> Optional[f
 
 
 def _estimate_correlation_length_from_acf(acf: np.ndarray) -> Optional[int]:
-    """Estimates correlation length from acf. Returns None if the ACF is
-    uncoverged."""
+    """Estimates correlation length from acf. Returns None if the auto-correlation
+    function is uncoverged."""
     for i, a in enumerate(acf):
         if a < np.exp(-2):
             return i
