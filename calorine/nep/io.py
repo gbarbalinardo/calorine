@@ -2,6 +2,7 @@ from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
 from os.path import exists, join as join_path
 import numpy as np
 from ase import Atoms
+from ase.units import GPa
 from pandas import DataFrame
 
 
@@ -197,7 +198,7 @@ def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
     structures = _read_structures_file(path)
 
     for stype in ['train', 'test']:
-        n_atoms = _read_natoms_from_input_file(path, f'{stype}.in')
+        n_atoms, cells = _read_natoms_and_cells_from_input_file(path, f'{stype}.in')
         n_structures = len(n_atoms)
         if len(structures[stype]) > 0:
             assert len(structures[stype]) == n_structures, \
@@ -205,14 +206,16 @@ def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
                 f' and {stype}.in ({n_structures}) inconsistent'
         if len(structures[stype]) == 0:
             structures[stype] = {k: dict() for k in range(n_structures)}
-        for k, nat in zip(structures[stype], n_atoms):
+        for k, nat, cell in zip(structures[stype], n_atoms, cells):
             structures[stype][k]['natoms'] = nat
+            structures[stype][k]['cell'] = cell
+            structures[stype][k]['volume'] = np.linalg.det(cell)
 
         ts, ps = _read_data_file(path, f'energy_{stype}.out')
         assert len(ts) == n_structures, \
             f'Number of structures in energy_{stype}.out ({len(ts)})' \
             f' and {stype}.in ({n_structures}) inconsistent'
-        for k, (t, p) in enumerate(zip(ts, ps)):
+        for k, t, p in zip(structures[stype], ts, ps):
             structures[stype][k]['energy_target'] = t
             structures[stype][k]['energy_predicted'] = p
 
@@ -221,7 +224,7 @@ def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
             f'Number of structures in force_{stype}.out ({len(ts)})' \
             f' and {stype}.in ({n_structures}) inconsistent'
         n = 0
-        for k, nat in enumerate(n_atoms):
+        for k, nat in zip(structures[stype], n_atoms):
             structures[stype][k]['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
             structures[stype][k]['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
             n += nat
@@ -232,18 +235,21 @@ def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
             f' and {stype}.in ({n_structures}) inconsistent'
         ts = np.array(ts).reshape((6, n_structures)).T
         ps = np.array(ps).reshape((6, n_structures)).T
-        for k, (t, p) in enumerate(zip(ts, ps)):
+        for k, nat, cell, t, p in zip(structures[stype], n_atoms, cells, ts, ps):
             assert np.shape(t) == (6,)
             structures[stype][k]['virial_target'] = t
             structures[stype][k]['virial_predicted'] = p
+            conv = nat / np.linalg.det(cell) / GPa
+            structures[stype][k]['stress_target'] = t * conv
+            structures[stype][k]['stress_predicted'] = p * conv
 
     return structures['train'], structures['test']
 
 
-def _read_natoms_from_input_file(dirname: str,
-                                 fname: str):
+def _read_natoms_and_cells_from_input_file(dirname: str,
+                                           fname: str):
     """Private function that parses a train.in/test.in file and returns
-    the number of atoms for each structure.
+    the number of atoms and the cell metric for each structure.
     """
     path = join_path(dirname, fname)
     if not exists(path):
@@ -252,7 +258,15 @@ def _read_natoms_from_input_file(dirname: str,
         lines = f.readlines()
     n_structures = int(lines[0])
     n_atoms = [int(s.split()[0]) for s in lines[1:n_structures + 1]]
-    return n_atoms
+
+    ipos = n_structures + 1
+    cells = []
+    for n in n_atoms:
+        line = lines[ipos+1]
+        cell = np.reshape([float(s) for s in line.split()], (3, 3))
+        cells.append(cell)
+        ipos += n + 2
+    return n_atoms, cells
 
 
 def _read_data_file(dirname: str,
