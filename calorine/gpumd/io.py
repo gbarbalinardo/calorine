@@ -1,8 +1,8 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 import numpy as np
 from ase import Atoms
-from ase.neighborlist import NeighborList
+from ase.io import read, write
 from pandas import DataFrame
 
 
@@ -189,10 +189,13 @@ def read_thermo(filename: str,
     return df
 
 
-def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
+def read_xyz(filename: str) -> Atoms:
     """
     Read the structure input file (`xyz.in`) for GPUMD and return the
     structure along with run input parameters from the file.
+
+    This is a wrapper function around :func:`ase.io.read_xyz` since the ASE implementation does
+    not read velocities properly.
 
     Parameters
     ----------
@@ -201,60 +204,18 @@ def read_xyz(filename: str) -> Tuple[Atoms, Dict[str, int]]:
 
     Returns
     -------
-    tuple comprising the structure and the parameters from the first row of the file
+    structure as ASE Atoms object with additional per-atom arrays
+    representing atomic masses, velocities etc.
     """
-
-    with open(filename, 'r') as fd:
-
-        # Parse first line
-        first_line = next(fd)
-        input_parameters = {}
-        keys = ['number_of_atoms', 'maximum_neighbors', 'cutoff',
-                'use_triclinic', 'has_velocity', 'number_of_groups']
-        types = [float if key == 'cutoff' else int for key in keys]
-        for k, (key, typ) in enumerate(zip(keys, types)):
-            input_parameters[key] = typ(first_line.split()[k])
-
-        # Parse second line
-        second_line = next(fd)
-        second_arr = np.array(second_line.split())
-        pbc = second_arr[:3].astype(bool)
-        if input_parameters['use_triclinic']:
-            cell = second_arr[3:].astype(float).reshape((3, 3))
-        else:
-            cell = np.diag(second_arr[3:].astype(float))
-
-        # Parse all remaining rows
-        n_rows = input_parameters['number_of_atoms']
-        n_columns = 5 + input_parameters['has_velocity'] * 3
-        n_columns += input_parameters['number_of_groups']
-        rest_lines = [next(fd) for _ in range(n_rows)]
-        rest_arr = np.array([line.split() for line in rest_lines])
-        assert rest_arr.shape == (n_rows, n_columns)
-
-    # Extract atom types, positions and masses
-    symbols = rest_arr[:, 0].astype('str')
-    positions = rest_arr[:, 1:4].astype(float)
-
-    # Create the Atoms object
-    structure = Atoms(symbols=symbols, positions=positions, pbc=pbc, cell=cell)
-    if input_parameters['has_velocity']:
-        velocities = rest_arr[:, 5:8].astype(float)
-        structure.set_velocities(velocities)
-    if input_parameters['number_of_groups']:
-        start_col = 5 + 3 * input_parameters['has_velocity']
-        groups = rest_arr[:, start_col:].astype(int)
-        structure.info = {i: {'groups': groups[i, :]} for i in range(n_rows)}
-
-    return structure, input_parameters
+    structure = read(filename, format='extxyz')
+    if structure.has('vel'):
+        structure.set_velocities(structure.get_array('vel'))
+    return structure
 
 
 def write_xyz(filename: str,
               structure: Atoms,
-              maximum_neighbors: int = None,
-              cutoff: float = None,
-              groupings: List[List[List[int]]] = None,
-              use_triclinic: bool = False):
+              groupings: List[List[List[int]]] = None):
     """
     Writes a structure into GPUMD input format (`xyz.in`).
 
@@ -264,12 +225,6 @@ def write_xyz(filename: str,
         Name of file to which the structure should be written
     structure
         Input structure
-    maximum_neighbors
-        Maximum number of neighbors any atom can ever have (not relevant when
-        using force constant potentials)
-    cutoff
-        Initial cutoff distance used for building the neighbor list (not
-        relevant when using force constant potentials)
     groupings
         Groups into which the individual atoms should be divided in the form of
         a list of list of lists. Specifically, the outer list corresponds to
@@ -277,17 +232,17 @@ def write_xyz(filename: str,
         contains a list of groups in the form of lists of site indices. The
         sum of the lengths of the latter must be the same as the total number
         of atoms.
-    use_triclinic
-        Use format for triclinic cells
 
     Raises
     ------
     ValueError
         Raised if parameters are incompatible
     """
+    # Make a local copy of the atoms object
+    _structure = structure.copy()
 
     # Check velocties parameter
-    velocities = structure.get_velocities()
+    velocities = _structure.get_velocities()
     if velocities is None or np.max(np.abs(velocities)) < 1e-6:
         has_velocity = 0
     else:
@@ -302,55 +257,41 @@ def write_xyz(filename: str,
             raise ValueError('There can be no more than 3 grouping methods!')
         for g, grouping in enumerate(groupings):
             all_indices = [i for group in grouping for i in group]
-            if len(all_indices) != len(structure) or \
-                    set(all_indices) != set(range(len(structure))):
+            if len(all_indices) != len(_structure) or \
+                    set(all_indices) != set(range(len(_structure))):
                 raise ValueError(f'The indices listed in grouping method {g} are'
                                  ' not compatible with the input'
                                  ' structure!')
 
-    # If not specified, estimate the maximum_neighbors
-    if maximum_neighbors is None:
-        if cutoff is None:
-            cutoff = 0.1
-            maximum_neighbors = 1
-        else:
-            nl = NeighborList([cutoff / 2] * len(structure), skin=2, bothways=True)
-            nl.update(structure)
-            maximum_neighbors = 0
-            for atom in structure:
-                maximum_neighbors = max(maximum_neighbors,
-                                        len(nl.get_neighbors(atom.index)[0]))
-            maximum_neighbors *= 2
-            maximum_neighbors = min(maximum_neighbors, 1024)
+    # Allowed keyword=value pairs. Use ASEs extyz write functionality.:
+    #   pbc="pbc_a pbc_b pbc_c"
+    #   lattice="ax ay az bx by bz cx cy cz"
+    #   properties=property_name:data_type:number_of_columns
+    #       species:S:1
+    #       pos:R:3
+    #       mass:R:1
+    #       vel:R:3
+    #       group:I:number_of_grouping_methods
+    pbc = ' '.join(['T' if p else 'F' for p in _structure.get_pbc()])
+    lattice = ' '.join([format(a, '.6f')
+                       for a in _structure.get_cell(complete=True).flatten()])  # pythonic
+    _structure.new_array('masses', _structure.get_masses())
 
-    # Add header and cell parameters
-    lines = []
-    if structure.cell.orthorhombic and not use_triclinic:
-        triclinic = 0
-    else:
-        triclinic = 1
-    lines.append('{} {} {} {} {} {}'.format(len(structure), maximum_neighbors,
-                                            cutoff, triclinic, has_velocity,
-                                            number_of_grouping_methods))
-    if triclinic:
-        lines.append((' {}' * 12)[1:].format(*structure.pbc.astype(int),
-                                             *structure.cell[:].flatten()))
-    else:
-        lines.append((' {}' * 6)[1:].format(*structure.pbc.astype(int),
-                                            *structure.cell.lengths()))
+    comment = f'pbc=\"{pbc}\" Lattice=\"{lattice}\" Properties=species:S:1:pos:R:3:mass:R:1'
+    columns = ['symbols', 'positions', 'masses']
+    if has_velocity:
+        comment += ':vel:R:3'
+        columns.append('vel')
+        _structure.new_array('vel', _structure.get_velocities())
+    if groupings is not None:
+        comment += f':group:I:{len(groupings)}'
+        group_indices = np.array([
+            [
+                [group_index for group_index, group in enumerate(
+                    grouping) if structure_idx in group] for grouping in groupings
+            ]
+            for structure_idx in range(len(_structure))]).squeeze()  # pythoniccc
+        columns.append('group')
+        _structure.new_array('group', group_indices)
 
-    # Add lines for all atoms
-    for a, atm in enumerate(structure):
-        line = (' {}' * 5)[1:].format(atm.symbol, *atm.position, atm.mass)
-        if has_velocity:
-            line += (' {}' * 3).format(*velocities[a])
-        if groupings is not None:
-            for grouping in groupings:
-                for i, group in enumerate(grouping):
-                    if a in group:
-                        line += ' {}'.format(i)
-        lines.append(line)
-
-    # Write file
-    with open(filename, 'w') as fd:
-        fd.write('\n'.join(lines))
+    write(filename=filename, images=_structure, comment=comment, columns=columns, format="extxyz")

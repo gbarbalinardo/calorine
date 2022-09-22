@@ -104,48 +104,39 @@ def runfile_matches_parameters(fname, parameters, potential_filename):
     return True
 
 
-@pytest.mark.parametrize('fname, species, model_cutoffs',
-                         [(nep3_fname, ('Te', 'Pb'), [8, 4]),
-                          (nep2_fname, ('Te', 'Pb'), [6, 4])])
-def test_init(fname, species, model_cutoffs):
+@pytest.mark.parametrize('fname, species',
+                         [(nep3_fname, ('Te', 'Pb')),
+                          (nep2_fname, ('Te', 'Pb'))])
+def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
     assert isinstance(calc, GPUNEP)
-    assert calc.command == 'gpumd < PREFIX.txt > /dev/null'
-    assert calc.prefix == 'to_run'
+    assert calc.command == 'gpumd > /dev/null'
     assert calc.potential_filename == fname
     assert calc._use_temporary_directory
     assert tuple(calc.species) == species
-    assert np.allclose(calc.model_cutoffs, model_cutoffs)
-    assert abs(calc.cutoff - (max(model_cutoffs) + 1)) < 1e-6
-    assert calc.maximum_neighbors is None
 
 
-@pytest.mark.parametrize('fname, max_neigh, directory, cutoff, label, command, prefix',
-                         [(nep3_fname, 100, 'tmp', 10,
-                           'custom_label', 'custom_command', 'prefix'),
-                          (nep2_fname, 100, 'tmp', 10,
-                           'custom_label', 'custom_command', 'prefix'),
-                          (nep3_fname, 100, 'tmp', 10,
-                           'custom_label', 'custom_command > out', 'prefix')])
-def test_init_with_custom_settings(fname, max_neigh, directory, cutoff, label, command, prefix):
+@pytest.mark.parametrize('fname, directory, label, command',
+                         [(nep3_fname, 'tmp',
+                           'custom_label', 'custom_command'),
+                          (nep2_fname, 'tmp',
+                           'custom_label', 'custom_command'),
+                          (nep3_fname, 'tmp',
+                           'custom_label', 'custom_command > out')])
+def test_init_with_custom_settings(fname, directory, label, command):
     """Test initialization with custom settings."""
     calc = GPUNEP(fname,
-                  maximum_neighbors=max_neigh,
                   directory=directory,
-                  cutoff=cutoff,
                   label=label,
                   command=command,
-                  prefix=prefix)
+                  )
     if '>' in command:
         assert calc.command == command
     else:
         assert calc.command == command + ' > stdout'
-    assert calc.prefix == prefix
     assert calc.potential_filename == fname
     assert not calc._use_temporary_directory
-    assert abs(calc.cutoff - cutoff) < 1e-6
-    assert calc.maximum_neighbors == max_neigh
 
 
 def test_init_with_nonexistent_model():
@@ -153,22 +144,6 @@ def test_init_with_nonexistent_model():
     with pytest.raises(FileNotFoundError) as e:
         GPUNEP('no-such-model.txt')
     assert 'does not exist' in str(e)
-
-
-def test_init_with_too_short_cutoff():
-    """Test initialization when cutoff is too short compared to model cutoffs."""
-    with pytest.raises(ValueError) as e:
-        GPUNEP(nep3_fname,
-               cutoff=8)
-    assert 'Use a cutoff 1 Angstrom longer' in str(e)
-
-
-def test_init_with_too_many_maximum_neighbors():
-    """Test initialization maximum neighbors is larger than 1024."""
-    with pytest.raises(ValueError) as e:
-        GPUNEP(nep3_fname,
-               maximum_neighbors=1025)
-    assert 'maximum_neighbors cannot be larger than 1024' in str(e)
 
 
 @pytest.mark.parametrize('calculator',
@@ -190,18 +165,6 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
                                           calculator.potential_filename)
     else:
         assert not os.path.exists(calculator.directory)
-
-
-@pytest.mark.parametrize('calculator',
-                         [(3, True)], indirect=['calculator'],
-                         )
-def test_run_custom_md_with_custom_command(PbTe, calculator, custom_parameters):
-    """Tests run custom MD function in temporary directory."""
-    calculator.command = 'gpumd < to_run.txt'
-    PbTe.calc = calculator
-    atoms = calculator.run_custom_md(custom_parameters, return_last_atoms=True)
-    assert isinstance(atoms, Atoms)
-    assert not np.allclose(atoms.get_positions(), PbTe.get_positions())
 
 
 @pytest.mark.parametrize('calculator',
@@ -266,8 +229,7 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
     """Tests that function controlling writing of input files works."""
     calculator.write_input(PbTe)
     dirs = os.listdir(calculator.directory)
-    assert 'to_run.txt' in dirs
-    assert 'xyz.in' in dirs
+    assert 'model.xyz' in dirs
     assert 'run.in' in dirs
 
     # Check that content of run.in is proper single point calculation parameters
@@ -301,20 +263,6 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
                                       'nep.txt')
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (3, False)], indirect=['calculator'],
-                         )
-def test_write_jobfile(calculator):
-    """Tests that a job file is properly written."""
-    calculator._write_jobfile()
-    with open(os.path.join(calculator.directory, 'to_run.txt'), 'r') as f:
-        lines = f.readlines()
-        assert len(lines) == 2
-        assert lines[0] == '1\n'
-        assert lines[1] == '.'
-
-
 @pytest.mark.parametrize('calculator, target_energy, target_stress',
                          [((3, True), -4.8747868538,
                            [-0.17525766, -0.17440966, -0.17390886,
@@ -329,6 +277,20 @@ def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, ca
     energy, stress = calculator.get_potential_energy_and_stresses_from_file()
     assert abs(energy - target_energy) < 1e-5
     assert np.allclose(stress, target_stress)
+
+
+@pytest.mark.parametrize('calculator',
+                         [(3, True)],
+                         indirect=['calculator'],
+                         )
+def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, tmpdir):
+    """Tests failure when reading potential energy and stresses."""
+    PbTe.calc = calculator
+    p = tmpdir.join('thermo.out')
+    p.write('NaN NaN NaN NaN NaN NaN\n')
+    with pytest.raises(ValueError) as e:
+        calculator.get_potential_energy_and_stresses_from_file()
+    assert 'Failed to extract energy and/or stresses:' in str(e)
 
 
 @pytest.mark.parametrize('calculator, target_forces',
