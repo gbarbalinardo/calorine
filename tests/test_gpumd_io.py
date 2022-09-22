@@ -166,8 +166,9 @@ def test_read_kappa_malformed_file(tmpdir):
     """Tries to read a malformed kappa.out file"""
     p = tmpdir.join('kappa_invalid.out')
     p.write('0 0 0 0 0 0 0 0 0 0 \n')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as e:
         read_kappa(f'{p}')
+    assert 'Input file contains 10 data columns. Expected 5 columns.' in str(e)
 
 
 # --- read_hac ---
@@ -210,8 +211,9 @@ def test_read_hac_malformed_file(tmpdir):
     """Tries to read a malformed hac.out file"""
     p = tmpdir.join('hac_invalid.out')
     p.write('0 0 0 \n')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as e:
         read_hac(f'{p}')
+    assert 'Input file contains 3 data columns. Expected 11 columns.' in str(e)
 
 
 # --- read_thermo ---
@@ -287,8 +289,9 @@ def test_read_thermo_fail():
             if n in [9, 15, 12, 18]:
                 _ = read_thermo(f.name)
             else:
-                with pytest.raises(ValueError):
+                with pytest.raises(ValueError) as e:
                     read_thermo(f.name)
+                assert 'Expected 9, 12, 15 or 18 columns.' in str(e)
         tmpfile.close()
 
 
@@ -296,89 +299,64 @@ def test_read_thermo_malformed_file(tmpdir):
     """Tries to read a malformed thermo.out file"""
     p = tmpdir.join('thermo_invalid.out')
     p.write('NaN NaN NaN NaN NaN NaN\n')
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as e:
         read_thermo(f'{p}')
+    assert 'Input file contains 6 data columns. Expected 9, 12, 15 or 18 columns.' in str(e)
 
 
 # --- read_xyz and write_xyz ---
 def test_write_read_xyz(tmpdir):
     """Writes and reads xyz files"""
 
-    use_triclinic = True
-
-    f = tmpdir.join('atoms.xyz')
+    f = str(tmpdir.join('atoms.xyz'))
     structure_orig = bulk('C').repeat(3)
     write_xyz(f, structure_orig)
-    res = read_xyz(f)
-    assert isinstance(res, tuple)
-
-    structure_read, settings_read = res
+    structure_read = read_xyz(f)
     assert len(structure_orig) == len(structure_read)
     assert np.allclose(structure_orig.cell, structure_read.cell)
     assert np.allclose(structure_orig.positions, structure_read.positions)
-    assert isinstance(settings_read, dict)
 
-    cutoff = 9.0
-    maximum_neighbors = 99
-    write_xyz(f, structure_orig, cutoff=cutoff,
-              maximum_neighbors=maximum_neighbors, use_triclinic=use_triclinic)
-    res = read_xyz(f)
-    structure_read, settings_read = res
-
-    assert np.isclose(settings_read['cutoff'], cutoff)
-    assert settings_read['maximum_neighbors'] == maximum_neighbors
-    assert settings_read['use_triclinic'] == use_triclinic
-    assert not settings_read['has_velocity']
-
-    cutoff = 9.0
-    write_xyz(f, structure_orig, cutoff=cutoff)
-    res = read_xyz(f)
-    structure_read, settings_read = res
-
-    assert np.isclose(settings_read['cutoff'], cutoff)
-    assert settings_read['maximum_neighbors'] == 1024
-    assert settings_read['use_triclinic']
-    assert not settings_read['has_velocity']
+    write_xyz(f, structure_orig)
+    structure_read = read_xyz(f)
+    velocities = structure_read.get_velocities()
+    assert np.max(np.abs(velocities)) < 1e-6
 
 
 def test_write_read_xyz_orthorhombic_has_velocity(tmpdir):
     """Writes and reads an orthorhombic structure with velocity"""
-    use_triclinic = False
-    f = tmpdir.join('atoms.xyz')
+    f = str(tmpdir.join('atoms.xyz'))
     structure = Atoms('CCC', positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2)], cell=[1, 2, 3])
     structure.set_velocities([[0, 0, 100], [0, 0, 150], [0, 0, 200]])
-    write_xyz(f, structure, use_triclinic=use_triclinic)
-    res = read_xyz(f)
-
-    _, settings_read = res
-    assert not settings_read['use_triclinic']
-    assert settings_read['has_velocity']
+    write_xyz(f, structure)
+    structure_read = read_xyz(f)
+    velocities = structure_read.get_velocities()
+    assert not (velocities is None or np.max(np.abs(velocities)) < 1e-6)
 
 
-def test_write_read_xyz_groupings(tmpdir):
+# def test_write_read_xyz_groupings(tmpdir):
     """Writes and reads a structure with groups"""
-    f = tmpdir.join('atoms.xyz')
+    f = str(tmpdir.join('atoms.xyz'))
     structure = Atoms('CCCC',
                       positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2), (0, 0, 3.3)],
                       cell=[1, 2, 3])
     write_xyz(f, structure, groupings=[[[0, 1], [2, 3]], [[0], [1, 2, 3]]])
-    res = read_xyz(f)
-
-    _, settings_read = res
-    assert settings_read['number_of_groups'] == 2
+    structure_read = read_xyz(f)
+    assert len(structure_read.get_array('group')[0]) == 2
 
 
 def test_write_xyz_invalid_groupings(tmpdir):
     """Tries to write with invalid groups"""
     f = tmpdir.join('atoms.xyz')
     structure = Atoms('CCC', positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2)], cell=[1, 2, 3])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as e:
         # Too many groupings
         write_xyz(f, structure, groupings=[[[0, 1], [2]], [
                   [0, 1], [2]], [[0, 1], [2]], [[0, 1], [2]]])
-    with pytest.raises(ValueError):
+    assert 'There can be no more than 3 grouping methods!' in str(e)
+    with pytest.raises(ValueError) as e:
         # Number of atoms do not add up to the total
         write_xyz(f, structure, groupings=[[[0, 1], [1, 2]]])
+    assert 'method 0 are not compatible with the input structure!' in str(e)
 
 
 # --- Check dump.xyz ---

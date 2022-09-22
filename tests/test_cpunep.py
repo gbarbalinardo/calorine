@@ -316,7 +316,7 @@ def test_get_potential_and_forces_no_cell():
     calc = CPUNEP(nep3)
     atoms = Atoms('C', positions=[(0, 0, 0)])
     atoms.calc = calc
-    with pytest.raises(ValueError)as e:
+    with pytest.raises(ValueError) as e:
         atoms.get_potential_energy()
     assert 'Atoms must have a defined cell.' in str(e)
 

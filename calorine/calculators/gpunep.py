@@ -31,20 +31,13 @@ class GPUNEP(FileIOCalculator):
         If specified, the directory will not be deleted. In the latter
         case, it is advisable to do no more than one calculation with
         this calculator (unless you know exactly what you are doing).
-    maximum_neighbors: int
-        Maximum number of neighbors any atom can ever have.
-        If None, the code will try to come up with a reasonable
-        estimate. 1024 is always safe.
-    cutoff: float
-        Initial cutoff distance used for building the neighbor list.
-        Defaults to force cutoff + 1 Angstrom
     label : str
         Label for this calculator
     atoms : Atoms
         atoms to attach this calculator to
     command : str
         Command to run GPUMD with.
-        Default: `gpumd < PREFIX.txt`
+        Default: `gpumd`
     prefix
         Filename (excluding file ending) for run script.
         Default: `to_run`
@@ -57,7 +50,7 @@ class GPUNEP(FileIOCalculator):
     >>> atoms.get_potential_energy()
     """
 
-    command = 'gpumd < PREFIX.txt'
+    command = 'gpumd'
     implemented_properties = ['energy', 'forces', 'stress']
     discard_results_on_any_change = True
 
@@ -76,13 +69,10 @@ class GPUNEP(FileIOCalculator):
 
     def __init__(self,
                  potential_filename: str,
-                 maximum_neighbors: int = None,
                  directory: str = None,
-                 cutoff: float = None,
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
-                 command: str = command,
-                 prefix: str = 'to_run'):
+                 command: str = command):
 
         # Determine run command
         # Determine whether to save stdout or not
@@ -118,26 +108,6 @@ class GPUNEP(FileIOCalculator):
             for line in f:
                 if 'nep' in line:
                     self.species = line.split()[2:]
-                elif 'cutoff' in line:
-                    self.model_cutoffs = [float(i) for i in line.split()[1:]]
-
-        if cutoff is None:
-            self.cutoff = max(self.model_cutoffs) + 1
-        else:
-            self.cutoff = cutoff
-
-        # Check sanity of cutoffs
-        if self.cutoff < max(self.model_cutoffs) + 0.9:
-            raise ValueError('Use a cutoff 1 Angstrom longer than longest '
-                             f'force cutoff ({max(self.model_cutoffs)} A)')
-
-        # Set maximum neighbors
-        self.maximum_neighbors = maximum_neighbors
-        if self.maximum_neighbors:
-            if maximum_neighbors > 1024:
-                raise ValueError('maximum_neighbors cannot be larger than 1024')
-
-        self.prefix = prefix
 
     def run_custom_md(self, parameters, return_last_atoms=False, only_prepare=False):
         """
@@ -183,11 +153,8 @@ class GPUNEP(FileIOCalculator):
         # Write files and run
         FileIOCalculator.write_input(self, self.atoms)
         self._write_runfile(parameters)
-        self._write_jobfile()
-        write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
-                  structure=self.atoms,
-                  maximum_neighbors=self.maximum_neighbors,
-                  cutoff=self.cutoff)
+        write_xyz(filename=os.path.join(self._directory, 'model.xyz'),
+                  structure=self.atoms)
 
         if only_prepare:
             return None
@@ -197,8 +164,6 @@ class GPUNEP(FileIOCalculator):
         # (>3.22.1), the below lines can be replaced with
         # self.execute()
         command = self.command
-        if 'PREFIX' in command:
-            command = command.replace('PREFIX', self.prefix)
         proc = subprocess.Popen(command, shell=True, cwd=self.directory)
 
         errorcode = proc.wait()
@@ -230,11 +195,8 @@ class GPUNEP(FileIOCalculator):
             self._make_new_tmp_directory()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
         self._write_runfile(parameters=self.single_point_parameters)
-        self._write_jobfile()
-        write_xyz(filename=os.path.join(self._directory, 'xyz.in'),
-                  structure=atoms,
-                  maximum_neighbors=self.maximum_neighbors,
-                  cutoff=self.cutoff)
+        write_xyz(filename=os.path.join(self._directory, 'model.xyz'),
+                  structure=atoms)
 
     def _write_runfile(self, parameters):
         """Write run.in file to define input parameters for MD simulation.
@@ -252,10 +214,7 @@ class GPUNEP(FileIOCalculator):
         with open(os.path.join(self._directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced
             if 'potential' not in [keyval[0] for keyval in parameters]:
-                f.write(f'potential {self._potential_path} ')
-                for i in range(len(self.species)):
-                    f.write(f'{i} ')
-                f.write('\n')
+                f.write(f'potential {self._potential_path} \n')
             # Write all keywords with parameter(s)
             for key, val in parameters:
                 f.write(f'{key} ')
@@ -265,14 +224,6 @@ class GPUNEP(FileIOCalculator):
                 else:
                     f.write(f'{val}')
                 f.write('\n')
-
-    def _write_jobfile(self):
-        """Writes the file needed to start GPUMD
-        (number of directories and paths)."""
-        filename = os.path.join(self._directory, self.prefix + '.txt')
-        with open(filename, 'w') as f:
-            f.write('1\n')  # Number of jobs
-            f.write('.')
 
     def get_potential_energy_and_stresses_from_file(self):
         """
