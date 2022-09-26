@@ -29,7 +29,7 @@ def get_expected_forces(path):
 
 def get_expected_stress(path, voigt=True):
     volume = vacuum_cell[0][0] * vacuum_cell[1][1] * vacuum_cell[2][2]
-    stress = (np.sum(-np.loadtxt(path), axis=0) / volume).reshape(3, 3)
+    stress = (np.sum(-np.loadtxt(path), axis=0) / volume).reshape((3, 3))
     if voigt:
         return full_3x3_to_voigt_6_stress(stress)
     return stress
@@ -85,18 +85,17 @@ def test_get_potential_forces_and_stress_set_atoms_calculate():
     calc = CPUNEP(nep3)
     calc.calculate(atoms=PbTe)
     results = calc.results
-    energy, energies = results['energy'], results['energies']
+    energy = results['energy']
     forces, stress = results['forces'], results['stress']
 
     expected_forces = get_expected_forces(
         'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=False)
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=True)
 
     assert energy.shape == ()
-    assert energies.shape == (2,)  # Per atom (makes no physical sense)
     assert forces.shape == (2, 3)
-    assert stress.shape == (3, 3)  # voigt=False when using calculate
+    assert stress.shape == (6, )
     assert np.allclose(forces[0, :], -forces[1, :], atol=1e-12, rtol=0)  # Newton III
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
@@ -118,6 +117,19 @@ def test_get_potential_forces_and_stress_NEP3_debug(tmpdir):
         lines = p.readlines()
         assert lines[0] == 'Use the NEP3 potential with 2 atom types.\n'
         assert len(lines) == 16
+
+
+def test_get_tress_non_voigt_NEP3():
+    """NEP3 model supplied. Compares results to output from `nep_cpu`"""
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    calc = CPUNEP(nep3)
+    PbTe.calc = calc
+    stress = PbTe.get_stress(voigt=False)
+    expected_stress = get_expected_stress(
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=False)
+
+    assert stress.shape == (3, 3)
+    assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
 def test_get_potential_forces_and_stress_dummy_NEP2():

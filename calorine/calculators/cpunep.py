@@ -5,6 +5,7 @@ import numpy as np
 from tempfile import TemporaryFile
 from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
+from ase.stress import full_3x3_to_voigt_6_stress
 import _nepy
 
 
@@ -155,7 +156,8 @@ class CPUNEP(Calculator):
         energy = energies_per_atom.sum()
         forces_per_atom = np.array(forces).reshape(-1, self.N_atoms).T
         virials_per_atom = np.array(virials).reshape(-1, self.N_atoms).T
-        stress = -(np.sum(virials_per_atom, axis=0) / atoms.get_volume()).reshape(3, 3)
+        stress = -(np.sum(virials_per_atom, axis=0) / atoms.get_volume()).reshape((3, 3))
+        stress = full_3x3_to_voigt_6_stress(stress)
 
         self.results['energy'] = energy
         self.results['energies'] = energies_per_atom
