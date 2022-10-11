@@ -40,7 +40,7 @@ def test_read_runfile_run_npt(tmpdir):
     """Reads a run.in file with an NPT ensemble"""
     p = tmpdir.join('run.in')
     p.write('ensemble npt 300 400 1 100 200 300 4\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings['ensemble'] == 'npt'
     assert settings['temperature'] == 300
     assert settings['temperature_final'] == 400
@@ -55,7 +55,7 @@ def test_read_runfile_run_heat(tmpdir):
     """Reads a run.in file for heat transport"""
     p = tmpdir.join('run.in')
     p.write('ensemble heat 300 1 20 A B\ntime_step 0.1\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings['ensemble'] == 'heat'
     assert settings['temperature'] == 300
     assert settings['thermostat_coupling'] == 1
@@ -69,7 +69,7 @@ def test_read_runfile_fcp_potential(tmpdir):
     """Reads a run.in file with a fcp potential"""
     p = tmpdir.join('run.in')
     p.write('potential tests/example_files/fcp/fcp.txt\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings['fcp_order'] == 2
 
 
@@ -77,7 +77,7 @@ def test_read_runfile_run_nep_potential(tmpdir):
     """Reads a run.in file with a nep potential. At the moment only saves the filename."""
     p = tmpdir.join('run.in')
     p.write('potential tests/example_files/nep.txt\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings['potential'] == 'tests/example_files/nep.txt'
 
 
@@ -87,7 +87,7 @@ def test_read_runfile_run_invalid_potential(tmpdir):
     run_invalid = tmpdir.join('fcp.txt')
     p.write(f'potential {run_invalid}\n')
     with pytest.raises(IOError) as e:
-        read_runfile(f'{p}')
+        read_runfile(str(p))
     assert f'Failed to read fcp potential in file {run_invalid}' in str(e)
 
 
@@ -95,7 +95,7 @@ def test_read_runfile_unknown_setting(tmpdir):
     """Reads a run.in file with a comment"""
     p = tmpdir.join('run.in')
     p.write('test 1\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings['test'] == '1'
 
 
@@ -103,7 +103,7 @@ def test_read_runfile_run_comment(tmpdir):
     """Reads a run.in file with a comment"""
     p = tmpdir.join('run.in')
     p.write('#ensemble heat 300 1 20 A B\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings == {}
 
 
@@ -111,7 +111,7 @@ def test_read_runfile_run_blank_line(tmpdir):
     """Reads a run.in file with a blank line"""
     p = tmpdir.join('run.in')
     p.write('\n')
-    settings = read_runfile(f'{p}')
+    settings = read_runfile(str(p))
     assert settings == {}
 
 
@@ -120,7 +120,7 @@ def test_read_runfile_invalid_ensemble(tmpdir):
     p = tmpdir.join('run.in')
     p.write('ensemble hmm\n')
     with pytest.raises(ValueError) as e:
-        read_runfile(f'{p}')
+        read_runfile(str(p))
     error_string = 'Run.in contains invalid ensemble hmm. '\
         'Expected nvt, npt or heat.'
     assert error_string in str(e)
@@ -142,7 +142,7 @@ def test_read_kappa_single_row(tmpdir):
     """Reads a single row kappa.out file"""
     p = tmpdir.join('kappa.out')
     p.write('0 1 2 3 4\n')
-    kappa = read_kappa(f'{p}')
+    kappa = read_kappa(str(p))
     columns_check = kappa.columns == ['kx_in', 'kx_out', 'ky_in', 'ky_out',
                                       'kz_tot', 'kx_tot', 'ky_tot']
     assert columns_check.all()
@@ -167,7 +167,7 @@ def test_read_kappa_malformed_file(tmpdir):
     p = tmpdir.join('kappa_invalid.out')
     p.write('0 0 0 0 0 0 0 0 0 0 \n')
     with pytest.raises(ValueError) as e:
-        read_kappa(f'{p}')
+        read_kappa(str(p))
     assert 'Input file contains 10 data columns. Expected 5 columns.' in str(e)
 
 
@@ -187,7 +187,7 @@ def test_read_hac_single_row(tmpdir):
     """Reads a single row hac.out file"""
     p = tmpdir.join('hac.out')
     p.write('0 1 2 3 4 5 6 7 8 9 10\n')
-    hac = read_hac(f'{p}')
+    hac = read_hac(str(p))
     columns_check = hac.columns == ['time', 'kx_out', 'ky_out',
                                     'kz_tot', 'kx_tot', 'ky_tot']
     assert columns_check.all()
@@ -212,7 +212,7 @@ def test_read_hac_malformed_file(tmpdir):
     p = tmpdir.join('hac_invalid.out')
     p.write('0 0 0 \n')
     with pytest.raises(ValueError) as e:
-        read_hac(f'{p}')
+        read_hac(str(p))
     assert 'Input file contains 3 data columns. Expected 11 columns.' in str(e)
 
 
@@ -300,7 +300,7 @@ def test_read_thermo_malformed_file(tmpdir):
     p = tmpdir.join('thermo_invalid.out')
     p.write('NaN NaN NaN NaN NaN NaN\n')
     with pytest.raises(ValueError) as e:
-        read_thermo(f'{p}')
+        read_thermo(str(p))
     assert 'Input file contains 6 data columns. Expected 9, 12, 15 or 18 columns.' in str(e)
 
 
@@ -322,15 +322,16 @@ def test_write_read_xyz(tmpdir):
     assert np.max(np.abs(velocities)) < 1e-6
 
 
-def test_write_read_xyz_orthorhombic_has_velocity(tmpdir):
+def test_write_read_xyz_has_velocity(tmpdir):
     """Writes and reads an orthorhombic structure with velocity"""
     f = str(tmpdir.join('atoms.xyz'))
     structure = Atoms('CCC', positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2)], cell=[1, 2, 3])
-    structure.set_velocities([[0, 0, 100], [0, 0, 150], [0, 0, 200]])
+    vel = [[0, 0, 100], [0, 0, 150], [0, 0, 200]]
+    structure.set_velocities(vel)
     write_xyz(f, structure)
     structure_read = read_xyz(f)
     velocities = structure_read.get_velocities()
-    assert not (velocities is None or np.max(np.abs(velocities)) < 1e-6)
+    assert np.allclose(velocities, vel)
 
 
 # def test_write_read_xyz_groupings(tmpdir):

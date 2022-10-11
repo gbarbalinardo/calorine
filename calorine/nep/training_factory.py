@@ -110,22 +110,8 @@ def _write_structures(structures: List[Atoms],
     See class-level docstring for documentation of parameters.
     """
     write_structures(
-        join_path(dirname, 'train.in'),
+        join_path(dirname, 'train.xyz'),
         [s for k, s in enumerate(structures) if k in train_selection])
     write_structures(
-        join_path(dirname, 'test.in'),
+        join_path(dirname, 'test.xyz'),
         [s for k, s in enumerate(structures) if k in test_selection])
-    with open(join_path(dirname, 'structures.txt'), 'w') as f:
-        for k, structure in enumerate(structures):
-            line = [f'{k:5}']
-            line += [f'{len(structure):5}']
-            line += [f' {structure.get_potential_energy():16.8f}']
-            line += [f' {np.max(np.linalg.norm(structure.get_forces(), axis=1)):9.4f}']
-            if k in train_selection:
-                line += ['train']
-            else:
-                line += ['test']
-            if hasattr(structure, 'name'):
-                line += [structure.name]
-            line += ['\n']
-            f.write(' '.join(line))

@@ -4,6 +4,7 @@ import numpy as np
 from ase import Atoms
 from ase.units import GPa
 from pandas import DataFrame
+from ase.io import read, write
 
 
 def read_loss(filename: str) -> DataFrame:
@@ -84,32 +85,30 @@ def _write_structure_in_nep_format(structure: Atoms,
         file-like object to which to write
     """
 
+    # Allowed keyword=value pairs. Use ASEs extyz write functionality.:
+    #   lattice="ax ay az bx by bz cx cy cz"                    (mandatory)
+    #   energy=energy_value                                     (mandatory)
+    #   virial="vxx vxy vxz vyx vyy vyz vzx vzy vzz"            (optional)
+    #   weight=relative_weight                                  (optional)
+    #   properties=property_name:data_type:number_of_columns
+    #       species:S:1                      (mandatory)
+    #       pos:R:3                          (mandatory)
+    #       force:R:3 or forces:R:3          (mandatory)
     try:
         energy = structure.get_potential_energy()
-        forces = structure.get_forces()
+        structure.get_forces()  # calculate forces to have them on the Atoms object
+        structure.info['energy'] = energy
     except RuntimeError:
-        raise Exception('Failed to retrieve energy and/or forces for structure')
+        raise RuntimeError('Failed to retrieve energy and/or forces for structure')
+    if np.isclose(structure.get_volume(), 0):
+        raise ValueError('Structure cell must have a non-zero volume!')
     try:
-        stress = structure.get_stress()
-        virials = -stress * structure.get_volume()  # --> eV
+        stress = structure.get_stress(voigt=False).flatten()
+        stress = ' '.join([f'{s:.6f}' for s in stress])
+        structure.info['stress'] = f'\"{stress}\"'
     except RuntimeError:
         print('Warning: Failed to retrieve stresses for structure')
-        virials = None
-
-    f.write(f'{energy} ')
-    if virials is not None:
-        f.write(' '.join([f'{virials[i]:.8f}' for i in [0, 1, 2, 3, 4, 5]]))
-    f.write('\n')
-    for row in structure.cell:
-        for val in row:
-            f.write(f'  {val:.8f}')
-    f.write('\n')
-    for symbol, position, force in zip(structure.symbols, structure.positions, forces):
-        f.write(f'{symbol:2}  ')
-        f.write(' '.join([f'{pi:14.8f}' for pi in position]))
-        f.write('  ')
-        f.write(' '.join([f'{fi:14.8f}' for fi in force]))
-        f.write('\n')
+    write(filename=f, images=structure, write_info=True, format='extxyz')
 
 
 def write_structures(outfile: str,
@@ -121,17 +120,9 @@ def write_structures(outfile: str,
     outfile
         output filename
     structures
-        list of structures with energy, forces, and stresses
+        list of structures with energy, forces, and (possibly) stresses
     """
     with open(outfile, 'w') as f:
-        f.write(f'{len(structures)}\n')
-        for structure in structures:
-            try:
-                _ = structure.get_stress()
-                has_virial = 1
-            except RuntimeError:
-                has_virial = 0
-            f.write(f'{len(structure)} {has_virial}\n')
         for structure in structures:
             _write_structure_in_nep_format(structure, f)
 
@@ -177,14 +168,14 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
     return settings
 
 
-def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
+def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     """Parses the energy_*.out, force_*.out, and virial_*.out files from a
-    nep run and returns their content as dictionaries.  The first and
-    second dictionary contain the structures from the training and
-    test sets, respectively.  Each dictionary entry correspond
-    corresponds to a structure and contains itself a dict that holds
-    the structure specific information, such as target and predicted
-    energies, forces, and virials.
+    nep run and returns their content as lists.  The first and
+    second list contain the structures from the training and
+    test sets, respectively. Each list entry corresponds to an
+    ASE Atoms object, which in turn contains predicted and target
+    energies, forces and virials/stresses stored in the `info`
+    property.
 
     Parameters
     ----------
@@ -195,78 +186,46 @@ def read_structures(dirname: str) -> Tuple[Dict[str, dict], Dict[str, dict]]:
     if not exists(path):
         raise ValueError(f'Directory {path} does not exist')
 
-    structures = _read_structures_file(path)
+    structures = {}
 
     for stype in ['train', 'test']:
-        n_atoms, cells = _read_natoms_and_cells_from_input_file(path, f'{stype}.in')
-        n_structures = len(n_atoms)
-        if len(structures[stype]) > 0:
-            assert len(structures[stype]) == n_structures, \
-                f'Number of structures in structures.txt ({len(structures[stype])})' \
-                f' and {stype}.in ({n_structures}) inconsistent'
-        if len(structures[stype]) == 0:
-            structures[stype] = {k: dict() for k in range(n_structures)}
-        for k, nat, cell in zip(structures[stype], n_atoms, cells):
-            structures[stype][k]['natoms'] = nat
-            structures[stype][k]['cell'] = cell
-            structures[stype][k]['volume'] = np.linalg.det(cell)
+        structures[stype] = read(join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':')
+        n_atoms = [len(atom) for atom in structures[stype]]
+        cells = [atom.cell for atom in structures[stype]]
+        n_structures = len(structures[stype])
 
         ts, ps = _read_data_file(path, f'energy_{stype}.out')
         assert len(ts) == n_structures, \
             f'Number of structures in energy_{stype}.out ({len(ts)})' \
-            f' and {stype}.in ({n_structures}) inconsistent'
-        for k, t, p in zip(structures[stype], ts, ps):
-            structures[stype][k]['energy_target'] = t
-            structures[stype][k]['energy_predicted'] = p
+            f' and {stype}.xyz ({n_structures}) inconsistent'
+        for k, t, p in zip(range(n_structures), ts, ps):
+            structures[stype][k].info['energy_target'] = t
+            structures[stype][k].info['energy_predicted'] = p
 
         ts, ps = _read_data_file(path, f'force_{stype}.out')
         assert len(ts) == sum(n_atoms), \
             f'Number of structures in force_{stype}.out ({len(ts)})' \
-            f' and {stype}.in ({n_structures}) inconsistent'
+            f' and {stype}.xyz ({n_structures}) inconsistent'
         n = 0
-        for k, nat in zip(structures[stype], n_atoms):
-            structures[stype][k]['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
-            structures[stype][k]['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
+        for k, nat in zip(range(n_structures), n_atoms):
+            structures[stype][k].info['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
+            structures[stype][k].info['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
         assert len(ts) == 6 * n_structures, \
             f'Number of structures in virial_{stype}.out ({len(ts)})' \
-            f' and {stype}.in ({n_structures}) inconsistent'
+            f' and {stype}.xyz ({n_structures}) inconsistent'
         ts = np.array(ts).reshape((6, n_structures)).T
         ps = np.array(ps).reshape((6, n_structures)).T
-        for k, nat, cell, t, p in zip(structures[stype], n_atoms, cells, ts, ps):
+        for k, nat, cell, t, p in zip(range(n_structures), n_atoms, cells, ts, ps):
             assert np.shape(t) == (6,)
-            structures[stype][k]['virial_target'] = t
-            structures[stype][k]['virial_predicted'] = p
+            structures[stype][k].info['virial_target'] = t
+            structures[stype][k].info['virial_predicted'] = p
             conv = nat / np.linalg.det(cell) / GPa
-            structures[stype][k]['stress_target'] = t * conv
-            structures[stype][k]['stress_predicted'] = p * conv
-
+            structures[stype][k].info['stress_target'] = t * conv
+            structures[stype][k].info['stress_predicted'] = p * conv
     return structures['train'], structures['test']
-
-
-def _read_natoms_and_cells_from_input_file(dirname: str,
-                                           fname: str):
-    """Private function that parses a train.in/test.in file and returns
-    the number of atoms and the cell metric for each structure.
-    """
-    path = join_path(dirname, fname)
-    if not exists(path):
-        raise ValueError(f'Directory {path} does not exist')
-    with open(path, 'r') as f:
-        lines = f.readlines()
-    n_structures = int(lines[0])
-    n_atoms = [int(s.split()[0]) for s in lines[1:n_structures + 1]]
-
-    ipos = n_structures + 1
-    cells = []
-    for n in n_atoms:
-        line = lines[ipos+1]
-        cell = np.reshape([float(s) for s in line.split()], (3, 3))
-        cells.append(cell)
-        ipos += n + 2
-    return n_atoms, cells
 
 
 def _read_data_file(dirname: str,
@@ -289,29 +248,3 @@ def _read_data_file(dirname: str,
             predicted.append(float(flds[0]))
             target.append(float(flds[1]))
     return target, predicted
-
-
-def _read_structures_file(dirname: str):
-    """Private function that parses a structures.txt file and returns the
-    content for further processing.
-    """
-    structures = {}
-    structures['train'] = {}
-    structures['test'] = {}
-    path = join_path(dirname, 'structures.txt')
-    if exists(path):
-        with open(path, 'r') as f:
-            lines = f.readlines()
-        for line in lines:
-            flds = line.split()
-            index = int(flds[0])
-            stype = flds[4]
-            if index in structures[stype]:
-                print(f'Warning: Structure {index} appears multiple times ({stype});'
-                      ' keeping only first occurence')
-                continue
-            record = dict()
-            if len(flds) > 5:
-                record['name'] = flds[5]
-            structures[stype][index] = record
-    return structures
