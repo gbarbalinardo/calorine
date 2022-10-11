@@ -272,26 +272,16 @@ def write_xyz(filename: str,
     #       mass:R:1
     #       vel:R:3
     #       group:I:number_of_grouping_methods
-    pbc = ' '.join(['T' if p else 'F' for p in _structure.get_pbc()])
-    lattice = ' '.join([format(a, '.6f')
-                       for a in _structure.get_cell(complete=True).flatten()])  # pythonic
     _structure.new_array('masses', _structure.get_masses())
-
-    comment = f'pbc=\"{pbc}\" Lattice=\"{lattice}\" Properties=species:S:1:pos:R:3:mass:R:1'
-    columns = ['symbols', 'positions', 'masses']
     if has_velocity:
-        comment += ':vel:R:3'
-        columns.append('vel')
         _structure.new_array('vel', _structure.get_velocities())
     if groupings is not None:
-        comment += f':group:I:{len(groupings)}'
         group_indices = np.array([
             [
                 [group_index for group_index, group in enumerate(
                     grouping) if structure_idx in group] for grouping in groupings
             ]
             for structure_idx in range(len(_structure))]).squeeze()  # pythoniccc
-        columns.append('group')
         _structure.new_array('group', group_indices)
 
-    write(filename=filename, images=_structure, comment=comment, columns=columns, format="extxyz")
+    write(filename=filename, images=_structure, write_info=True, format='extxyz')
