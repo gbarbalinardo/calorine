@@ -1,9 +1,9 @@
 from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
 from os.path import exists, join as join_path
 import numpy as np
+from pandas import DataFrame
 from ase import Atoms
 from ase.units import GPa
-from pandas import DataFrame
 from ase.io import read, write
 
 
@@ -248,3 +248,82 @@ def _read_data_file(dirname: str,
             predicted.append(float(flds[0]))
             target.append(float(flds[1]))
     return target, predicted
+
+
+def get_parity_data(structures: List[Atoms],
+                    property: str,
+                    selection: List[str] = None) -> DataFrame:
+    """Returns the predicted and target energies, forces, virials or stresses
+    from a list of structures in a format suitable for generating parity plots.
+
+    The structures should  have been read using :func:`read_structures
+    <calorine.nep.io.read_structures>`, such that the ``info``-object is
+    populated with keys on the form ``{property}_{type}`` where :attr:`{property}`
+    is one of energy, force, virial, and stress, and ``{type}`` is one
+    of predicted or target.
+
+    The resulting parity data is returned as a tuple of dicts, where each entry
+    corresponds to a list.
+
+    Parameters
+    ----------
+    structures
+        List of structures as read with `read_structures`.
+    property
+        One of 'energy', 'force', 'virial', 'stress'.
+    selection
+        A list containing which components to return, and/or the absolute value.
+        Possible values are 'x', 'y', 'z', 'xx', 'yy', 'zz', 'yz', 'xz', 'xy', 'abs', 'pressure'.
+    """
+    data = {
+        'predicted': [],
+        'target': []
+    }
+    voigt_mapping = {
+        'x': 0,
+        'y': 1,
+        'z': 2,
+        'xx': 0,
+        'yy': 1,
+        'zz': 2,
+        'yz': 3,
+        'xz': 4,
+        'xy': 5
+    }
+    if property not in ('energy', 'force', 'virial', 'stress'):
+        raise ValueError("`property` must be one of 'energy', 'force', 'virial', 'stress'.")
+    if property == 'energy' and selection:
+        raise ValueError('Selection does nothing for scalar-valued `energy`.')
+    if property != 'stress' and selection and 'pressure' in selection:
+        raise ValueError(f'Cannot calculate pressure for `{property}`.')
+    for structure in structures:
+        for stype in data:
+            property_with_stype = f'{property}_{stype}'
+            if property_with_stype not in structure.info.keys():
+                raise KeyError(f'{property_with_stype} does not exist in info object!')
+            extracted_property = np.array(structure.info[property_with_stype])
+
+            if selection is None or len(selection) == 0:
+                data[stype].append(extracted_property)
+                continue
+
+            selected_values = []
+            for select in selection:
+                if select == 'abs':
+                    selected_values.append(np.linalg.norm(extracted_property, axis=1))
+                    continue
+
+                if select == 'pressure' and property == 'stress':
+                    total_stress = np.sum(extracted_property, axis=0)
+                    selected_values.append(- np.sum(total_stress[:3]) / 3)
+                    continue
+
+                if select not in voigt_mapping:
+                    raise ValueError(f'Selection `{select}` is not allowed.')
+                index = voigt_mapping[select]
+                if index >= extracted_property.shape[1]:
+                    raise ValueError(
+                        f'Selection `{select}` is not compatible with property `{property}`.')
+                selected_values.append(extracted_property[:, index])
+            data[stype].append(selected_values)
+    return DataFrame(data)
