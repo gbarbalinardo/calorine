@@ -4,12 +4,50 @@ from ase.io import read
 from ase import Atoms
 from ase.build import bulk
 from ase.calculators.lj import LennardJones
-from calorine.nep import (read_loss, read_nepfile, read_potential, write_structures)
+from calorine.nep import (read_loss, read_nepfile, read_potential,
+                          write_structures, get_parity_data)
 
 
-# Reference structures
-PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
-PbTeBulk[0].position += np.array([0.03, 0.02, 0])
+@pytest.fixture
+def PbTe():
+    PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
+    PbTeBulk[0].position += np.array([0.03, 0.02, 0])
+    return PbTeBulk
+
+
+@pytest.fixture
+def TenPbTeWithInfo(PbTe):
+    n_structures = 10
+    structures = []
+    for i in range(n_structures):
+        # Test with differently sized structures in the test set
+        atoms = PbTe.copy().repeat(i+1)
+        natoms = len(atoms)
+        atoms.info['energy_target'] = float(i)
+        atoms.info['energy_predicted'] = float(i)
+        atoms.info['force_target'] = np.arange(i, natoms*3+i).reshape((natoms, 3))
+        atoms.info['force_predicted'] = np.arange(i, natoms*3+i).reshape((natoms, 3))
+        atoms.info['virial_target'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
+        atoms.info['virial_predicted'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
+        atoms.info['stress_target'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
+        atoms.info['stress_predicted'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
+        structures.append(atoms)
+    return structures
+
+
+def sel2idx(select: str) -> int:
+    map = {
+        'x': 0,
+        'y': 1,
+        'z': 2,
+        'xx': 0,
+        'yy': 1,
+        'zz': 2,
+        'yz': 3,
+        'xz': 4,
+        'xy': 5
+    }
+    return map[select]
 
 
 # --- read_nepfile ---
@@ -114,27 +152,27 @@ def test_read_potential_malformed_file(tmpdir):
 
 
 # --- write_structures ---
-def test_write_structures_single_structure(tmpdir):
+def test_write_structures_single_structure(tmpdir, PbTe):
     """Writes a structure to a extxyz-file"""
     p = tmpdir.join('train.xyz')
-    PbTeBulk.calc = LennardJones()
-    write_structures(str(p), [PbTeBulk])
+    PbTe.calc = LennardJones()
+    write_structures(str(p), [PbTe])
     read_structure = read(str(p), format='extxyz')
-    assert np.isclose(read_structure.cell.volume, PbTeBulk.cell.volume, atol=1e-12, rtol=1e-6)
+    assert np.isclose(read_structure.cell.volume, PbTe.cell.volume, atol=1e-12, rtol=1e-6)
     assert np.isclose(read_structure.get_potential_energy(),
-                      PbTeBulk.get_potential_energy(), atol=1e-12, rtol=1e-6)
-    assert np.allclose(read_structure.positions, PbTeBulk.positions, atol=1e-12, rtol=1e-6)
-    assert np.allclose(read_structure.get_forces(), PbTeBulk.get_forces(), atol=1e-12, rtol=1e-6)
+                      PbTe.get_potential_energy(), atol=1e-12, rtol=1e-6)
+    assert np.allclose(read_structure.positions, PbTe.positions, atol=1e-12, rtol=1e-6)
+    assert np.allclose(read_structure.get_forces(), PbTe.get_forces(), atol=1e-12, rtol=1e-6)
     # Written accuracy is around 2e-6
     assert np.allclose(read_structure.get_stress(),
-                       PbTeBulk.get_stress(voigt=True), atol=1e-12, rtol=1e-5)
+                       PbTe.get_stress(voigt=True), atol=1e-12, rtol=1e-5)
 
 
-def test_write_structures_with_weight(tmpdir):
+def test_write_structures_with_weight(tmpdir, PbTe):
     """Writes structures with weight to an extxyz-file"""
     p = tmpdir.join('train.xyz')
-    structure1 = PbTeBulk.copy()
-    structure2 = PbTeBulk.copy()
+    structure1 = PbTe.copy()
+    structure2 = PbTe.copy()
     structure1.calc = LennardJones()
     structure2.calc = LennardJones()
     structure1.info['weight'] = 1
@@ -146,12 +184,12 @@ def test_write_structures_with_weight(tmpdir):
         assert 'weight=50' in lines[5]
 
 
-def test_write_structure_with_filename(tmpdir):
+def test_write_structure_with_filename(tmpdir, PbTe):
     """Writes with a filename to an extxyz-file"""
     p = tmpdir.join('train.xyz')
-    PbTeBulk.calc = LennardJones()
-    PbTeBulk.info['filename'] = 'result.testcar'
-    write_structures(str(p), [PbTeBulk])
+    PbTe.calc = LennardJones()
+    PbTe.info['filename'] = 'result.testcar'
+    write_structures(str(p), [PbTe])
     read_structure = read(str(p), format='extxyz')
     print(read_structure.info)
     assert read_structure.info['filename'] == 'result.testcar'
@@ -177,3 +215,131 @@ def test_write_structure_without_cell(tmpdir):
     with pytest.raises(ValueError) as e:
         write_structures(str(p), [C])
     assert 'You have 0 lattice vectors: volume not defined' in str(e)
+
+
+# get_parity_data
+@pytest.mark.parametrize('property',
+                         ['energy', 'force', 'virial', 'stress'])
+def test_get_parity_data(property, TenPbTeWithInfo):
+    """Extracts parity data from a list of structures"""
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property)
+    assert np.all(df.columns == ['predicted', 'target'])
+    assert len(df['target']) == 10
+    assert len(df['target']) == len(df['predicted'])
+    if not property == 'energy':
+        assert df['target'][0].shape == df['predicted'][0].shape
+
+
+@pytest.mark.parametrize('property, selection',
+                         [('force', ['x']),
+                          ('virial', ['x', 'y', 'z']),
+                          ('stress', ['xx', 'yy', 'zz'])
+                          ])
+def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selection):
+    """Extracts parity data from a list of structures, selecting properties on the diagonal."""
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property, selection=selection)
+    for i, structure in enumerate(TenPbTeWithInfo):
+        assert len(df['target'][i]) == len(selection)
+        assert len(df['target'][i]) == len(df['predicted'][i])
+        for j, select in enumerate(selection):
+            expected_target = structure.info[f'{property}_target'][:, sel2idx(select)]
+            expected_predicted = structure.info[f'{property}_predicted'][:, sel2idx(select)]
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+@pytest.mark.parametrize('property, selection',
+                         [('virial', ['yz', 'xz', 'xy']),
+                          ('stress', ['yz', 'xz', 'xy'])
+                          ])
+def test_get_parity_data_off_diagonal_components(TenPbTeWithInfo, property, selection):
+    """Extracts parity data from a list of structures, selecting properties on the off-diagonal."""
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property, selection=selection)
+    for i, structure in enumerate(TenPbTeWithInfo):
+        assert len(df['target'][i]) == len(selection)
+        assert len(df['target'][i]) == len(df['predicted'][i])
+        for j, select in enumerate(selection):
+            expected_target = structure.info[f'{property}_target'][:, sel2idx(select)]
+            expected_predicted = structure.info[f'{property}_predicted'][:, sel2idx(select)]
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+@pytest.mark.parametrize('property, selection',
+                         [('force', ['abs']),
+                          ('virial', ['abs']),
+                          ('stress', ['abs'])
+                          ])
+def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
+    """Extracts parity data from a list of structures, calculating the absolute value"""
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property, selection=selection)
+    for i, structure in enumerate(TenPbTeWithInfo):
+        assert len(df['target'][i]) == len(selection)
+        assert len(df['target'][i]) == len(df['predicted'][i])
+        for j, _ in enumerate(selection):
+            expected_target = np.linalg.norm(structure.info[f'{property}_target'], axis=1)
+            expected_predicted = np.linalg.norm(structure.info[f'{property}_predicted'], axis=1)
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+@pytest.mark.parametrize('property, selection',
+                         [('stress', ['pressure'])])
+def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
+    """Extracts parity data from a list of structures, calculating the pressure"""
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property, selection=selection)
+    for i, structure in enumerate(TenPbTeWithInfo):
+        assert len(df['target'][i]) == len(selection)
+        assert len(df['target'][i]) == len(df['predicted'][i])
+        for j, _ in enumerate(selection):
+            target_stress = np.sum(structure.info[f'{property}_target'], axis=0)
+            predicted_stress = np.sum(structure.info[f'{property}_predicted'], axis=0)
+            assert len(target_stress) == 6
+            assert len(predicted_stress) == 6
+            expected_target = -np.sum(target_stress[:3]) / 3
+            expected_predicted = -np.sum(predicted_stress[:3]) / 3
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+@pytest.mark.parametrize('property, selection, output',
+                         [('energy', ['x'],
+                           'Selection does nothing for scalar-valued `energy`.'),
+                          ('force', ['pressure'],
+                          'Cannot calculate pressure for `force`.'),
+                          ('force', ['xy'],
+                          'Selection `xy` is not compatible with property `force`.'),
+                          ('virial', ['zy'],
+                          'Selection `zy` is not allowed.')
+                          ])
+def test_get_parity_data_invalid_selection(TenPbTeWithInfo, property, selection, output):
+    """Tries to extract parity data from structures with an invalid selection"""
+    with pytest.raises(ValueError) as e:
+        get_parity_data(structures=TenPbTeWithInfo, property=property, selection=selection)
+    assert output in str(e)
+
+
+@pytest.mark.parametrize('property, output',
+                         [('bounciness',
+                           "`property` must be one of 'energy', 'force', 'virial', 'stress'."),
+                          ])
+def test_get_parity_data_invalid_property(TenPbTeWithInfo, property, output):
+    """Tries to extract parity data from structures with an invalid property"""
+    with pytest.raises(ValueError) as e:
+        get_parity_data(structures=TenPbTeWithInfo, property=property)
+    assert output in str(e)
+
+
+def test_get_parity_data_missing_info():
+    """Raises error when property(ies) is missing in atom info dictionary"""
+    n_structures = 10
+    structures = []
+    for _ in range(n_structures):
+        # Test with differently sized structures in the test set
+        natoms = np.random.randint(1, 10)
+        atoms = Atoms('C'*natoms)
+        atoms.info['energy_target'] = 1.0
+        structures.append(atoms)
+    with pytest.raises(KeyError) as e:
+        get_parity_data(structures, property='energy')
+    assert 'energy_predicted does not exist in info object!' in str(e)
