@@ -116,7 +116,7 @@ def read_thermo(filename: str,
 
 def read_xyz(filename: str) -> Atoms:
     """
-    Read the structure input file (`xyz.in`) for GPUMD and return the
+    Read the structure input file (`model.xyz`) for GPUMD and return the
     structure along with run input parameters from the file.
 
     This is a wrapper function around :func:`ase.io.read_xyz` since the ASE implementation does
@@ -142,7 +142,7 @@ def write_xyz(filename: str,
               structure: Atoms,
               groupings: List[List[List[int]]] = None):
     """
-    Writes a structure into GPUMD input format (`xyz.in`).
+    Writes a structure into GPUMD input format (`model.xyz`).
 
     Parameters
     ----------
