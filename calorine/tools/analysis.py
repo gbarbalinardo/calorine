@@ -1,3 +1,4 @@
+from ase import units
 from typing import Optional
 
 import numpy as np
@@ -137,3 +138,55 @@ def _estimate_error(data: np.ndarray,
     t_factor = stats.t.ppf((1 + confidence) / 2, len(data)-1)  # type: float
     error = t_factor * np.std(data) / np.sqrt(len(data) / correlation_length)  # type: float
     return error
+
+
+def hac_to_rtc(hac: np.ndarray, V: float, T: float, dt: float) -> np.ndarray:
+    """Converts a Heat Auto-Correlation (HAC) to the Running Thermal Conductivity (RTC)
+
+    Parameters
+    ----------
+    hac
+        The HAC <j(t)j(0)> in units of (eV^3 / atomic mass unit) as given by GPUMD
+    V
+        Volume of cell in Å^3
+    T
+        Temperature in Kelvin
+    dt
+        Time step in the HAC in ps
+
+    Returns
+    -------
+    rtc
+        the Running thermal conductivity in (W/m/K)
+
+    Example
+    -------
+    The general expectation is provided that the hac and kappa are sampled in the same way::
+        from calorine.io import read_hac, read_kappa
+        hac = read_hac('hac.out').kx_tot
+        rtc = read_kappa('kappa.out').kx_tot
+        from calorine.tools import hac_to_rtc
+        rtc_from_hac = hac_to_rtc(hac, V, T, dt)
+        assert np.allclose(rtc, rtc_from_hac)
+
+    """
+
+    hac = np.asarray(hac)
+
+    if hac.ndim > 1:
+        raise ValueError('hac must be 1D')
+
+    kB = units.kB  # eV/K
+
+    J_per_eV = 1 / units.J
+    kg_per_u = 1 / units.kg
+    s_per_ps = 1e-12
+    m_per_Å = 1 / units.m
+
+    # The integration and normalization
+    rtc = np.cumsum(hac) * dt / (kB * T**2 * V)
+
+    # From eV/ps/Å/K to J/s/m/K
+    rtc *= (J_per_eV**3 / kg_per_u) * s_per_ps / (J_per_eV * m_per_Å**3)
+
+    return rtc
