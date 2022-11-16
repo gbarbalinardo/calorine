@@ -3,6 +3,7 @@ import numpy as np
 from ase.io import read
 from ase import Atoms
 from ase.build import bulk
+from ase.stress import voigt_6_to_full_3x3_stress
 from ase.calculators.lj import LennardJones
 from calorine.nep import (read_loss, read_nepfile, read_potential,
                           write_structures, get_parity_data)
@@ -27,10 +28,10 @@ def TenPbTeWithInfo(PbTe):
         atoms.info['energy_predicted'] = float(i)
         atoms.info['force_target'] = np.arange(i, natoms*3+i).reshape((natoms, 3))
         atoms.info['force_predicted'] = np.arange(i, natoms*3+i).reshape((natoms, 3))
-        atoms.info['virial_target'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
-        atoms.info['virial_predicted'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
-        atoms.info['stress_target'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
-        atoms.info['stress_predicted'] = -np.arange(i, natoms*6+i).reshape((natoms, 6))
+        atoms.info['virial_target'] = -np.arange(i, 6+i).reshape(6)
+        atoms.info['virial_predicted'] = -np.arange(i, 6+i).reshape(6)
+        atoms.info['stress_target'] = -np.arange(i, 6+i).reshape(6)
+        atoms.info['stress_predicted'] = -np.arange(i, 6+i).reshape(6)
         structures.append(atoms)
     return structures
 
@@ -242,8 +243,12 @@ def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selectio
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, select in enumerate(selection):
-            expected_target = structure.info[f'{property}_target'][:, sel2idx(select)]
-            expected_predicted = structure.info[f'{property}_predicted'][:, sel2idx(select)]
+            if property == 'force':
+                expected_target = structure.info[f'{property}_target'][:, sel2idx(select)]
+                expected_predicted = structure.info[f'{property}_predicted'][:, sel2idx(select)]
+            elif property in ('virial', 'stress'):
+                expected_target = structure.info[f'{property}_target'][sel2idx(select)]
+                expected_predicted = structure.info[f'{property}_predicted'][sel2idx(select)]
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
 
@@ -259,8 +264,8 @@ def test_get_parity_data_off_diagonal_components(TenPbTeWithInfo, property, sele
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, select in enumerate(selection):
-            expected_target = structure.info[f'{property}_target'][:, sel2idx(select)]
-            expected_predicted = structure.info[f'{property}_predicted'][:, sel2idx(select)]
+            expected_target = structure.info[f'{property}_target'][sel2idx(select)]
+            expected_predicted = structure.info[f'{property}_predicted'][sel2idx(select)]
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
 
@@ -277,8 +282,14 @@ def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, _ in enumerate(selection):
-            expected_target = np.linalg.norm(structure.info[f'{property}_target'], axis=1)
-            expected_predicted = np.linalg.norm(structure.info[f'{property}_predicted'], axis=1)
+            if property == 'force':
+                expected_target = np.linalg.norm(structure.info[f'{property}_target'], axis=1)
+                expected_predicted = np.linalg.norm(structure.info[f'{property}_predicted'], axis=1)
+            elif property in ('virial', 'stress'):
+                expected_target = np.linalg.norm(voigt_6_to_full_3x3_stress(
+                    structure.info[f'{property}_target']))
+                expected_predicted = np.linalg.norm(voigt_6_to_full_3x3_stress(
+                    structure.info[f'{property}_predicted']))
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
 
@@ -292,12 +303,8 @@ def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, _ in enumerate(selection):
-            target_stress = np.sum(structure.info[f'{property}_target'], axis=0)
-            predicted_stress = np.sum(structure.info[f'{property}_predicted'], axis=0)
-            assert len(target_stress) == 6
-            assert len(predicted_stress) == 6
-            expected_target = -np.sum(target_stress[:3]) / 3
-            expected_predicted = -np.sum(predicted_stress[:3]) / 3
+            expected_target = -np.sum(structure.info[f'{property}_target'][:3]) / 3
+            expected_predicted = -np.sum(structure.info[f'{property}_predicted'][:3]) / 3
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
 
@@ -343,3 +350,16 @@ def test_get_parity_data_missing_info():
     with pytest.raises(KeyError) as e:
         get_parity_data(structures, property='energy')
     assert 'energy_predicted does not exist in info object!' in str(e)
+
+
+@pytest.mark.parametrize('property, count_wo_flatten, count_with_flatten',
+                         [('energy', 10, 10),
+                          ('force', 10, 18150),
+                          ('virial', 10, 60),
+                          ])
+def test_get_parity_data_flatten(property, count_wo_flatten, count_with_flatten, TenPbTeWithInfo):
+    """Checks the option to flatten the data."""
+    df_wo_flatten = get_parity_data(structures=TenPbTeWithInfo, property=property, flatten=False)
+    assert len(df_wo_flatten) == count_wo_flatten
+    df_with_flatten = get_parity_data(structures=TenPbTeWithInfo, property=property, flatten=True)
+    assert len(df_with_flatten) == count_with_flatten

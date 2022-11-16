@@ -5,6 +5,7 @@ from pandas import DataFrame
 from ase import Atoms
 from ase.units import GPa
 from ase.io import read, write
+from ase.stress import voigt_6_to_full_3x3_stress
 
 
 def read_loss(filename: str) -> DataFrame:
@@ -252,7 +253,8 @@ def _read_data_file(dirname: str,
 
 def get_parity_data(structures: List[Atoms],
                     property: str,
-                    selection: List[str] = None) -> DataFrame:
+                    selection: List[str] = None,
+                    flatten: bool = False) -> DataFrame:
     """Returns the predicted and target energies, forces, virials or stresses
     from a list of structures in a format suitable for generating parity plots.
 
@@ -274,6 +276,9 @@ def get_parity_data(structures: List[Atoms],
     selection
         A list containing which components to return, and/or the absolute value.
         Possible values are 'x', 'y', 'z', 'xx', 'yy', 'zz', 'yz', 'xz', 'xy', 'abs', 'pressure'.
+    flatten
+        if True return flattened lists; this is useful for flattening
+        the components of force or virials into a simple list
     """
     data = {
         'predicted': [],
@@ -309,21 +314,33 @@ def get_parity_data(structures: List[Atoms],
 
             selected_values = []
             for select in selection:
+                if property == 'force':
+                    # flip to get (n_components, n_structures)
+                    extracted_property = extracted_property.T
                 if select == 'abs':
-                    selected_values.append(np.linalg.norm(extracted_property, axis=1))
+                    if property == 'force':
+                        selected_values.append(np.linalg.norm(extracted_property, axis=0))
+                    else:
+                        # property can only be in ('virial', 'stress')
+                        full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
+                        selected_values.append(np.linalg.norm(full_tensor))
                     continue
 
                 if select == 'pressure' and property == 'stress':
-                    total_stress = np.sum(extracted_property, axis=0)
+                    total_stress = extracted_property
                     selected_values.append(- np.sum(total_stress[:3]) / 3)
                     continue
 
                 if select not in voigt_mapping:
                     raise ValueError(f'Selection `{select}` is not allowed.')
                 index = voigt_mapping[select]
-                if index >= extracted_property.shape[1]:
+                if index >= extracted_property.shape[0]:
                     raise ValueError(
                         f'Selection `{select}` is not compatible with property `{property}`.')
-                selected_values.append(extracted_property[:, index])
+                selected_values.append(extracted_property[index])
             data[stype].append(selected_values)
+    if flatten:
+        for key, value in data.items():
+            if len(np.shape(value[0])) > 0:
+                data[key] = np.concatenate(value).ravel().tolist()
     return DataFrame(data)
