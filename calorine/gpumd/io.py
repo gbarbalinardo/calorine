@@ -197,7 +197,7 @@ def write_xyz(filename: str,
     #       mass:R:1
     #       vel:R:3
     #       group:I:number_of_grouping_methods
-    _structure.new_array('masses', _structure.get_masses())
+    _structure.new_array('mass', _structure.get_masses())
     if has_velocity:
         _structure.new_array('vel', _structure.get_velocities())
     if groupings is not None:
