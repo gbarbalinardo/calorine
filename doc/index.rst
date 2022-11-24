@@ -17,6 +17,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
 
    tutorials/calculators
    tutorials/nep_descriptors
+   tutorials/structure_relaxation
 
 .. toctree::
    :maxdepth: 2
