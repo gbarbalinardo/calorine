@@ -4,6 +4,7 @@ import pytest
 from ase import Atoms
 from ase.build import bulk
 from ase.stress import full_3x3_to_voigt_6_stress
+from ase.db import connect
 from calorine.calculators import CPUNEP, GPUNEP
 
 
@@ -21,6 +22,13 @@ CON = Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)],
             cell=vacuum_cell)
 PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
 PbTeBulk[0].position += np.array([0.03, 0.02, 0])
+
+
+@pytest.fixture
+def NEP3CPUNEP():
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    calc = CPUNEP(nep3)
+    return calc
 
 
 def get_expected_forces(path):
@@ -388,3 +396,31 @@ def test_CPU_GPU_equivalent_bulk():
     # GPUMD forces are in single precision, meaning errors can add up to 1e-6
     assert np.allclose(cpu_forces, gpu_forces, atol=1e-5, rtol=1e-5)
     assert np.allclose(cpu_stress, gpu_stress, atol=1e-5, rtol=1e-5)
+
+
+def test_cpunep_readwrite_dict(NEP3CPUNEP):
+    dict = NEP3CPUNEP.todict()
+    assert dict['potential_filename'] == 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    restored_calc = CPUNEP(**dict)
+    all_keys = dict.keys()
+    assert all([getattr(restored_calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys])
+
+
+def test_cpunep_tostr(NEP3CPUNEP):
+    s = str(NEP3CPUNEP)
+    assert 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt' in s
+
+
+def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP):
+    PbTeBulk.calc = NEP3CPUNEP
+    with connect(f'{tmpdir}/db.db') as db:
+        db.write(PbTeBulk)
+    atoms = None
+    with connect(f'{tmpdir}/db.db') as db:
+        for row in db.select():
+            atoms = row.toatoms()
+            atoms.calc = CPUNEP(**row.calculator_parameters)
+    assert atoms == PbTeBulk
+    assert atoms.calc is not None
+    all_keys = ['potential_filename']
+    assert all([getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys])

@@ -1,3 +1,4 @@
+from __future__ import annotations
 import os
 import contextlib
 from typing import List
@@ -44,8 +45,8 @@ class CPUNEP(Calculator):
 
     def __init__(self,
                  potential_filename: str,
-                 atoms: Atoms = None,
-                 label: str = None,
+                 atoms: Atoms | None = None,
+                 label: str | None = None,
                  debug: bool = False):
 
         self.debug = debug
@@ -54,10 +55,26 @@ class CPUNEP(Calculator):
         self.potential_filename = potential_filename
 
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
-        self.set_atoms(atoms)
-        Calculator.__init__(self, label=label, atoms=atoms)
+        if atoms is not None:
+            self.set_atoms(atoms)
+        parameters = {
+            'potential_filename': potential_filename
+        }
+        Calculator.__init__(self, label=label, atoms=atoms, **parameters)
         if atoms is not None:
             self._setup_nepy()
+
+    def __str__(self) -> str:
+        def indent(s: str, i: int) -> str:
+            s = '\n'.join([i * ' ' + line for line in s.split('\n')])
+            return s
+
+        parameters = '\n'.join([f'{key}: {value}' for key, value in self.parameters.items()])
+        parameters = indent(parameters, 4)
+        using_debug = '\nIn debug mode' if self.debug else ''
+
+        s = (f'{self.__class__.__name__}\n{parameters}{using_debug}')
+        return s
 
     def _setup_nepy(self):
         """
