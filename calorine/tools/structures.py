@@ -26,7 +26,7 @@ def relax_structure(structure: Atoms,
     constant_volume
         if True relax the cell shape but keep the volume constant
     """
-    if structure.get_calculator() is None:
+    if structure.calc is None:
         raise ValueError('Structure has no attached calculator object')
     if constant_cell:
         ucf = structure
