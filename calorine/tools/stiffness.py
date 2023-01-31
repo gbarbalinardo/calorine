@@ -41,7 +41,7 @@ def get_elastic_stiffness_tensor(structure: Atoms,
             S = np.zeros((3, 3))
             S.flat[i] = s1
             S.flat[j] = s2
-        deformations.append(S)
+            deformations.append(S)
     deformations = np.array(deformations)
     deformations *= epsilon
 
