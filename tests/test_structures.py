@@ -22,7 +22,7 @@ def PbTeWithCalc(PbTe: Atoms) -> Atoms:
     return structure
 
 
-@pytest.mark.parametrize('minimizer, constant_cell, constant_volume, max_force, volume, cell', [
+@pytest.mark.parametrize('minimizer, constant_cell, constant_volume, fmax, volume, cell', [
     (
         'bfgs',
         False,
@@ -54,12 +54,12 @@ def PbTeWithCalc(PbTe: Atoms) -> Atoms:
          [2.0, 2.0, 0.0]]
     ),
 ])
-def test_check_max_force(PbTeWithCalc,
-                         minimizer,
-                         constant_cell,
-                         constant_volume,
-                         max_force,
-                         volume, cell):
+def test_check_fmax(PbTeWithCalc,
+                    minimizer,
+                    constant_cell,
+                    constant_volume,
+                    fmax,
+                    volume, cell):
     """Tests that a structure is relaxed to a maximum force lower than the specified threshold."""
     pos_pre_relax = PbTeWithCalc.get_positions()
     forces_pre_relax = PbTeWithCalc.get_forces()
@@ -67,8 +67,8 @@ def test_check_max_force(PbTeWithCalc,
 
     relax_structure(
         PbTeWithCalc,
-        max_force=0.05,
-        max_n_steps=1000,
+        fmax=0.05,
+        steps=1000,
         minimizer=minimizer,
         constant_cell=constant_cell,
         constant_volume=constant_volume,
@@ -79,7 +79,7 @@ def test_check_max_force(PbTeWithCalc,
     assert max_post_relax < max_pre_relax
     assert not np.allclose(PbTeWithCalc.get_positions(),
                            pos_pre_relax)  # Make sure that the atoms moved
-    assert np.isclose(max_post_relax, max_force, atol=1e-12, rtol=1e-5)
+    assert np.isclose(max_post_relax, fmax, atol=1e-12, rtol=1e-5)
     assert np.isclose(PbTeWithCalc.get_volume(), volume, atol=1e-12, rtol=1e-5)
     assert np.allclose(PbTeWithCalc.get_cell(), cell, atol=1e-12, rtol=1e-5)
 
