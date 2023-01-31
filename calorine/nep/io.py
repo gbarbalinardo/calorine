@@ -166,6 +166,18 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
             if flds[0].startswith('#'):
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
+    for key, val in settings.items():
+        if key in ['version', 'neuron', 'generation', 'batch', 'population']:
+            settings[key] = int(val)
+        elif key in ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
+                     'lambda_shear', 'force_delta']:
+            settings[key] = float(val)
+        elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'zbl', 'type_weight']:
+            settings[key] = [float(v) for v in val.split()]
+        elif key == 'type':
+            types = val.split()
+            types[0] = int(types[0])
+            settings[key] = types
     return settings
 
 

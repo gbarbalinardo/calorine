@@ -71,18 +71,18 @@ def test_read_nepfile_run_comment(tmpdir):
 def test_read_nepfile_nep():
     """Reads a nep.in file"""
     settings = read_nepfile('tests/example_files/nep.in')
-    assert settings['version'] == '4'
-    assert settings['type'] == '2 C H'
-    assert settings['cutoff'] == '8 4'
-    assert settings['n_max'] == '8 6'
-    assert settings['l_max'] == '4'
-    assert settings['neuron'] == '50'
-    assert settings['lambda_1'] == '0.01'
-    assert settings['lambda_2'] == '0.01'
-    assert settings['batch'] == '100'
-    assert settings['population'] == '50'
-    assert settings['generation'] == '50000'
-    assert settings['lambda_e'] == '1'
+    assert settings['version'] == 4
+    assert settings['type'] == [2, 'C', 'H']
+    assert settings['cutoff'] == [8, 4]
+    assert settings['n_max'] == [8, 6]
+    assert settings['l_max'] == [4]
+    assert settings['neuron'] == 50
+    assert settings['lambda_1'] == 0.01
+    assert settings['lambda_2'] == 0.01
+    assert settings['batch'] == 100
+    assert settings['population'] == 50
+    assert settings['generation'] == 50000
+    assert settings['lambda_e'] == 1
     assert 'lambda_f' not in settings.keys()
 
 
