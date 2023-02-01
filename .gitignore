@@ -62,6 +62,7 @@ nosetests.xml
 coverage.xml
 *.cover
 .hypothesis/
+test_dir
 
 # Translations
 *.mo

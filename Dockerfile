@@ -34,7 +34,8 @@ RUN \
     matplotlib \
     numpy \
     pandas \
-    pybind11
+    pybind11 \
+    scikit-learn
 
 # Packages for building documentation
 RUN \
