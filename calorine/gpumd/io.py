@@ -9,8 +9,8 @@ from pandas import DataFrame
 def read_kappa(filename: str) -> DataFrame:
     """Parses a file in ``kappa.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_kappa.out_output_file.
+    content and units can be found `here
+    <https://gpumd.org/gpumd/output_files/kappa_out.html>`__.
 
     Parameters
     ----------
@@ -35,8 +35,8 @@ def read_kappa(filename: str) -> DataFrame:
 def read_hac(filename: str) -> DataFrame:
     """Parses a file in ``hac.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_hac.out_output_file.
+    content and units can be found `here
+    <https://gpumd.org/gpumd/output_files/hac_out.html>`__.
 
     Parameters
     ----------
@@ -69,8 +69,8 @@ def read_thermo(filename: str,
                 natoms: int = 1) -> DataFrame:
     """Parses a file in ``thermo.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_thermo.out_output_file.
+    content and units can be found `here
+    <https://gpumd.org/gpumd/output_files/thermo_out.html>`__.
 
     Parameters
     ----------

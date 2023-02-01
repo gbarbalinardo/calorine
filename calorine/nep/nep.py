@@ -151,7 +151,7 @@ def get_potential_forces_and_virials(structure: Atoms,
                                      potential_filename: str = None,
                                      debug: bool = False) -> Tuple[np.ndarray]:
     """Calculates the per-atom potential, forces and virials for a given structure.
-    A NEP model defined by a nep.txt-file needs to be provided.
+    A NEP model defined by a `nep.txt` file needs to be provided.
 
     Parameters
     ----------

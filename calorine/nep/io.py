@@ -11,8 +11,8 @@ from ase.stress import voigt_6_to_full_3x3_stress
 def read_loss(filename: str) -> DataFrame:
     """Parses a file in ``loss.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
-    content and units can be found at
-    https://gpumd.zheyongfan.org/index.php/The_output_files_for_the_nep_executable#The_loss.out_file.
+    content and units can be found `here
+    <https://gpumd.org/nep/output_files/loss_out.html>`__.
 
     Parameters
     ----------
@@ -134,7 +134,7 @@ def write_nepfile(parameters: NamedTuple,
     Parameters
     ----------
     parameters
-        input parameters; see https://gpumd.zheyongfan.org/index.php/The_nep.in_input_file
+        input parameters; see `here <https://gpumd.org/nep/input_parameters/index.html>`__
     dirname
         directory in which to place input file and links
     """
@@ -181,11 +181,11 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
 
 
 def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
-    """Parses the energy_*.out, force_*.out, and virial_*.out files from a
-    nep run and returns their content as lists.  The first and
-    second list contain the structures from the training and
-    test sets, respectively. Each list entry corresponds to an
-    ASE Atoms object, which in turn contains predicted and target
+    """Parses the ``energy_*.out``, ``force_*.out``, and ``virial_*.out``
+    files from a nep run and returns their content as lists.  The
+    first and second list contain the structures from the training and
+    test sets, respectively. Each list entry corresponds to an ASE
+    Atoms object, which in turn contains predicted and target
     energies, forces and virials/stresses stored in the `info`
     property.
 
@@ -193,6 +193,7 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     ----------
     dirname
         directory from which to read output files
+
     """
     path = join_path(dirname)
     if not exists(path):
@@ -270,10 +271,10 @@ def get_parity_data(structures: List[Atoms],
     from a list of structures in a format suitable for generating parity plots.
 
     The structures should  have been read using :func:`read_structures
-    <calorine.nep.io.read_structures>`, such that the ``info``-object is
-    populated with keys on the form ``{property}_{type}`` where :attr:`{property}`
-    is one of energy, force, virial, and stress, and ``{type}`` is one
-    of predicted or target.
+    <calorine.nep.read_structures>`, such that the ``info``-object is
+    populated with keys on the form ``<property>_<type>`` where ``<property>``
+    is one of ``energy``, ``force``, ``virial``, and stress, and ``<type>`` is one
+    of ``predicted`` or ``target``.
 
     The resulting parity data is returned as a tuple of dicts, where each entry
     corresponds to a list.
@@ -281,12 +282,13 @@ def get_parity_data(structures: List[Atoms],
     Parameters
     ----------
     structures
-        List of structures as read with `read_structures`.
+        List of structures as read with :func:`read_structures <calorine.nep.read_structures>`.
     property
-        One of 'energy', 'force', 'virial', 'stress'.
+        One of ``energy``, ``force``, ``virial``, ``stress``.
     selection
         A list containing which components to return, and/or the absolute value.
-        Possible values are 'x', 'y', 'z', 'xx', 'yy', 'zz', 'yz', 'xz', 'xy', 'abs', 'pressure'.
+        Possible values are ``x``, ``y``, ``z``, ``xx``, ``yy``,
+        ``zz``, ``yz``, ``xz``, ``xy``, ``abs``, ``pressure``.
     flatten
         if True return flattened lists; this is useful for flattening
         the components of force or virials into a simple list
