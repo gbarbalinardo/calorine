@@ -2,7 +2,7 @@ from typing import Any, Dict
 from ase import Atoms
 from ase.constraints import ExpCellFilter
 from ase.optimize import BFGS, FIRE, GPMin
-from ase.optimize.sciopt import SciPyFminCG, SciPyFminBFGS
+from ase.optimize.sciopt import SciPyFminBFGS
 
 
 def relax_structure(structure: Atoms,
@@ -45,9 +45,6 @@ def relax_structure(structure: Atoms,
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'bfgs-scipy':
         dyn = SciPyFminBFGS(ucf, **loc_kwargs)
-        dyn.run(fmax=fmax, steps=steps)
-    elif minimizer == 'cg':
-        dyn = SciPyFminCG(ucf, **loc_kwargs)
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'fire':
         dyn = FIRE(ucf, **loc_kwargs)

@@ -53,8 +53,7 @@ def read_potential(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
-            if len(flds) == 0:
-                continue
+            assert len(flds) != 0, f'Empty line number {k}'
             if k == 0 and 'zbl' in flds[0]:
                 nheader += 1
             if k <= nheader:
