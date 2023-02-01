@@ -10,7 +10,8 @@ def get_elastic_stiffness_tensor(structure: Atoms,
                                  clamped: bool = False,
                                  epsilon: float = 1e-3,
                                  relax_kwargs: Dict[str, Any] = {}) -> np.ndarray:
-    """Calculate the elastic stiffness tensor for the given structure.
+    """Calculate and return the elastic stiffness tensor for the given structure
+    in `Voigt form <https://en.wikipedia.org/wiki/Voigt_notation>`_.
 
     Parameters
     ----------
@@ -30,8 +31,7 @@ def get_elastic_stiffness_tensor(structure: Atoms,
 
     Returns
     -------
-    Stiffness tensor in
-    `Voigt notation <https://en.wikipedia.org/wiki/Voigt_notation>`_.
+    Stiffness tensor
     """
 
     # set up of deformations

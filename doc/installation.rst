@@ -4,7 +4,7 @@ Installation
 .. note::
 
     This page only concerns the installation of :program:`calorine`.
-    If you want to install :program:`GPUMD`, please consult the `GPUMD documenation <https://gpumd.zheyongfan.org/>`_
+    If you want to install :program:`GPUMD`, please consult the `GPUMD documentation <https://gpumd.org/>`_
 
 Installation via `pip`
 ----------------------

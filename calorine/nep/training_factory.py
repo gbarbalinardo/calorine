@@ -22,7 +22,7 @@ def setup_training(parameters: NamedTuple,
     ----------
     parameters
         dictionary containing the parameters to be set in the nep.in file;
-        see [here](https://gpumd.zheyongfan.org/index.php/The_nep.in_input_file)
+        see `here <https://gpumd.org/nep/input_parameters/index.html>`__
         for an overview of these parameters
     structures
         list of structures to be included
