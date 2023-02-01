@@ -53,7 +53,7 @@ RUN \
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v3.4.1 && \
+  git checkout v3.6 && \
   cd src && \
   make CFLAGS="-std=c++11 -O3 -arch=sm_72 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
