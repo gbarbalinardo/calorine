@@ -43,8 +43,8 @@ def setup_training(parameters: NamedTuple,
         if True overwrite the content of ``rootdir`` if it exists
     """
     if exists(rootdir) and not overwrite:
-        print('Output directory exists. Set overwrite=True in order to override this behavior.')
-        return
+        raise FileExistsError('Output directory exists.'
+                              ' Set overwrite=True in order to override this behavior.')
 
     if n_splits is not None and (n_splits <= 0 or n_splits > 0.1 * len(structures)):
         raise ValueError(f'n_splits ({n_splits}) must be positive and'
