@@ -110,8 +110,6 @@ def test_setup_training_n_splits_is_none(nep_parameters, structures, setup_param
     path = join_path(setup_parameters['rootdir'], 'nepmodel_full')
     train_structures = read(join_path(path, 'train.xyz'), ':')
     test_structures = read(join_path(path, 'test.xyz'), ':')
-    train_structures = read(join_path(path, 'train.xyz'), ':')
-    test_structures = read(join_path(path, 'test.xyz'), ':')
     assert len(train_structures) == len(structures), \
         'Incorrect number of training structures generated'
     assert len(test_structures) == 1, \
