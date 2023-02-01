@@ -1,87 +1,82 @@
 import numpy as np
 import pytest
-from ase import Atoms
 from ase.build import bulk
+from ase.calculators.emt import EMT
 from calorine.tools import relax_structure
-from calorine.calculators import CPUNEP
 
 
 @pytest.fixture
-def PbTe() -> Atoms:
-    """ASE Atoms object compatible with calculator."""
-    structure = bulk('PbTe', crystalstructure='rocksalt', a=4)
+def structure():
+    structure = bulk('Ag', a=4, cubic=True)
     structure[0].position += np.array([0.03, 0.08, 0])
+    structure.calc = EMT()
     return structure
 
 
-@pytest.fixture
-def PbTeWithCalc(PbTe: Atoms) -> Atoms:
-    structure = PbTe.copy()
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    structure.calc = CPUNEP(nep3)
-    return structure
-
-
-@pytest.mark.parametrize('minimizer, constant_cell, constant_volume, fmax, volume, cell', [
+@pytest.mark.parametrize('minimizer, constant_cell, constant_volume, cell', [
     (
         'bfgs',
         False,
         False,
-        0.0340827,
-        19.4958,
-        [[0.208096, 2.12256, 2.18454],
-         [2.12267, 0.208096, 2.18454],
-         [2.33077, 2.33066, 4.29182e-15]]
+        [[4.064344467646021, 0.00010293213753658188, 0],
+         [0.00010293213753565035, 4.063399911533125, 0],
+         [0, 0, 4.064486069840965]]
     ),
     (
         'bfgs',
         False,
         True,
-        0.0208667,
-        15.9999,
-        [[0.513651, 2.04617, 2.03926],
-         [2.04617, 0.513651, 2.03926],
-         [2.55982, 2.55982, 1.16682e-14]]
+        [[4.000296209078849, -0.00023363048485108715, 0],
+         [-0.000233630484850003, 3.9992734453197674, 0],
+         [0, 0, 4.000430459369042]]
     ),
     (
         'fire',
         True,
         False,  # Volume is fixed if cell is fixed
-        0.0345745,
-        15.9999,
-        [[0.0, 2.0, 2.0],
-         [2.0, 0.0, 2.0],
-         [2.0, 2.0, 0.0]]
+        [[4.0, 0.0, 0.0],
+         [0.0, 4.0, 0.0],
+         [0.0, 0.0, 4.0]]
+    ),
+    (
+        'bfgs-scipy',
+        False,
+        True,
+        [[4.000288933940351, 0.0004604843003583068, 0],
+         [0.00046048430035830777, 3.9992704548874647, 0],
+         [0, 0, 4.000440765444412]]
+    ),
+    (
+        'gpmin',
+        False,
+        True,
+        [[3.9994073553656007, -0.0006934672576998964, 0],
+         [-0.0006934672576774285, 4.00125729962704, 0],
+         [0, 0, 3.9993357618357335]]
     ),
 ])
-def test_check_fmax(PbTeWithCalc,
+def test_check_fmax(structure,
                     minimizer,
                     constant_cell,
                     constant_volume,
-                    fmax,
-                    volume, cell):
+                    cell):
     """Tests that a structure is relaxed to a maximum force lower than the specified threshold."""
-    pos_pre_relax = PbTeWithCalc.get_positions()
-    forces_pre_relax = PbTeWithCalc.get_forces()
-    max_pre_relax = np.max(forces_pre_relax)
+    pos_pre_relax = structure.get_positions()
 
     relax_structure(
-        PbTeWithCalc,
-        fmax=0.05,
+        structure,
+        fmax=0.02,
         steps=1000,
         minimizer=minimizer,
         constant_cell=constant_cell,
         constant_volume=constant_volume,
     )
 
-    max_post_relax = np.max(PbTeWithCalc.get_forces())
-    assert max_post_relax < 0.05
-    assert max_post_relax < max_pre_relax
-    assert not np.allclose(PbTeWithCalc.get_positions(),
-                           pos_pre_relax)  # Make sure that the atoms moved
-    assert np.isclose(max_post_relax, fmax, atol=1e-12, rtol=1e-5)
-    assert np.isclose(PbTeWithCalc.get_volume(), volume, atol=1e-12, rtol=1e-5)
-    assert np.allclose(PbTeWithCalc.get_cell(), cell, atol=1e-12, rtol=1e-5)
+    fmax_post_relax = np.max(np.linalg.norm(structure.get_forces(), axis=1))
+    assert fmax_post_relax < 0.03
+    assert not np.allclose(structure.positions, pos_pre_relax)  # Make sure that the atoms moved
+    assert np.isclose(structure.get_volume(), np.linalg.det(cell), atol=1e-4)
+    assert np.allclose(structure.get_cell(), cell, atol=1e-4)
 
 
 @pytest.mark.parametrize('with_calculator, minimizer, error',
@@ -90,8 +85,9 @@ def test_check_fmax(PbTeWithCalc,
                              (True, 'invalid', 'Unknown minimizer: invalid'),
                           ]
                          )
-def test_no_calculator(PbTe, PbTeWithCalc, with_calculator, minimizer, error):
-    structure = PbTeWithCalc if with_calculator else PbTe
+def test_no_calculator(structure, with_calculator, minimizer, error):
+    if not with_calculator:
+        structure.calc = None
     with pytest.raises(ValueError) as e:
         relax_structure(structure, minimizer=minimizer)
     assert error in str(e)
