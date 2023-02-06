@@ -6,7 +6,7 @@ from calorine.tools.analysis import (analyze_data,
                                      get_error_estimate,
                                      _estimate_correlation_length_from_acf,
                                      _estimate_error,
-                                     hac_to_rtc)
+                                     get_rtc_from_hac)
 import numpy as np
 
 
@@ -148,10 +148,10 @@ def test_estimate_error(data, target_values):
     assert np.abs(error - target_values['error_estimate']) < 1e-6
 
 
-def test_hac_to_rtc_numerics():
+def test_get_rtc_from_hac_numerics():
     """Converts a hac to a rtc"""
     hac = np.array([3.0, 3.1, 3.14])
-    rtc_from_hac = hac_to_rtc(hac, V=3.14, T=31.4, dt=0.314)
+    rtc_from_hac = get_rtc_from_hac(hac, V=3.14, T=31.4, dt=0.314)
     assert np.allclose(rtc_from_hac, [5.45834220e+07, 1.10986291e+08, 1.68116940e+08])
 
 
@@ -159,4 +159,4 @@ def test_hac_to_rtc_wrongshape():
     """Tries to convert HAC with wrong shape"""
     hac = np.zeros(shape=(2, 3))
     with pytest.raises(ValueError):
-        hac_to_rtc(hac, V=3.14, T=31.4, dt=0.314)
+        get_rtc_from_hac(hac, V=3.14, T=31.4, dt=0.314)

@@ -140,7 +140,7 @@ def _estimate_error(data: np.ndarray,
     return error
 
 
-def hac_to_rtc(hac: np.ndarray, V: float, T: float, dt: float) -> np.ndarray:
+def get_rtc_from_hac(hac: np.ndarray, V: float, T: float, dt: float) -> np.ndarray:
     """Converts a Heat Auto-Correlation (HAC) to the Running Thermal Conductivity (RTC)
 
     Parameters
@@ -158,17 +158,6 @@ def hac_to_rtc(hac: np.ndarray, V: float, T: float, dt: float) -> np.ndarray:
     -------
     rtc
         the Running thermal conductivity in (W/m/K)
-
-    Example
-    -------
-    The general expectation is provided that the hac and kappa are sampled in the same way::
-        from calorine.io import read_hac, read_kappa
-        hac = read_hac('hac.out').kx_tot
-        rtc = read_kappa('kappa.out').kx_tot
-        from calorine.tools import hac_to_rtc
-        rtc_from_hac = hac_to_rtc(hac, V, T, dt)
-        assert np.allclose(rtc, rtc_from_hac)
-
     """
 
     hac = np.asarray(hac)
