@@ -35,44 +35,6 @@ def read_loss(filename: str) -> DataFrame:
     return df
 
 
-def read_potential(filename: str) -> Tuple[Dict[str, tuple], List[float]]:
-    """Parses a file in ``nep.txt`` format from GPUMD and returns the
-    content as a tuple of a dict and a list. The dict contains the
-    information contained in the header, whereas the list contains the
-    weights and rescaling factors.
-
-    Parameters
-    ----------
-    filename
-        input file name
-
-    """
-    header = []
-    parameters = []
-    nheader = 6
-    with open(filename) as f:
-        for k, line in enumerate(f.readlines()):
-            flds = line.split()
-            assert len(flds) != 0, f'Empty line number {k}'
-            if k == 0 and 'zbl' in flds[0]:
-                nheader += 1
-            if k <= nheader:
-                header.append(tuple(flds))
-            elif len(flds) == 1:
-                parameters.append(float(flds[0]))
-            else:
-                raise IOError(f'Failed to parse line {k} from {filename}')
-    settings = {}
-    for flds in header:
-        if flds[0] in ['cutoff']:
-            settings[flds[0]] = tuple(map(float, flds[1:]))
-        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
-            settings[flds[0]] = tuple(map(int, flds[1:]))
-        else:
-            settings[flds[0]] = flds[1:]
-    return settings, parameters
-
-
 def _write_structure_in_nep_format(structure: Atoms,
                                    f: TextIO) -> None:
     """Write structure block into a file-like object in format readable by nep executable.

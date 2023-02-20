@@ -5,7 +5,7 @@ from ase import Atoms
 from ase.build import bulk
 from ase.stress import voigt_6_to_full_3x3_stress
 from ase.calculators.lj import LennardJones
-from calorine.nep import (read_loss, read_nepfile, read_potential,
+from calorine.nep import (read_loss, read_nepfile,
                           write_structures, get_parity_data)
 
 
@@ -127,29 +127,6 @@ def test_read_loss_malformed_file(tmpdir):
     with pytest.raises(ValueError) as e:
         read_loss(str(p))
     assert 'Input file contains 6 data columns. Expected 10 columns.' in str(e)
-
-
-# --- read_potential ---
-def test_read_potential():
-    """Reads a NEP3 nep.txt file"""
-    settings, parameters = read_potential('tests/example_files/nep.txt')
-    assert settings['zbl'] == (1, 2)
-    assert settings['cutoff'] == (8, 4)
-    assert settings['n_max'] == (4, 4)
-    assert settings['l_max'] == (4, 2, 0)
-    assert settings['basis_size'] == (8, 8)
-    assert settings['ANN'] == (30, 0)
-    assert len(parameters) == 1350
-
-
-def test_read_potential_malformed_file(tmpdir):
-    """Tries to read an invalid nep.in file"""
-    p = tmpdir.join('nep.in')
-    p.write("""nep123 x x\nnep123 x x\nnep123 x x\nnep123 x x\nnep123 x x\nnep123 x x\n
-            nep123 x x\nnep123 x x\n  6.2799901e-02""")
-    with pytest.raises(ValueError) as e:
-        read_loss(str(p))
-    assert 'could not convert string' in str(e)
 
 
 # --- write_structures ---
