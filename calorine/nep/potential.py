@@ -7,8 +7,8 @@ import numpy as np
 @dataclass
 class Potential:
     """Objects of this class represent a NEP model in a form suitable for
-    inspection and manipulation. Typically a ``Potential`` object is instantiated
-    by calling the :func:`read_potential` function.
+    inspection and manipulation. Typically a :class:`Potential` object is instantiated
+    by calling the :func:`read_potential <calorine.nep.read_potential>` function.
 
     Attributes
     ----------
@@ -27,21 +27,21 @@ class Potential:
     zbl : Tuple[float, float]
         inner and outer cutoff for transition to ZBL potential
     n_basis_radial : int
-        number of radial basis functions $n_\text{basis}^\text{R}$
+        number of radial basis functions :math:`n_\\mathrm{basis}^\\mathrm{R}`
     n_basis_angular : int
-        number of angular basis functions $n_\text{basis}^\text{A}$
+        number of angular basis functions :math:`n_\\mathrm{basis}^\\mathrm{A}`
     n_max_radial : int
         maximum order of Chebyshev polymonials included in
-        radial expansion $n_\text{max}^\text{R}$
+        radial expansion :math:`n_\\mathrm{max}^\\mathrm{R}`
     n_max_angular : int
         maximum order of Chebyshev polymonials included in
-        angular expansion $n_\text{max}^\text{A}$
+        angular expansion :math:`n_\\mathrm{max}^\\mathrm{A}`
     l_max_3b : int
-        maximum expansion order for three-body terms $l_\text{max}^\text{3b}$
+        maximum expansion order for three-body terms :math:`l_\\mathrm{max}^\\mathrm{3b}`
     l_max_4b : int
-        maximum expansion order for four-body terms $l_\text{max}^\text{4b}$
+        maximum expansion order for four-body terms :math:`l_\\mathrm{max}^\\mathrm{4b}`
     l_max_5b : int
-        maximum expansion order for five-body terms $l_\text{max}^\text{5b}$
+        maximum expansion order for five-body terms :math:`l_\\mathrm{max}^\\mathrm{5b}`
     n_descriptor_radial : int
         dimension of radial part of descriptor
     n_descriptor_angular : int
@@ -56,10 +56,12 @@ class Potential:
         scaling parameters
     radial_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
         radial descriptor weights by combination of species; the array for each combination
-        has dimensions of $n_\text{max}^\text{R}+1 \times n_\text{basis}^\text{R}+1$
+        has dimensions of
+        :math:`(n_\\mathrm{max}^\\mathrm{R}+1) \\times (n_\\mathrm{basis}^\\mathrm{R}+1)`
     angular_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
         angular descriptor weights by combination of species; the array for each combination
-        has dimensions of $n_\text{max}^\text{A}+1 \times n_\text{basis}^\text{A}+1$
+        has dimensions of
+        :math:`(n_\\mathrm{max}^\\mathrm{A}+1) \\times (n_\\mathrm{basis}^\\mathrm{A}+1)`
     """
 
     version: int
@@ -177,7 +179,8 @@ class Potential:
 
 def read_potential(filename: str) -> Potential:
     """Parses a file in ``nep.txt`` format from GPUMD and returns the
-    content in the form of a :class:`Potential` object.
+    content in the form of a :class:`Potential <calorine.nep.potential.Potential>`
+    object.
 
     Parameters
     ----------
