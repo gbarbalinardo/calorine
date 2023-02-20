@@ -43,6 +43,7 @@ basic_tests:linux:
     - build:linux
   tags:
     - linux
+    - GPU
   artifacts:
     expire_in: 2 days
     paths:
@@ -54,6 +55,7 @@ basic_tests:linux:
   stage: test
   tags:
     - linux
+    - GPU
   needs:
     - build:linux
   script:
@@ -73,6 +75,7 @@ test_documentation:
   stage: test
   tags:
     - linux
+    - GPU
   needs:
     - build:linux
   except:
