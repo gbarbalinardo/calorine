@@ -34,8 +34,10 @@ RUN \
     matplotlib \
     numpy \
     pandas \
+    phonopy \
     pybind11 \
-    scikit-learn
+    scikit-learn \
+    seekpath
 
 # Packages for building documentation
 RUN \
