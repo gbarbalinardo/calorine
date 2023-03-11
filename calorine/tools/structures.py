@@ -1,4 +1,3 @@
-from typing import Any, Dict
 from ase import Atoms
 from ase.constraints import ExpCellFilter
 from ase.optimize import BFGS, FIRE, GPMin
@@ -11,7 +10,7 @@ def relax_structure(structure: Atoms,
                     minimizer: str = 'bfgs',
                     constant_cell: bool = False,
                     constant_volume: bool = False,
-                    kwargs: Dict[str, Any] = dict()) -> None:
+                    **kwargs) -> None:
     """Relaxes the given structure.
 
     Parameters
@@ -38,19 +37,18 @@ def relax_structure(structure: Atoms,
         ucf = structure
     else:
         ucf = ExpCellFilter(structure, constant_volume=constant_volume)
-    loc_kwargs = kwargs.copy()
-    loc_kwargs['logfile'] = loc_kwargs.get('logfile', None)
+    kwargs['logfile'] = kwargs.get('logfile', None)
     if minimizer == 'bfgs':
-        dyn = BFGS(ucf, **loc_kwargs)
+        dyn = BFGS(ucf, **kwargs)
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'bfgs-scipy':
-        dyn = SciPyFminBFGS(ucf, **loc_kwargs)
+        dyn = SciPyFminBFGS(ucf, **kwargs)
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'fire':
-        dyn = FIRE(ucf, **loc_kwargs)
+        dyn = FIRE(ucf, **kwargs)
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'gpmin':
-        dyn = GPMin(ucf, **loc_kwargs)
+        dyn = GPMin(ucf, **kwargs)
         dyn.run(fmax=fmax, steps=steps)
     else:
         raise ValueError(f'Unknown minimizer: {minimizer}')
