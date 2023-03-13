@@ -141,23 +141,20 @@ def _estimate_error(data: np.ndarray,
 
 
 def get_rtc_from_hac(hac: np.ndarray, V: float, T: float, dt: float) -> np.ndarray:
-    """Converts a Heat Auto-Correlation (HAC) to the Running Thermal Conductivity (RTC)
+    """Returns the running thermal conductivity (RTC) in W/m/K using a
+    heat auto-correlation (HAC) as input.
 
     Parameters
     ----------
     hac
-        The HAC <j(t)j(0)> in units of (eV^3 / atomic mass unit) as given by GPUMD
+        The HAC :math:`\\langle j(t)j(0)\\rangle` in units of eV\\ :sup:`3`/amu as given by GPUMD
     V
-        Volume of cell in Å^3
+        Volume of cell in Å\\ :sup:`3`
     T
         Temperature in Kelvin
     dt
         Time step in the HAC in ps
-
-    Returns
-    -------
-    rtc
-        the Running thermal conductivity in (W/m/K)
+       running thermal conductivity in W/m/K
     """
 
     hac = np.asarray(hac)
