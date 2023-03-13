@@ -1,17 +1,16 @@
+from itertools import combinations_with_replacement, product
 import numpy as np
 from ase import Atoms
 from ase.units import GPa
-from itertools import combinations_with_replacement, product
 from .structures import relax_structure
-from typing import Any, Dict
 
 
 def get_elastic_stiffness_tensor(structure: Atoms,
                                  clamped: bool = False,
                                  epsilon: float = 1e-3,
-                                 relax_kwargs: Dict[str, Any] = {}) -> np.ndarray:
-    """Calculate and return the elastic stiffness tensor for the given structure
-    in `Voigt form <https://en.wikipedia.org/wiki/Voigt_notation>`_.
+                                 **kwargs) -> np.ndarray:
+    """Calculate and return the elastic stiffness tensor in units of GPa for the
+    given structure in `Voigt form <https://en.wikipedia.org/wiki/Voigt_notation>`_.
 
     Parameters
     ----------
@@ -22,7 +21,7 @@ def get_elastic_stiffness_tensor(structure: Atoms,
         if ``True`` return the *clamped ion* elastic stiffness tensor
     epsilon
         magnitude of the applied strain
-    relax_kwargs
+    kwargs
         keyword arguments forwarded to the :func:`relax_structure
         <calorine.tools.relax_structure>` function used for relaxing the
         structure when computing the relaxed stiffness tensor; it should not be
@@ -31,7 +30,7 @@ def get_elastic_stiffness_tensor(structure: Atoms,
 
     Returns
     -------
-    Stiffness tensor
+    Stiffness tensor in units of GPa
     """
 
     # set up of deformations
@@ -55,7 +54,7 @@ def get_elastic_stiffness_tensor(structure: Atoms,
         deformed_structure.calc = structure.calc
         deformed_structure.set_cell(cell, scale_atoms=True)
         if not clamped:
-            relax_structure(deformed_structure, constant_cell=True, **relax_kwargs)
+            relax_structure(deformed_structure, constant_cell=True, **kwargs)
         energy = deformed_structure.get_potential_energy()
         energies.append(energy - reference_energy)
     energies = np.array(energies)
