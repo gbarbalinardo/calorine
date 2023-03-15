@@ -18,9 +18,9 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    tutorials/calculators
    tutorials/nep_descriptors
    tutorials/nep_model_inspection
+   tutorials/visualize_descriptor_space_with_pca
    tutorials/structure_relaxation
    tutorials/phonons
-   tutorials/visualize_descriptor_space_with_pca
 
 .. toctree::
    :maxdepth: 2
