@@ -21,6 +21,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    tutorials/visualize_descriptor_space_with_pca
    tutorials/structure_relaxation
    tutorials/phonons
+   tutorials/elastic_stiffness_tensor
 
 .. toctree::
    :maxdepth: 2
