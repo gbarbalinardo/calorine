@@ -22,7 +22,7 @@ def relax_structure(structure: Atoms,
     steps
         maximum number of relaxation steps the minimizer is allowed to take
     minimizer
-        minimizer to use; possible values: 'bfgs', 'cg', 'fire', 'gpmin', 'bfgs-scipy'
+        minimizer to use; possible values: 'bfgs', 'fire', 'gpmin', 'bfgs-scipy'
     constant_cell
         if True do not relax the cell or the volume
     constant_volume
