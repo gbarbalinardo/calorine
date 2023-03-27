@@ -39,7 +39,7 @@ class CPUNEP(Calculator):
     >>> atoms.get_potential_energy()
     """
 
-    implemented_properties = ['energy', 'energies', 'forces', 'stress']
+    implemented_properties = ['energy', 'energies', 'forces', 'stress', 'dipole']
     debug = False
     nepy = None
 
@@ -140,7 +140,7 @@ class CPUNEP(Calculator):
                   atoms: Atoms = None,
                   properties: List[str] = None,
                   system_changes: List[str] = all_changes):
-        """Calculate energy, per atom energies and forces.
+        """Calculate energy, per atom energies, forces, stress and dipole.
 
         Parameters
         ----------
@@ -176,6 +176,9 @@ class CPUNEP(Calculator):
         stress = -(np.sum(virials_per_atom, axis=0) / atoms.get_volume()).reshape((3, 3))
         stress = full_3x3_to_voigt_6_stress(stress)
 
+        dipole = np.array(self.nepy.get_dipole())
+
         self.results['energy'] = energy
         self.results['forces'] = forces_per_atom
         self.results['stress'] = stress
+        self.results['dipole'] = dipole
