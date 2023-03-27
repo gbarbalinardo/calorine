@@ -2,6 +2,7 @@ import contextlib
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.io import read
 from ase.build import bulk
 from ase.stress import full_3x3_to_voigt_6_stress
 from ase.db import connect
@@ -10,18 +11,42 @@ from calorine.calculators import CPUNEP, GPUNEP
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
-PbTe = Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-             cell=vacuum_cell)
-C = Atoms('C', positions=[(0, 0, 0)],
-          cell=vacuum_cell)
-CO = Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-           cell=vacuum_cell)
-CC = Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-           cell=vacuum_cell)
-CON = Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)],
-            cell=vacuum_cell)
-PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
-PbTeBulk[0].position += np.array([0.03, 0.02, 0])
+
+
+@pytest.fixture
+def PbTe():
+    return Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
+                 cell=vacuum_cell)
+
+
+@pytest.fixture
+def C():
+    return Atoms('C', positions=[(0, 0, 0)], cell=vacuum_cell)
+
+
+@pytest.fixture
+def CC():
+    return Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)],
+                 cell=vacuum_cell)
+
+
+@pytest.fixture
+def CO():
+    return Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)],
+                 cell=vacuum_cell)
+
+
+@pytest.fixture
+def CON():
+    return Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)],
+                 cell=vacuum_cell)
+
+
+@pytest.fixture
+def PbTeBulk():
+    PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
+    PbTeBulk[0].position += np.array([0.03, 0.02, 0])
+    return PbTeBulk
 
 
 @pytest.fixture
@@ -44,7 +69,7 @@ def get_expected_stress(path, voigt=True):
 
 
 # --- get_potential_forces_and_virials ---
-def test_get_potential_forces_and_stress_NEP3():
+def test_get_potential_forces_and_stress_NEP3(PbTe):
     """NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
@@ -66,7 +91,7 @@ def test_get_potential_forces_and_stress_NEP3():
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_set_atoms_constructor():
+def test_get_potential_forces_and_stress_set_atoms_constructor(PbTe):
     """Set atoms directly when creating the calculator"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     CPUNEP(nep3, atoms=PbTe)
@@ -87,7 +112,7 @@ def test_get_potential_forces_and_stress_set_atoms_constructor():
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_set_atoms_calculate():
+def test_get_potential_forces_and_stress_set_atoms_calculate(PbTe):
     """Set atoms directly when calling calculate on the calculator"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
@@ -109,7 +134,7 @@ def test_get_potential_forces_and_stress_set_atoms_calculate():
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_NEP3_debug(tmpdir):
+def test_get_potential_forces_and_stress_NEP3_debug(tmpdir, PbTe):
     """Compares result with debug flag enabled."""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3, debug=True)
@@ -127,7 +152,7 @@ def test_get_potential_forces_and_stress_NEP3_debug(tmpdir):
         assert len(lines) == 16
 
 
-def test_get_tress_non_voigt_NEP3():
+def test_get_tress_non_voigt_NEP3(PbTe):
     """NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
@@ -140,7 +165,7 @@ def test_get_tress_non_voigt_NEP3():
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_dummy_NEP2():
+def test_get_potential_forces_and_stress_dummy_NEP2(CO):
     """Dummy NEP2 model supplied. Compares results to output from `nep_cpu` for another system"""
     nep2 = 'tests/nep_models/CO_NEP2_dummy.txt'
     calc = CPUNEP(nep2)
@@ -162,7 +187,7 @@ def test_get_potential_forces_and_stress_dummy_NEP2():
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_several_different_species():
+def test_get_potential_forces_and_stress_several_different_species(CON):
     """Check that forces and stress are correct for a CON system.
     Note that these forces/stress should be exactly zero for this system
     since the NEP2 dummy potential treats all atom species as identical atm."""
@@ -188,7 +213,7 @@ def test_get_potential_forces_and_stress_several_different_species():
     assert np.allclose(stress, np.zeros((6,)), atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_dummy_NEP2_independent_of_species():
+def test_get_potential_forces_and_stress_dummy_NEP2_independent_of_species(PbTe, CO):
     """Dummy NEP2 energies, forces and stress should be independent of atom species"""
     nep2 = 'tests/nep_models/PbTe_NEP2_dummy.txt'
     calc = CPUNEP(nep2)
@@ -216,7 +241,7 @@ def test_get_potential_forces_and_stress_dummy_NEP2_independent_of_species():
     assert np.allclose(CO_stress, expected_stress_CO, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_update_positions():
+def test_get_potential_forces_and_stress_update_positions(PbTe):
     """Update the positions and make sure that the energies, forces and stress are also updated"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
@@ -242,7 +267,7 @@ def test_get_potential_forces_and_stress_update_positions():
     assert np.allclose(diff_stress, [0, 0, 7.13057884e-06, 0, 0, 0], atol=1e-12, rtol=1e-6)
 
 
-def test_get_potential_forces_and_stress_update_cell():
+def test_get_potential_forces_and_stress_update_cell(PbTe):
     """Update the cell and make sure that the energies, forces and stress are still the same"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
@@ -268,7 +293,7 @@ def test_get_potential_forces_and_stress_update_cell():
     assert np.allclose(stress_initial, stress_after / volume_factor, atol=1e-12, rtol=1e-6)
 
 
-def test_get_potential_forces_and_stress_update_numbers():
+def test_get_potential_forces_and_stress_update_numbers(PbTe):
     """Update the atom numbers (species) and make sure that the
     energies, forces and stress are also updated.
     """
@@ -296,7 +321,7 @@ def test_get_potential_forces_and_stress_update_numbers():
     assert np.allclose(diff_stress, [0, 0, 1.17741865e-06, 0, 0, 0], atol=1e-12, rtol=1e-6)
 
 
-def test_reset_calculator_on_atoms_change():
+def test_reset_calculator_on_atoms_change(PbTe):
     """Reset the calculator when changing the system.
     """
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
@@ -317,7 +342,7 @@ def test_reset_calculator_on_atoms_change():
     assert calc.nepy is None
 
     # Scale cell
-    atoms_copy.set_cell(1.1*original_cell, scale_atoms=True)
+    atoms_copy.set_cell(1.1 * original_cell, scale_atoms=True)
     energy_after = atoms_copy.get_potential_energy()
     forces_after = atoms_copy.get_forces()
     stress_after = atoms_copy.get_stress()
@@ -357,7 +382,7 @@ def test_get_potential_and_forces_no_atoms():
     assert 'Atoms must be defined to get energies and forces.' in str(e)
 
 
-def test_CPU_GPU_equivalent():
+def test_CPU_GPU_equivalent(PbTe):
     """Assert that the CPU and GPU implementation are equivalent
     """
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
@@ -377,7 +402,7 @@ def test_CPU_GPU_equivalent():
     assert np.allclose(cpu_stress, gpu_stress, atol=1e-12, rtol=1e-5)
 
 
-def test_CPU_GPU_equivalent_bulk():
+def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system
     """
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
@@ -411,7 +436,7 @@ def test_cpunep_tostr(NEP3CPUNEP):
     assert 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt' in s
 
 
-def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP):
+def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
     PbTeBulk.calc = NEP3CPUNEP
     with connect(f'{tmpdir}/db.db') as db:
         db.write(PbTeBulk)
@@ -424,3 +449,20 @@ def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP):
     assert atoms.calc is not None
     all_keys = ['potential_filename']
     assert all([getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys])
+
+# ---- get_dipole() ----
+
+
+def test_get_dipole_NEP3():
+    """NEP3 model supplied. Compares results to output from DFT."""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    calc = CPUNEP(nep3)
+    structure = read('tests/example_files/dipole/test.xyz')
+    structure.calc = calc
+
+    dipole = structure.get_dipole_moment()
+    dft_dipole = structure.info['dipole']
+    delta = dipole - dft_dipole
+
+    assert dipole.shape == (3,)
+    assert np.allclose([-0.07468218, -0.03891397, -0.11160894], delta, atol=1e-12, rtol=1e-5)

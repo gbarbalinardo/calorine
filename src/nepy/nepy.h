@@ -1,4 +1,5 @@
 #include "nep.h"
+using namespace std;
 
 // Local struct to hold an atomic configuration.
 struct Atom
@@ -18,6 +19,8 @@ private:
 public:
     NEPY(const std::string &potential_filename, int N_atoms, std::vector<double> box, std::vector<std::string> atom_symbols, std::vector<double> positions);
     std::vector<double> getDescriptors();
+    std::vector<double> getDipole();
+    std::vector<double> getLatentSpace();
     std::tuple<std::vector<double>, std::vector<double>, std::vector<double>> getPotentialForcesAndVirials();
     std::vector<std::string> _getAtomSymbols(std::string potential_filename);
     void _convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols, std::vector<std::string> model_atom_symbols, std::vector<int> &type);
