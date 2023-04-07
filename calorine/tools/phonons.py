@@ -37,13 +37,13 @@ def get_force_constants(structure: Atoms,
         *Expert option*:
         keyword arguments used when initializing the `Phonopy` object;
         this includes, e.g., the tolerance used when determining the symmetry (`symprec`) and
-        [parameters for the non-analytical
-        corrections](https://phonopy.github.io/phonopy/phonopy-module.html#non-analytical-term-correction)
+        `parameters for the non-analytical corrections
+        <https://phonopy.github.io/phonopy/phonopy-module.html#non-analytical-term-correction>`_
         (`nac_params`)
     kwargs_generate_displacements
         *Expert option*:
         keyword arguments to be handed over to the `generate_displacements` method;
-        this includes in particular the `displacement` keyword, which specifies the
+        this includes in particular the `distance` keyword, which specifies the
         magnitude of the atomic displacement imposed when calculating the force constant matrix
     """
 
