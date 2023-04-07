@@ -42,6 +42,7 @@ RUN \
 # Packages for building documentation
 RUN \
   pip3 install --upgrade \
+    sphinx==5.3.0 \
     sphinx_autodoc_typehints \
     sphinx-rtd-theme \
     sphinx_sitemap \
