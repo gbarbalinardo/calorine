@@ -165,26 +165,26 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
 
     for stype in ['train', 'test']:
         structures[stype] = read(join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':')
-        n_atoms = [len(atom) for atom in structures[stype]]
-        cells = [atom.cell for atom in structures[stype]]
-        n_structures = len(structures[stype])
 
         ts, ps = _read_data_file(path, f'energy_{stype}.out')
+        n_structures = len(structures[stype])
         assert len(ts) == n_structures, \
             f'Number of structures in energy_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
-        for k, t, p in zip(range(n_structures), ts, ps):
-            structures[stype][k].info['energy_target'] = t
-            structures[stype][k].info['energy_predicted'] = p
+        for structure, t, p in zip(structures[stype], ts, ps):
+            structure.info['energy_target'] = t
+            structure.info['energy_predicted'] = p
 
         ts, ps = _read_data_file(path, f'force_{stype}.out')
-        assert len(ts) == sum(n_atoms), \
+        n_atoms_total = sum([len(s) for s in structures[stype]])
+        assert len(ts) == n_atoms_total, \
             f'Number of structures in force_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
         n = 0
-        for k, nat in zip(range(n_structures), n_atoms):
-            structures[stype][k].info['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
-            structures[stype][k].info['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
+        for structure in structures[stype]:
+            nat = len(structure)
+            structure.info['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
+            structure.info['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
@@ -193,13 +193,14 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
             f' and {stype}.xyz ({n_structures}) inconsistent'
         ts = np.array(ts).reshape((6, n_structures)).T
         ps = np.array(ps).reshape((6, n_structures)).T
-        for k, nat, cell, t, p in zip(range(n_structures), n_atoms, cells, ts, ps):
+        for structure, t, p in zip(structures[stype], ts, ps):
             assert np.shape(t) == (6,)
-            structures[stype][k].info['virial_target'] = t
-            structures[stype][k].info['virial_predicted'] = p
-            conv = nat / np.linalg.det(cell) / GPa
-            structures[stype][k].info['stress_target'] = t * conv
-            structures[stype][k].info['stress_predicted'] = p * conv
+            structure.info['virial_target'] = t
+            structure.info['virial_predicted'] = p
+            conv = len(structure) / structure.get_volume() / GPa
+            structure.info['stress_target'] = t * conv
+            structure.info['stress_predicted'] = p * conv
+
     return structures['train'], structures['test']
 
 
