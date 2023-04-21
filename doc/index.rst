@@ -22,6 +22,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    tutorials/structure_relaxation
    tutorials/phonons
    tutorials/elastic_stiffness_tensor
+   tutorials/thermal_conductivity_from_bte
 
 .. toctree::
    :maxdepth: 2

@@ -15,6 +15,7 @@ reference-data/
 *.npy
 benchmark/logs*
 *.fcp
+phono3py_workdir
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
