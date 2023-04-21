@@ -60,7 +60,7 @@ basic_tests:linux:
     - build:linux
   script:
     - cd tutorials
-    - pytest --nbmake --nbmake-timeout=3600 *.ipynb
+    - pytest --nbmake --nbmake-timeout=3600 $(find . -name '*.ipynb' | grep -v thermal_conductivity_from_bte)
 
 test_tutorials:manual:
   extends: .test_tutorials
