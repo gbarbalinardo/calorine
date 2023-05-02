@@ -188,11 +188,11 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
-        assert len(ts) == 6 * n_structures, \
+        assert len(ts) == n_structures, \
             f'Number of structures in virial_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
-        ts = np.array(ts).reshape((6, n_structures)).T
-        ps = np.array(ps).reshape((6, n_structures)).T
+        ts = np.array(ts)
+        ps = np.array(ps)
         for structure, t, p in zip(structures[stype], ts, ps):
             assert np.shape(t) == (6,)
             structure.info['virial_target'] = t
@@ -217,7 +217,10 @@ def _read_data_file(dirname: str,
     target, predicted = [], []
     for line in lines:
         flds = line.split()
-        if len(flds) == 6:
+        if len(flds) == 12:
+            predicted.append([float(s) for s in flds[0:6]])
+            target.append([float(s) for s in flds[6:12]])
+        elif len(flds) == 6:
             predicted.append([float(s) for s in flds[0:3]])
             target.append([float(s) for s in flds[3:6]])
         elif len(flds) == 2:
