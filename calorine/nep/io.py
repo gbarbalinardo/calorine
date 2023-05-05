@@ -1,4 +1,5 @@
 from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
+from warnings import warn
 from os.path import exists, join as join_path
 import numpy as np
 from pandas import DataFrame
@@ -25,8 +26,9 @@ def read_loss(filename: str) -> DataFrame:
         # If only a single row in loss.out, append a dimension
         data = data.reshape(1, -1)
     if len(data[0]) != 10:
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected 10 columns.')
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.' f' Expected 10 columns.'
+        )
     tags = 'total_loss L1 L2'
     tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
     tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
@@ -35,8 +37,7 @@ def read_loss(filename: str) -> DataFrame:
     return df
 
 
-def _write_structure_in_nep_format(structure: Atoms,
-                                   f: TextIO) -> None:
+def _write_structure_in_nep_format(structure: Atoms, f: TextIO) -> None:
     """Write structure block into a file-like object in format readable by nep executable.
 
     Parameters
@@ -67,14 +68,13 @@ def _write_structure_in_nep_format(structure: Atoms,
     try:
         stress = structure.get_stress(voigt=False).flatten()
         stress = ' '.join([f'{s:.6f}' for s in stress])
-        structure.info['stress'] = f'\"{stress}\"'
+        structure.info['stress'] = f'"{stress}"'
     except RuntimeError:
-        print('Warning: Failed to retrieve stresses for structure')
+        warn('Failed to retrieve stresses for structure')
     write(filename=f, images=structure, write_info=True, format='extxyz')
 
 
-def write_structures(outfile: str,
-                     structures: List[Atoms]) -> None:
+def write_structures(outfile: str, structures: List[Atoms]) -> None:
     """Writes structures for training/testing in format readable by nep executable.
 
     Parameters
@@ -89,8 +89,7 @@ def write_structures(outfile: str,
             _write_structure_in_nep_format(structure, f)
 
 
-def write_nepfile(parameters: NamedTuple,
-                  dirname: str) -> None:
+def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
     """Writes parameters file for NEP construction.
 
     Parameters
@@ -130,8 +129,15 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
     for key, val in settings.items():
         if key in ['version', 'neuron', 'generation', 'batch', 'population']:
             settings[key] = int(val)
-        elif key in ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
-                     'lambda_shear', 'force_delta']:
+        elif key in [
+            'lambda_1',
+            'lambda_2',
+            'lambda_e',
+            'lambda_f',
+            'lambda_v',
+            'lambda_shear',
+            'force_delta',
+        ]:
             settings[key] = float(val)
         elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'zbl', 'type_weight']:
             settings[key] = [float(v) for v in val.split()]
@@ -164,27 +170,33 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     structures = {}
 
     for stype in ['train', 'test']:
-        structures[stype] = read(join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':')
+        structures[stype] = read(
+            join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':'
+        )
 
         ts, ps = _read_data_file(path, f'energy_{stype}.out')
         n_structures = len(structures[stype])
-        assert len(ts) == n_structures, \
-            f'Number of structures in energy_{stype}.out ({len(ts)})' \
+        assert len(ts) == n_structures, (
+            f'Number of structures in energy_{stype}.out ({len(ts)})'
             f' and {stype}.xyz ({n_structures}) inconsistent'
+        )
         for structure, t, p in zip(structures[stype], ts, ps):
             structure.info['energy_target'] = t
             structure.info['energy_predicted'] = p
 
         ts, ps = _read_data_file(path, f'force_{stype}.out')
         n_atoms_total = sum([len(s) for s in structures[stype]])
-        assert len(ts) == n_atoms_total, \
-            f'Number of structures in force_{stype}.out ({len(ts)})' \
+        assert len(ts) == n_atoms_total, (
+            f'Number of structures in force_{stype}.out ({len(ts)})'
             f' and {stype}.xyz ({n_structures}) inconsistent'
+        )
         n = 0
         for structure in structures[stype]:
             nat = len(structure)
-            structure.info['force_target'] = np.array(ts[n:n+nat]).reshape(nat, 3)
-            structure.info['force_predicted'] = np.array(ps[n:n+nat]).reshape(nat, 3)
+            structure.info['force_target'] = np.array(ts[n: n + nat]).reshape(nat, 3)
+            structure.info['force_predicted'] = np.array(ps[n: n + nat]).reshape(
+                nat, 3
+            )
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
@@ -204,8 +216,7 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     return structures['train'], structures['test']
 
 
-def _read_data_file(dirname: str,
-                    fname: str):
+def _read_data_file(dirname: str, fname: str):
     """Private function that parses energy/force/virial_*.out files and
     returns their content for further processing.
     """
@@ -229,10 +240,12 @@ def _read_data_file(dirname: str,
     return target, predicted
 
 
-def get_parity_data(structures: List[Atoms],
-                    property: str,
-                    selection: List[str] = None,
-                    flatten: bool = False) -> DataFrame:
+def get_parity_data(
+    structures: List[Atoms],
+    property: str,
+    selection: List[str] = None,
+    flatten: bool = False,
+) -> DataFrame:
     """Returns the predicted and target energies, forces, virials or stresses
     from a list of structures in a format suitable for generating parity plots.
 
@@ -259,10 +272,7 @@ def get_parity_data(structures: List[Atoms],
         if True return flattened lists; this is useful for flattening
         the components of force or virials into a simple list
     """
-    data = {
-        'predicted': [],
-        'target': []
-    }
+    data = {'predicted': [], 'target': []}
     voigt_mapping = {
         'x': 0,
         'y': 1,
@@ -272,10 +282,12 @@ def get_parity_data(structures: List[Atoms],
         'zz': 2,
         'yz': 3,
         'xz': 4,
-        'xy': 5
+        'xy': 5,
     }
     if property not in ('energy', 'force', 'virial', 'stress'):
-        raise ValueError("`property` must be one of 'energy', 'force', 'virial', 'stress'.")
+        raise ValueError(
+            "`property` must be one of 'energy', 'force', 'virial', 'stress'."
+        )
     if property == 'energy' and selection:
         raise ValueError('Selection does nothing for scalar-valued `energy`.')
     if property != 'stress' and selection and 'pressure' in selection:
@@ -298,7 +310,9 @@ def get_parity_data(structures: List[Atoms],
                     extracted_property = extracted_property.T
                 if select == 'abs':
                     if property == 'force':
-                        selected_values.append(np.linalg.norm(extracted_property, axis=0))
+                        selected_values.append(
+                            np.linalg.norm(extracted_property, axis=0)
+                        )
                     else:
                         # property can only be in ('virial', 'stress')
                         full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
@@ -307,7 +321,7 @@ def get_parity_data(structures: List[Atoms],
 
                 if select == 'pressure' and property == 'stress':
                     total_stress = extracted_property
-                    selected_values.append(- np.sum(total_stress[:3]) / 3)
+                    selected_values.append(-np.sum(total_stress[:3]) / 3)
                     continue
 
                 if select not in voigt_mapping:
@@ -315,7 +329,8 @@ def get_parity_data(structures: List[Atoms],
                 index = voigt_mapping[select]
                 if index >= extracted_property.shape[0]:
                     raise ValueError(
-                        f'Selection `{select}` is not compatible with property `{property}`.')
+                        f'Selection `{select}` is not compatible with property `{property}`.'
+                    )
                 selected_values.append(extracted_property[index])
             data[stype].append(selected_values)
     if flatten:
