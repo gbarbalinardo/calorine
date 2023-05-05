@@ -21,6 +21,7 @@ RUN \
   pip3 install --upgrade \
     coverage \
     flake8 \
+    flake8-quotes \
     nbmake \
     pytest \
     setuptools_scm \

@@ -24,20 +24,20 @@ def _create_dummy_nep2(potential_filename: str, symbols: List[str]) -> None:
     for sym in symbols:
         if sym not in unique_symbols:
             unique_symbols.append(sym)
-    with open(potential_filename, "w") as f:
-        f.write(f"nep {len(unique_symbols)} ")
+    with open(potential_filename, 'w') as f:
+        f.write(f'nep {len(unique_symbols)} ')
         for symbol in unique_symbols:
-            f.write(f"{symbol} ")
-        f.write("\n")
+            f.write(f'{symbol} ')
+        f.write('\n')
         # Write rest of header
-        f.write("cutoff 6 4\nn_max 15 8\nl_max 4\nANN 30 0\n")
+        f.write('cutoff 6 4\nn_max 15 8\nl_max 4\nANN 30 0\n')
         # Write dummy parameters
         # The number of parameters in the network is:
         # N_par = (N_des+2)N_neu + 1 + N_typ**2 (n_max^R + n_max^A + 2)
         # Default settings: 1621 + N_typ**2 * 25
         # The last 52 1:s are the normalization parameters for the descriptors.
         for _ in range(1621 + len(unique_symbols) ** 2 * 25 + 52):
-            f.write(f"  {1e0:e}\n")
+            f.write(f'  {1e0:e}\n')
 
 
 def _create_tmp_dir(debug: bool) -> str:
@@ -54,13 +54,13 @@ def _create_tmp_dir(debug: bool) -> str:
          Path to temporary directory
     """
     if debug:
-        tmp_dir = "./tmp_nepy/"
+        tmp_dir = './tmp_nepy/'
         # os.mkdir(tmp_dir)
         try:
             os.mkdir(tmp_dir)
             return tmp_dir
         except FileExistsError:
-            raise FileExistsError("Please delete or move the conflicting directory.")
+            raise FileExistsError('Please delete or move the conflicting directory.')
     return tempfile.mkdtemp()
 
 
@@ -96,7 +96,7 @@ def _get_cell_symbols_position(
         Atom positions
     """
     if structure.cell.rank == 0:
-        warnings.warn("Using default unit cell (cubic with side 100 Å).")
+        warnings.warn('Using default unit cell (cubic with side 100 Å).')
         set_default_cell(structure)
 
     c = structure.get_cell(complete=True).flatten()
@@ -144,7 +144,7 @@ def _setup_nepy(
     if debug:
         nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
     else:
-        with open(os.devnull, "w") as f:
+        with open(os.devnull, 'w') as f:
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
                     nepy = _nepy.NEPY(
@@ -195,7 +195,7 @@ def get_descriptors(
     use_dummy_nep2_potential = potential_filename is None
     if use_dummy_nep2_potential:
         tmp_dir = _create_tmp_dir(debug)
-        potential_filename = f"{tmp_dir}/nep.txt"
+        potential_filename = f'{tmp_dir}/nep.txt'
         _create_dummy_nep2(potential_filename, symbols)
     else:
         tmp_dir = None
@@ -207,7 +207,7 @@ def get_descriptors(
     if use_dummy_nep2_potential and tmp_dir and not debug:
         _clean_tmp_dir(tmp_dir)
     if use_dummy_nep2_potential and tmp_dir and debug:
-        print(f"DEBUG - Directory containing dummy nep.in: {tmp_dir}")
+        print(f'DEBUG - Directory containing dummy nep.in: {tmp_dir}')
     return descriptors_per_atom
 
 
@@ -231,7 +231,7 @@ def get_dipole(
     dipole with shape `(3,)`
     """
     if potential_filename is None:
-        raise ValueError("Potential must be defined!")
+        raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     N_atoms = len(local_structure)
     cell, symbols, positions = _get_cell_symbols_position(local_structure)
@@ -261,7 +261,7 @@ def get_latent_space(
     Activation with shape `(N_atoms, N_neurons)`
     """
     if potential_filename is None:
-        raise ValueError("Potential must be defined!")
+        raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     N_atoms = len(local_structure)
     cell, symbols, positions = _get_cell_symbols_position(local_structure)
@@ -295,7 +295,7 @@ def get_potential_forces_and_virials(
     virials with shape `(N_atoms, 9)`
     """
     if potential_filename is None:
-        raise ValueError("Potential must be defined!")
+        raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     N_atoms = len(local_structure)
     cell, symbols, positions = _get_cell_symbols_position(local_structure)
