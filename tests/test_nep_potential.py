@@ -150,7 +150,7 @@ def test_potential_repr_html_(nep_file):
 
 def test_read_malformed_potential(tmp_path):
     """Should fail, raising an IOError."""
-    p = tmp_path / "nep.txt"
+    p = tmp_path / 'nep.txt'
     rows = [str(i) for i in range(7)]
     rows.append('invalid parameter')
     text = '\n'.join(rows)
@@ -162,7 +162,7 @@ def test_read_malformed_potential(tmp_path):
 
 def test_read_invalid_keyword(tmp_path):
     """Should fail, raising a ValueError."""
-    p = tmp_path / "nep.txt"
+    p = tmp_path / 'nep.txt'
     p.write_text('unknown\n')
     with pytest.raises(ValueError) as e:
         read_potential(p)

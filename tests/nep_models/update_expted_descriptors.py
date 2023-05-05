@@ -15,7 +15,7 @@ def execute_model_in_temporary_directory(model, structure):
         shutil.copy(f'{model}.txt', f'{tmpdirname}/nep.txt')
         shutil.copy(f'{structure_dir}/{structure}.in', f'{tmpdirname}/xyz.in')
         # Execute
-        subprocess.Popen(["cat", "xyz.in"],  cwd=tmpdirname)
+        subprocess.Popen(['cat', 'xyz.in'],  cwd=tmpdirname)
         subprocess.Popen([executable, '.'], cwd=tmpdirname).wait()
         # Copy back results
         shutil.copy(f'{tmpdirname}/descriptor.out',
