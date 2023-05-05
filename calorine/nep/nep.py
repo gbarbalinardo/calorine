@@ -75,7 +75,7 @@ def _clean_tmp_dir(directory: str) -> None:
     shutil.rmtree(directory)
 
 
-def _get_cell_symbols_position(
+def _get_atomic_properties(
     structure: Atoms,
 ) -> Tuple[List[float], List[str], List[float]]:
     """Fetches cell, symbols and positions for a structure. Since NEP_CPU requires a cell, if the
@@ -94,6 +94,8 @@ def _get_cell_symbols_position(
         Atomic species
     List[float]
         Atom positions
+    List[float]
+        Atom masses
     """
     if structure.cell.rank == 0:
         warnings.warn('Using default unit cell (cubic with side 100 Å).')
@@ -106,8 +108,8 @@ def _get_cell_symbols_position(
     positions = list(
         structure.get_positions().T.flatten()
     )  # [x1, ..., xN, y1, ... yN,...]
-
-    return cell, symbols, positions
+    masses = structure.get_masses()
+    return cell, symbols, positions, masses
 
 
 def _setup_nepy(
@@ -116,6 +118,7 @@ def _setup_nepy(
     cell: List[float],
     symbols: List[str],
     positions: List[float],
+    masses: List[float],
     debug: bool,
 ) -> _nepy.NEPY:
     """Sets up an instance of the NEPY pybind11 interface to NEP_CPU.
@@ -132,6 +135,8 @@ def _setup_nepy(
         Atom species.
     positions:
         Atom positions.
+    masses:
+        Atom masses.
     debug:
         Flag to control if the output from NEP_CPU will be printed.
 
@@ -142,13 +147,13 @@ def _setup_nepy(
     """
     # Disable output from C++ code by default
     if debug:
-        nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions)
+        nepy = _nepy.NEPY(potential_filename, N_atoms, cell, symbols, positions, masses)
     else:
         with open(os.devnull, 'w') as f:
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
                     nepy = _nepy.NEPY(
-                        potential_filename, N_atoms, cell, symbols, positions
+                        potential_filename, N_atoms, cell, symbols, positions, masses
                     )
     return nepy
 
@@ -190,7 +195,7 @@ def get_descriptors(
     """
     local_structure = structure.copy()
     N_atoms = len(local_structure)
-    cell, symbols, positions = _get_cell_symbols_position(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
 
     use_dummy_nep2_potential = potential_filename is None
     if use_dummy_nep2_potential:
@@ -200,7 +205,9 @@ def get_descriptors(
     else:
         tmp_dir = None
 
-    nepy = _setup_nepy(potential_filename, N_atoms, cell, symbols, positions, debug)
+    nepy = _setup_nepy(
+        potential_filename, N_atoms, cell, symbols, positions, masses, debug
+    )
     all_descriptors = nepy.get_descriptors()
     descriptors_per_atom = np.array(all_descriptors).reshape(-1, N_atoms).T
 
@@ -209,36 +216,6 @@ def get_descriptors(
     if use_dummy_nep2_potential and tmp_dir and debug:
         print(f'DEBUG - Directory containing dummy nep.in: {tmp_dir}')
     return descriptors_per_atom
-
-
-def get_dipole(
-    structure: Atoms, potential_filename: Optional[str] = None, debug: bool = False
-) -> np.ndarray:
-    """Calculates the dipole for a given structure. A NEP model defined by a
-    `nep.txt` file needs to be provided.
-
-    Parameters
-    ----------
-    structure
-        Input structure
-    potential_filename
-        Path to NEP potential. Defaults to None.
-    debug
-        Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
-
-    Returns
-    -------
-    dipole with shape `(3,)`
-    """
-    if potential_filename is None:
-        raise ValueError('Potential must be defined!')
-    local_structure = structure.copy()
-    N_atoms = len(local_structure)
-    cell, symbols, positions = _get_cell_symbols_position(local_structure)
-
-    nepy = _setup_nepy(potential_filename, N_atoms, cell, symbols, positions, debug)
-    dipole = nepy.get_dipole()
-    return np.array(dipole)
 
 
 def get_latent_space(
@@ -264,9 +241,11 @@ def get_latent_space(
         raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     N_atoms = len(local_structure)
-    cell, symbols, positions = _get_cell_symbols_position(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
 
-    nepy = _setup_nepy(potential_filename, N_atoms, cell, symbols, positions, debug)
+    nepy = _setup_nepy(
+        potential_filename, N_atoms, cell, symbols, positions, masses, debug
+    )
 
     latent = nepy.get_latent_space()
     latent = np.array(latent).reshape(-1, N_atoms).T
@@ -298,11 +277,459 @@ def get_potential_forces_and_virials(
         raise ValueError('Potential must be defined!')
     local_structure = structure.copy()
     N_atoms = len(local_structure)
-    cell, symbols, positions = _get_cell_symbols_position(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
 
-    nepy = _setup_nepy(potential_filename, N_atoms, cell, symbols, positions, debug)
+    nepy = _setup_nepy(
+        potential_filename, N_atoms, cell, symbols, positions, masses, debug
+    )
 
     energies, forces, virials = nepy.get_potential_forces_and_virials()
     forces_per_atom = np.array(forces).reshape(-1, N_atoms).T
     virials_per_atom = np.array(virials).reshape(-1, N_atoms).T
     return np.array(energies), forces_per_atom, virials_per_atom
+
+
+def get_dipole(
+    structure: Atoms,
+    potential_filename: Optional[str] = None,
+    debug: bool = False,
+) -> np.ndarray:
+    """Calculates the dipole for a given structure. A NEP model defined by a
+    `nep.txt` file needs to be provided.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential. Defaults to None.
+    debug
+        Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+
+    Returns
+    -------
+    dipole with shape `(3,)`
+    """
+    if potential_filename is None:
+        raise ValueError('Potential must be defined!')
+    local_structure = structure.copy()
+    N_atoms = len(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
+
+    nepy = _setup_nepy(
+        potential_filename, N_atoms, cell, symbols, positions, masses, debug
+    )
+    dipole = np.array(nepy.get_dipole())
+
+    return dipole
+
+
+def get_dipole_gradient(
+    structure: Atoms,
+    potential_filename: Optional[str] = None,
+    backend: str = 'c++',
+    method: str = 'central difference',
+    displacement: float = 0.01,
+    charge: float = 1.0,
+    nep_command: str = 'nep',
+    debug: bool = False,
+) -> np.ndarray:
+    """Calculates the dipole gradient for a given structure using finite differences.
+    A NEP model defined by a `nep.txt` file needs to be provided.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential. Defaults to None.
+    backend
+        Backend to use for computing dipole gradient with finite differences.
+        One of 'c++' (CPU), 'python' (CPU) and 'nep' (GPU).
+        Defaults to 'c++'.
+    method
+        Method for computing gradient with finite differences.
+        One of 'forward difference' and 'central difference'.
+        Defaults to 'central difference'
+    displacement
+        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+    charge
+        System charge in units of the elemental charge.
+        Used for correcting the dipoles before computing the gradient.
+        Defaults to 1.0.
+    nep_command
+        Command for running the NEP executable. Defaults to `nep`.
+    debug
+        Flag to toggle debug mode. Prints GPUMD output (if applicable). Defaults to False.
+
+
+    Returns
+    ------- dipole gradient with shape `(N, 3, 3)`
+    """
+    if potential_filename is None:
+        raise ValueError('Potential must be defined!')
+    local_structure = structure.copy()
+
+    if backend == 'c++':
+        dipole_gradient = _dipole_gradient_cpp(
+            local_structure,
+            potential_filename,
+            displacement=displacement,
+            method=method,
+            charge=charge,
+            debug=debug,
+        )
+    elif backend == 'python':
+        dipole_gradient = _dipole_gradient_python(
+            local_structure,
+            potential_filename,
+            displacement=displacement,
+            charge=charge,
+            method=method,
+        )
+    elif backend == 'nep':
+        dipole_gradient = _dipole_gradient_nep(
+            local_structure,
+            potential_filename,
+            displacement=displacement,
+            method=method,
+            charge=charge,
+            nep_command=nep_command,
+        )
+    else:
+        raise ValueError(f'Invalid backend {backend}')
+    return dipole_gradient
+
+
+def _dipole_gradient_cpp(
+    structure: Atoms,
+    potential_filename: str,
+    method: str = 'central difference',
+    displacement: float = 0.01,
+    charge: float = 1.0,
+    debug: bool = False,
+) -> np.ndarray:
+    """Calculates the dipole gradient with finite differences, using NEP_CPU.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential.
+    method
+        Method for computing gradient with finite differences.
+        One of 'forward difference' and 'central difference'.
+        Defaults to 'central difference'
+    displacement
+        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+    charge
+        System charge in units of the elemental charge.
+        Used for correcting the dipoles before computing the gradient.
+        Defaults to 1.0.
+
+
+    Returns
+    ------- dipole gradient with shape `(N, 3, 3)`
+    """
+    if displacement <= 0:
+        raise ValueError('displacement must be > 0 Å')
+
+    implemented_methods = {'forward difference': 0, 'central difference': 1}
+
+    if method not in implemented_methods.keys():
+        raise ValueError(f'Invalid method {method} for calculating gradient')
+
+    local_structure = structure.copy()
+    N_atoms = len(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
+    nepy = _setup_nepy(
+        potential_filename, N_atoms, cell, symbols, positions, masses, debug
+    )
+    dipole_gradient = np.array(
+        nepy.get_dipole_gradient(displacement, implemented_methods[method], charge)
+    ).reshape(N_atoms, 3, 3)
+    return dipole_gradient
+
+
+def _dipole_gradient_python(
+    structure: Atoms,
+    potential_filename: str,
+    method: str = 'central difference',
+    displacement: float = 0.01,
+    charge: float = 1.0,
+) -> np.ndarray:
+    """Calculates the dipole gradient with finite differences, using the Python and get_dipole().
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential.
+    method
+        Method for computing gradient with finite differences.
+        One of 'forward difference' and 'central difference'.
+        Defaults to 'central difference'
+    displacement
+        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+    charge
+        System charge in units of the elemental charge.
+        Used for correcting the dipoles before computing the gradient.
+        Defaults to 1.0.
+
+    Returns
+    ------- dipole gradient with shape `(N, 3, 3)`
+    """
+    if displacement <= 0:
+        raise ValueError('displacement must be > 0 Å')
+
+    N = len(structure)
+    if method == 'forward difference':
+        # Correct all dipole by the permanent dipole, charge * center of mass
+        d = (
+            get_dipole(structure, potential_filename)
+            + charge * structure.get_center_of_mass()
+        )
+        d_forward = np.zeros((N, 3, 3))
+        for atom in range(N):
+            for cartesian in range(3):
+                copy = structure.copy()
+                positions = copy.get_positions()
+                positions[atom, cartesian] += displacement
+                copy.set_positions(positions)
+                d_forward[atom, cartesian, :] = (
+                    get_dipole(copy, potential_filename)
+                    + charge * copy.get_center_of_mass()
+                )
+        gradient = (d_forward - d[None, None, :]) / displacement
+
+    elif method == 'central difference':
+        d_forward = np.zeros((N, 3, 3))
+        d_backward = np.zeros((N, 3, 3))
+        for atom in range(N):
+            for cartesian in range(3):
+                # Forward displacements
+                copy_forward = structure.copy()
+                positions_forward = copy_forward.get_positions()
+                positions_forward[atom, cartesian] += displacement
+                copy_forward.set_positions(positions_forward)
+                d_forward[atom, cartesian, :] = (
+                    get_dipole(copy_forward, potential_filename)
+                    + charge * copy_forward.get_center_of_mass()
+                )
+                # Backwards displacement
+                copy_backward = structure.copy()
+                positions_backward = copy_backward.get_positions()
+                positions_backward[atom, cartesian] -= displacement
+                copy_backward.set_positions(positions_backward)
+                d_backward[atom, cartesian, :] = (
+                    get_dipole(copy_backward, potential_filename)
+                    + charge * copy_backward.get_center_of_mass()
+                )
+        gradient = (d_forward - d_backward) / (2 * displacement)
+    else:
+        raise ValueError(f'Invalid method {method} for calculating gradient')
+    return gradient
+
+
+def _dipole_gradient_nep(
+    structure: Atoms,
+    potential_filename: str,
+    method: str = 'central difference',
+    displacement: float = 0.01,
+    charge: float = 1.0,
+    nep_command: str = 'nep',
+) -> np.ndarray:
+    """Calculates the dipole gradient with finite differences, using the NEP executable.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+    potential_filename
+        Path to NEP potential.
+    method
+        Method for computing gradient with finite differences.
+        One of 'forward difference' and 'central difference'.
+        Defaults to 'central difference'
+    displacement
+        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+        Note that results are possibly unreliable for displacemen < 0.01,
+        which might be due to rounding errors.
+    charge
+        System charge in units of the elemental charge.
+        Used for correcting the dipoles before computing the gradient.
+        Defaults to 1.0.
+    nep_command
+        Command for running the NEP executable. Defaults to `nep`.
+
+
+    Returns
+    ------- dipole gradient with shape `(N, 3, 3)`
+    """
+    if displacement <= 0:
+        raise ValueError('displacement must be > 0 Å')
+
+    if displacement < 1e-2:
+        warnings.warn(
+            'Dipole gradients with nep are unstable for displacements < 0.01 Å.'
+        )
+
+    N = len(structure)
+    if method == 'forward difference':
+        structure = _set_dummy_energy_forces(structure)
+        structures = [structure]  # will hold 3N+1 structures
+        # Correct for the constant dipole, by adding charge * center of mass
+        corrections = np.zeros((3 * N + 1, 3))
+        corrections[0] = charge * structure.get_center_of_mass()
+        for atom in range(N):
+            for cartesian in range(3):
+                copy = structure.copy()
+                positions = copy.get_positions()
+                positions[atom, cartesian] += displacement
+                copy.set_positions(positions)
+                copy = _set_dummy_energy_forces(copy)
+                structures.append(copy)
+                corrections[1 + atom * 3 + cartesian] = (
+                    charge * copy.get_center_of_mass()
+                )
+
+        dipoles = (
+            _predict_dipole_batch(structures, potential_filename, nep_command) * N
+        )  # dipole/atom, shape (3N+1, 3)
+        dipoles += corrections
+
+        d = dipoles[0, :]
+        d_forward = dipoles[1:].reshape(N, 3, 3)
+        gradient = (d_forward - d[None, None, :]) / displacement
+
+    elif method == 'central difference':
+        structures_forward = []  # will hold 3N structures
+        structures_backward = []  # will hold 3N structures
+
+        # Correct for the constant dipole, by adding charge * center of mass
+        corrections_forward = np.zeros((3 * N, 3))
+        corrections_backward = np.zeros((3 * N, 3))
+
+        for atom in range(N):
+            for cartesian in range(3):
+                # Forward displacements
+                copy_forward = structure.copy()
+                positions_forward = copy_forward.get_positions()
+                positions_forward[atom, cartesian] += displacement
+                copy_forward.set_positions(positions_forward)
+                copy_forward = _set_dummy_energy_forces(copy_forward)
+                structures_forward.append(copy_forward)
+                corrections_forward[atom * 3 + cartesian] = (
+                    charge * copy_forward.get_center_of_mass()
+                )
+
+                # Backwards displacement
+                copy_backward = structure.copy()
+                positions_backward = copy_backward.get_positions()
+                positions_backward[atom, cartesian] -= displacement
+                copy_backward.set_positions(positions_backward)
+                copy_backward = _set_dummy_energy_forces(copy_backward)
+                structures_backward.append(copy_backward)
+                corrections_backward[atom * 3 + cartesian] = (
+                    charge * copy_backward.get_center_of_mass()
+                )
+
+        structures = structures_forward + structures_backward
+        dipoles = (
+            _predict_dipole_batch(structures, potential_filename, nep_command) * N
+        )  # dipole/atom, shape (6N, 3)
+        d_forward = dipoles[: 3 * N, :]
+        d_backward = dipoles[3 * N:, :]
+
+        d_forward += corrections_forward
+        d_backward += corrections_backward
+
+        d_forward = d_forward.reshape(N, 3, 3)
+        d_backward = d_backward.reshape(N, 3, 3)
+
+        gradient = (d_forward - d_backward) / (2 * displacement)
+    else:
+        raise ValueError(f'Invalid method {method} for calculating gradient')
+    return gradient
+
+
+def _set_dummy_energy_forces(structure: Atoms) -> Atoms:
+    """Sets the energies and forces of structure to zero.
+
+    Parameters
+    ----------
+    structure
+        Input structure
+
+
+    Returns
+    ------- Copy of structure, with SinglePointCalculator with zero energy and force.
+    """
+    from ase.calculators.singlepoint import SinglePointCalculator
+
+    copy = structure.copy()
+    N = len(copy)
+    energy = 0
+
+    forces = np.zeros((N, 3))
+    dummy = SinglePointCalculator(copy, **{'energy': energy, 'forces': forces})
+    copy.calc = dummy
+    return copy
+
+
+def _predict_dipole_batch(
+    structures: List[Atoms], potential_filename: str, nep_command: str = 'nep'
+) -> np.ndarray:
+    """Predicts dipoles for a set of structures using the NEP executable
+    Note that the units are in (dipole units)/atom.
+
+    Parameters
+    ----------
+    structure
+        Input structures
+    potential_filename
+        Path to NEP potential.
+    nep_command
+        Command for running the NEP executable. Defaults to `nep`.
+
+
+    Returns
+    ------- Predicted dipoles, with shape (len(structures), 3).
+    """
+    import shutil
+    from os.path import join as join_path
+    from subprocess import run
+    from tempfile import TemporaryDirectory
+    from calorine.nep import write_nepfile, write_structures, read_potential
+
+    with TemporaryDirectory() as directory:
+        shutil.copy2(potential_filename, join_path(directory, 'nep.txt'))
+        potential = read_potential(potential_filename)
+
+        parameters = dict(
+            prediction=1,
+            mode=1,
+            version=potential.version,
+            n_max=[potential.n_max_radial, potential.n_max_angular],
+            cutoff=[potential.radial_cutoff, potential.angular_cutoff],
+            basis_size=[potential.n_basis_radial, potential.n_basis_radial],
+            l_max=[potential.l_max_3b, potential.l_max_4b, potential.l_max_5b],
+            neuron=potential.n_neuron,
+            type=[len(potential.types), *potential.types],
+        )
+
+        write_nepfile(parameters, directory)
+        file = join_path(directory, 'train.xyz')
+        write_structures(file, structures)
+
+        # Execute nep
+        completed = run([nep_command], cwd=directory, capture_output=True)
+        completed.check_returncode()
+
+        # Read results
+        dipoles = np.loadtxt(join_path(directory, 'dipole_train.out'))
+        if len(dipoles.shape) == 1:
+            dipoles = dipoles.reshape(1, -1)
+        return dipoles[:, :3]

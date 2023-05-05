@@ -7,6 +7,7 @@ from ase.build import bulk
 from ase.stress import full_3x3_to_voigt_6_stress
 from ase.db import connect
 from calorine.calculators import CPUNEP, GPUNEP
+from calorine.nep import get_dipole_gradient
 
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
@@ -15,8 +16,7 @@ vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
 
 @pytest.fixture
 def PbTe():
-    return Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-                 cell=vacuum_cell)
+    return Atoms('TePb', positions=[(0, 0, 0), (0, 0.0, 1.1)], cell=vacuum_cell)
 
 
 @pytest.fixture
@@ -26,20 +26,19 @@ def C():
 
 @pytest.fixture
 def CC():
-    return Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-                 cell=vacuum_cell)
+    return Atoms('CC', positions=[(0, 0, 0), (0, 0.0, 1.1)], cell=vacuum_cell)
 
 
 @pytest.fixture
 def CO():
-    return Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)],
-                 cell=vacuum_cell)
+    return Atoms('CO', positions=[(0, 0, 0), (0, 0.0, 1.1)], cell=vacuum_cell)
 
 
 @pytest.fixture
 def CON():
-    return Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)],
-                 cell=vacuum_cell)
+    return Atoms(
+        'CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)], cell=vacuum_cell
+    )
 
 
 @pytest.fixture
@@ -50,9 +49,14 @@ def PbTeBulk():
 
 
 @pytest.fixture
-def NEP3CPUNEP():
+def NEP3File():
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    return nep3
+
+
+@pytest.fixture
+def NEP3CPUNEP(NEP3File):
+    calc = CPUNEP(NEP3File)
     return calc
 
 
@@ -79,9 +83,11 @@ def test_get_potential_forces_and_stress_NEP3(PbTe):
     stress = PbTe.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+    )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+    )
 
     assert energy.shape == ()
     assert forces.shape == (2, 3)
@@ -100,9 +106,11 @@ def test_get_potential_forces_and_stress_set_atoms_constructor(PbTe):
     stress = PbTe.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+    )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+    )
 
     assert energy.shape == ()
     assert forces.shape == (2, 3)
@@ -122,13 +130,15 @@ def test_get_potential_forces_and_stress_set_atoms_calculate(PbTe):
     forces, stress = results['forces'], results['stress']
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out')
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+    )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=True)
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=True
+    )
 
     assert energy.shape == ()
     assert forces.shape == (2, 3)
-    assert stress.shape == (6, )
+    assert stress.shape == (6,)
     assert np.allclose(forces[0, :], -forces[1, :], atol=1e-12, rtol=0)  # Newton III
     assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
@@ -159,7 +169,8 @@ def test_get_tress_non_voigt_NEP3(PbTe):
     PbTe.calc = calc
     stress = PbTe.get_stress(voigt=False)
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=False)
+        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=False
+    )
 
     assert stress.shape == (3, 3)
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
@@ -175,9 +186,11 @@ def test_get_potential_forces_and_stress_dummy_NEP2(CO):
     stress = CO.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out')
+        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out'
+    )
     expected_stress = get_expected_stress(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out')
+        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out'
+    )
 
     assert energy.shape == ()
     assert forces.shape == (2, 3)
@@ -199,9 +212,11 @@ def test_get_potential_forces_and_stress_several_different_species(CON):
     stress = CON.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/CON_NEP2_dummy_CON_3atom_force.out')
+        'tests/example_output/CON_NEP2_dummy_CON_3atom_force.out'
+    )
     expected_stress = get_expected_stress(
-        'tests/example_output/CON_NEP2_dummy_CON_3atom_virial.out')
+        'tests/example_output/CON_NEP2_dummy_CON_3atom_virial.out'
+    )
 
     assert energy.shape == ()
     assert forces.shape == (3, 3)
@@ -230,9 +245,11 @@ def test_get_potential_forces_and_stress_dummy_NEP2_independent_of_species(PbTe,
     CO_stress = CO.get_stress()
 
     expected_forces_CO = get_expected_forces(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out')
+        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out'
+    )
     expected_stress_CO = get_expected_stress(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out')
+        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out'
+    )
 
     assert np.allclose(PbTe_energy, CO_energy, atol=1e-12, rtol=0)
     assert np.allclose(PbTe_forces, CO_forces, atol=1e-12, rtol=0)
@@ -263,8 +280,12 @@ def test_get_potential_forces_and_stress_update_positions(PbTe):
     diff_stress = stress_initial - stress_after
 
     assert np.isclose(diff_energy, 1.80751674, atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_force, [[0, 0, 4.65672972], [0, 0, -4.65672972]], atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_stress, [0, 0, 7.13057884e-06, 0, 0, 0], atol=1e-12, rtol=1e-6)
+    assert np.allclose(
+        diff_force, [[0, 0, 4.65672972], [0, 0, -4.65672972]], atol=1e-12, rtol=1e-6
+    )
+    assert np.allclose(
+        diff_stress, [0, 0, 7.13057884e-06, 0, 0, 0], atol=1e-12, rtol=1e-6
+    )
 
 
 def test_get_potential_forces_and_stress_update_cell(PbTe):
@@ -281,7 +302,7 @@ def test_get_potential_forces_and_stress_update_cell(PbTe):
     # Change box
     new_cell = ([20, 0, 0], [0, 20, 0], [0, 0, 20])
     copy.set_cell(new_cell, scale_atoms=False)
-    volume_factor = vacuum_cell[0][0]**3 / (new_cell[0][0]**3)
+    volume_factor = vacuum_cell[0][0] ** 3 / (new_cell[0][0] ** 3)
     copy.center()
 
     energy_after = copy.get_potential_energy()
@@ -290,7 +311,9 @@ def test_get_potential_forces_and_stress_update_cell(PbTe):
 
     assert np.isclose(energy_initial, energy_after, atol=1e-12, rtol=1e-6)
     assert np.allclose(forces_initial, forces_after, atol=1e-12, rtol=1e-6)
-    assert np.allclose(stress_initial, stress_after / volume_factor, atol=1e-12, rtol=1e-6)
+    assert np.allclose(
+        stress_initial, stress_after / volume_factor, atol=1e-12, rtol=1e-6
+    )
 
 
 def test_get_potential_forces_and_stress_update_numbers(PbTe):
@@ -317,13 +340,16 @@ def test_get_potential_forces_and_stress_update_numbers(PbTe):
     diff_force = forces_initial - forces_after
     diff_stress = stress_initial - stress_after
     assert np.isclose(diff_energy, 1.86577361, atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_force, [[0, 0, 1.07038059], [0, 0, -1.07038059]], atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_stress, [0, 0, 1.17741865e-06, 0, 0, 0], atol=1e-12, rtol=1e-6)
+    assert np.allclose(
+        diff_force, [[0, 0, 1.07038059], [0, 0, -1.07038059]], atol=1e-12, rtol=1e-6
+    )
+    assert np.allclose(
+        diff_stress, [0, 0, 1.17741865e-06, 0, 0, 0], atol=1e-12, rtol=1e-6
+    )
 
 
 def test_reset_calculator_on_atoms_change(PbTe):
-    """Reset the calculator when changing the system.
-    """
+    """Reset the calculator when changing the system."""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
 
@@ -351,8 +377,12 @@ def test_reset_calculator_on_atoms_change(PbTe):
     diff_force = forces_initial - forces_after
     diff_stress = stress_initial - stress_after
     assert np.isclose(diff_energy, 0.28572432, atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_force, [[0, 0, 0.27278336], [0, 0, -0.27278336]], atol=1e-12, rtol=1e-6)
-    assert np.allclose(diff_stress, [0, 0, 7.88470474e-07, 0, 0, 0], atol=1e-12, rtol=1e-6)
+    assert np.allclose(
+        diff_force, [[0, 0, 0.27278336], [0, 0, -0.27278336]], atol=1e-12, rtol=1e-6
+    )
+    assert np.allclose(
+        diff_stress, [0, 0, 7.88470474e-07, 0, 0, 0], atol=1e-12, rtol=1e-6
+    )
 
 
 def test_get_potential_and_forces_no_cell():
@@ -368,7 +398,7 @@ def test_get_potential_and_forces_no_cell():
 
 def test_get_potential_and_forces_no_potential():
     """Tries to get potentials and forces without specifying potential"""
-    with pytest.raises(FileNotFoundError)as e:
+    with pytest.raises(FileNotFoundError) as e:
         CPUNEP('nep.txt')
     assert 'nep.txt does not exist.' in str(e)
 
@@ -377,14 +407,13 @@ def test_get_potential_and_forces_no_atoms():
     """Tries to get potential and forces without specifying atoms"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
-    with pytest.raises(ValueError)as e:
+    with pytest.raises(ValueError) as e:
         calc.calculate()
     assert 'Atoms must be defined to get energies and forces.' in str(e)
 
 
 def test_CPU_GPU_equivalent(PbTe):
-    """Assert that the CPU and GPU implementation are equivalent
-    """
+    """Assert that the CPU and GPU implementation are equivalent"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     # CPU
     PbTe.calc = CPUNEP(nep3)
@@ -403,8 +432,7 @@ def test_CPU_GPU_equivalent(PbTe):
 
 
 def test_CPU_GPU_equivalent_bulk(PbTeBulk):
-    """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system
-    """
+    """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     print(PbTeBulk.get_volume())
     # CPU
@@ -428,7 +456,9 @@ def test_cpunep_readwrite_dict(NEP3CPUNEP):
     assert dict['potential_filename'] == 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     restored_calc = CPUNEP(**dict)
     all_keys = dict.keys()
-    assert all([getattr(restored_calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys])
+    assert all(
+        [getattr(restored_calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys]
+    )
 
 
 def test_cpunep_tostr(NEP3CPUNEP):
@@ -448,11 +478,12 @@ def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
     assert atoms == PbTeBulk
     assert atoms.calc is not None
     all_keys = ['potential_filename']
-    assert all([getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys])
+    assert all(
+        [getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys]
+    )
+
 
 # ---- get_dipole() ----
-
-
 def test_get_dipole_NEP3():
     """NEP3 model supplied. Compares results to output from DFT."""
     nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
@@ -465,4 +496,170 @@ def test_get_dipole_NEP3():
     delta = dipole - dft_dipole
 
     assert dipole.shape == (3,)
-    assert np.allclose([-0.07468218, -0.03891397, -0.11160894], delta, atol=1e-12, rtol=1e-5)
+    assert np.allclose(
+        [-0.07468218, -0.03891397, -0.11160894], delta, atol=1e-12, rtol=1e-5
+    )
+
+
+# ---- get_dipole_gradient ----
+def test_get_dipole_gradient():
+    """
+    Dipole gradients are computed using finite differences.
+    Compare calculator to Python implementation.
+    """
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')
+    N = len(structure)
+
+    # Get reference values with Python implementation
+    gradient_forward_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=0.001,
+        backend='python',
+        method='forward difference',
+        charge=2.0,
+    )
+
+    gradient_central_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=0.001,
+        backend='python',
+        method='central difference',
+        charge=2.0,
+    )
+
+    assert gradient_forward_python.shape == (N, 3, 3)
+    assert gradient_central_python.shape == (N, 3, 3)
+    assert not np.allclose(
+        gradient_central_python, gradient_forward_python, atol=1e-12, rtol=1e-6
+    )
+    assert not np.allclose(gradient_forward_python, 0, atol=1e-12, rtol=1e-6)
+
+    # Test CPUNEP implementation
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_forward_cpp = calc.get_dipole_gradient(
+        displacement=0.001, method='forward difference', charge=2.0
+    )
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_central_cpp = calc.get_dipole_gradient(
+        displacement=0.001, method='central difference', charge=2.0
+    )
+
+    assert gradient_forward_cpp.shape == (N, 3, 3)
+    assert gradient_central_cpp.shape == (N, 3, 3)
+    assert np.allclose(
+        gradient_forward_cpp, gradient_forward_python, atol=1e-12, rtol=1e-6
+    )
+    assert np.allclose(
+        gradient_central_cpp, gradient_central_python, atol=1e-12, rtol=1e-6
+    )
+
+
+def test_get_dipole_gradient_defaults():
+    """Make sure that the results with default kwargs match expected results."""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_default = calc.get_dipole_gradient()
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_central = calc.get_dipole_gradient(
+        displacement=0.01, method='central difference'
+    )
+
+    assert np.allclose(gradient_default, gradient_central, atol=1e-12, rtol=1e-6)
+    assert np.allclose(gradient_default, gradient_central, atol=1e-12, rtol=1e-6)
+
+
+def test_get_dipole_gradient_numeric():
+    """Compare gradient to manually computed, for a two atom system"""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')[:2]
+
+    expected = [733.95084217, 4.56472784, 16.75684465]
+    gradient_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=0.01,
+        backend='python',
+        method='forward difference',
+        charge=2.0,
+    )
+    gradient = gradient_python[0, 0, :]
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_cpp = calc.get_dipole_gradient(
+        displacement=0.01, method='forward difference', charge=2.0
+    )
+    gradient = gradient_cpp[0, 0, :]
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
+
+
+def test_get_dipole_gradient_numeric_without_correction():
+    """Compare gradient to manually computed, for a two atom system"""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')[:2]
+
+    expected = [733.14383155, 4.56472784, 16.75684465]
+    gradient_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=0.01,
+        backend='python',
+        method='forward difference',
+        charge=0.0,
+    )
+    gradient = gradient_python[0, 0, :]
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_cpp = calc.get_dipole_gradient(
+        displacement=0.01, method='forward difference', charge=0.0
+    )
+    gradient = gradient_cpp[0, 0, :]
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
+
+
+def test_get_dipole_gradient_invalid_method(NEP3File, PbTe):
+    """Tries to get dipole gradient whilst specifying an invalid method"""
+    with pytest.raises(ValueError) as e:
+        calc = CPUNEP(
+            NEP3File,
+            atoms=PbTe,
+        )
+        calc.get_dipole_gradient(displacement=0.01, method='lmao')
+    assert 'Invalid method lmao for calculating gradient' in str(e)
+
+
+def test_get_dipole_gradient_invalid_displacement(NEP3File, PbTe):
+    """Tries to get dipole gradient with an invalid displacement"""
+    with pytest.raises(ValueError) as e:
+        calc = CPUNEP(
+            NEP3File,
+            atoms=PbTe,
+        )
+        calc.get_dipole_gradient(displacement=-0.01, method='lmao')
+    assert 'displacement must be > 0 Å' in str(e)

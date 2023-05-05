@@ -21,7 +21,7 @@ class CPUNEP(Calculator):
     atoms : Atoms
         Atoms to attach the calculator to
     label : str
-        Label for this calculator
+        Label for this calclator
     debug : bool, optional
         Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
 
@@ -39,17 +39,25 @@ class CPUNEP(Calculator):
     >>> atoms.get_potential_energy()
     """
 
-    implemented_properties = ['energy', 'energies', 'forces', 'stress', 'dipole']
+    implemented_properties = [
+        'energy',
+        'energies',
+        'forces',
+        'stress',
+        'dipole',
+    ]
     debug = False
     nepy = None
 
-    def __init__(self,
-                 potential_filename: str,
-                 atoms: Atoms | None = None,
-                 label: str | None = None,
-                 debug: bool = False):
-
+    def __init__(
+        self,
+        potential_filename: str,
+        atoms: Atoms | None = None,
+        label: str | None = None,
+        debug: bool = False,
+    ):
         self.debug = debug
+
         if not os.path.exists(potential_filename):
             raise FileNotFoundError(f'{potential_filename} does not exist.')
         self.potential_filename = potential_filename
@@ -57,9 +65,7 @@ class CPUNEP(Calculator):
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
         if atoms is not None:
             self.set_atoms(atoms)
-        parameters = {
-            'potential_filename': potential_filename
-        }
+        parameters = {'potential_filename': potential_filename}
         Calculator.__init__(self, label=label, atoms=atoms, **parameters)
         if atoms is not None:
             self._setup_nepy()
@@ -69,11 +75,13 @@ class CPUNEP(Calculator):
             s = '\n'.join([i * ' ' + line for line in s.split('\n')])
             return s
 
-        parameters = '\n'.join([f'{key}: {value}' for key, value in self.parameters.items()])
+        parameters = '\n'.join(
+            [f'{key}: {value}' for key, value in self.parameters.items()]
+        )
         parameters = indent(parameters, 4)
         using_debug = '\nIn debug mode' if self.debug else ''
 
-        s = (f'{self.__class__.__name__}\n{parameters}{using_debug}')
+        s = f'{self.__class__.__name__}\n{parameters}{using_debug}'
         return s
 
     def _setup_nepy(self):
@@ -92,17 +100,26 @@ class CPUNEP(Calculator):
         cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
         symbols = self.atoms.get_chemical_symbols()
         positions = list(
-            self.atoms.get_positions().T.flatten())  # [x1, ..., xN, y1, ... yN,...]
+            self.atoms.get_positions().T.flatten()
+        )  # [x1, ..., xN, y1, ... yN,...]
+        masses = self.atoms.get_masses()
 
         # Disable output from C++ code by default
         if self.debug:
-            self.nepy = _nepy.NEPY(self.potential_filename, self.N_atoms,
-                                   cell, symbols, positions)
+            self.nepy = _nepy.NEPY(
+                self.potential_filename, self.N_atoms, cell, symbols, positions, masses
+            )
         else:
             with TemporaryFile('w') as f:
                 with contextlib.redirect_stdout(f):
-                    self.nepy = _nepy.NEPY(self.potential_filename,
-                                           self.N_atoms, cell, symbols, positions)
+                    self.nepy = _nepy.NEPY(
+                        self.potential_filename,
+                        self.N_atoms,
+                        cell,
+                        symbols,
+                        positions,
+                        masses,
+                    )
 
     def set_atoms(self, atoms: Atoms):
         """Updates the Atoms object.
@@ -117,29 +134,34 @@ class CPUNEP(Calculator):
         self.nepy = None
 
     def _update_symbols(self):
-        """Update atom symbols in NEPY.
-        """
+        """Update atom symbols in NEPY."""
         symbols = self.atoms.get_chemical_symbols()
         self.nepy.set_symbols(symbols)
 
+    def _update_masses(self):
+        """Update atom masses in NEPY"""
+        masses = self.atoms.get_masses()
+        self.nepy.set_masses(masses)
+
     def _update_cell(self):
-        """Update cell parameters in NEPY.
-        """
+        """Update cell parameters in NEPY."""
         c = self.atoms.get_cell(complete=True).flatten()
         cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
         self.nepy.set_cell(cell)
 
     def _update_positions(self):
-        """Update atom positions in NEPY.
-        """
+        """Update atom positions in NEPY."""
         positions = list(
-            self.atoms.get_positions().T.flatten())  # [x1, ..., xN, y1, ... yN,...]
+            self.atoms.get_positions().T.flatten()
+        )  # [x1, ..., xN, y1, ... yN,...]
         self.nepy.set_positions(positions)
 
-    def calculate(self,
-                  atoms: Atoms = None,
-                  properties: List[str] = None,
-                  system_changes: List[str] = all_changes):
+    def calculate(
+        self,
+        atoms: Atoms = None,
+        properties: List[str] = None,
+        system_changes: List[str] = all_changes,
+    ):
         """Calculate energy, per atom energies, forces, stress and dipole.
 
         Parameters
@@ -165,6 +187,7 @@ class CPUNEP(Calculator):
                 self._update_positions()
             elif change == 'numbers':
                 self._update_symbols()
+                self._update_masses()
             elif change == 'cell':
                 self._update_cell()
 
@@ -173,7 +196,9 @@ class CPUNEP(Calculator):
         energy = energies_per_atom.sum()
         forces_per_atom = np.array(forces).reshape(-1, self.N_atoms).T
         virials_per_atom = np.array(virials).reshape(-1, self.N_atoms).T
-        stress = -(np.sum(virials_per_atom, axis=0) / atoms.get_volume()).reshape((3, 3))
+        stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape(
+            (3, 3)
+        )
         stress = full_3x3_to_voigt_6_stress(stress)
 
         dipole = np.array(self.nepy.get_dipole())
@@ -182,3 +207,50 @@ class CPUNEP(Calculator):
         self.results['forces'] = forces_per_atom
         self.results['stress'] = stress
         self.results['dipole'] = dipole
+
+    def get_dipole_gradient(
+        self,
+        displacement: float = 0.01,
+        method: str = 'central difference',
+        charge: float = 1.0,
+    ):
+        """Calculates the dipole gradient using finite differences.
+
+        Parameters
+        ----------
+        structure
+            Input structure
+        potential_filename
+            Path to NEP potential. Defaults to None.
+        method
+            Method for computing gradient with finite differences.
+            One of 'forward difference' and 'central difference'.
+            Defaults to 'central difference'
+        displacement
+            Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+        charge
+            System charge in units of the elemental charge.
+            Used for correcting the dipoles before computing the gradient.
+            Defaults to 1.0.
+
+        Returns
+        ------- dipole gradient with shape `(N, 3, 3)`
+        """
+        if displacement <= 0:
+            raise ValueError('displacement must be > 0 Å')
+
+        implemented_methods = {'forward difference': 0, 'central difference': 1}
+
+        if method not in implemented_methods.keys():
+            raise ValueError(f'Invalid method {method} for calculating gradient')
+
+        if self.nepy is None:
+            # Create new NEPY interface
+            self._setup_nepy()
+
+        dipole_gradient = np.array(
+            self.nepy.get_dipole_gradient(
+                displacement, implemented_methods[method], charge
+            )
+        ).reshape(self.N_atoms, 3, 3)
+        return dipole_gradient
