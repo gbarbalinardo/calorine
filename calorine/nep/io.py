@@ -200,11 +200,11 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
+        ts = np.array(ts).reshape((-1, 6))  # GPUMD 3.6 compatibility
+        ps = np.array(ps).reshape((-1, 6))
         assert len(ts) == n_structures, \
             f'Number of structures in virial_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
-        ts = np.array(ts)
-        ps = np.array(ps)
         for structure, t, p in zip(structures[stype], ts, ps):
             assert np.shape(t) == (6,)
             structure.info['virial_target'] = t
@@ -228,13 +228,13 @@ def _read_data_file(dirname: str, fname: str):
     target, predicted = [], []
     for line in lines:
         flds = line.split()
-        if len(flds) == 12:
+        if len(flds) == 12:  # Virial after GPUMD 3.7
             predicted.append([float(s) for s in flds[0:6]])
             target.append([float(s) for s in flds[6:12]])
-        elif len(flds) == 6:
+        elif len(flds) == 6:  # Force
             predicted.append([float(s) for s in flds[0:3]])
             target.append([float(s) for s in flds[3:6]])
-        elif len(flds) == 2:
+        elif len(flds) == 2:  # Energy, virial before GPUMD 3.7
             predicted.append(float(flds[0]))
             target.append(float(flds[1]))
     return target, predicted
