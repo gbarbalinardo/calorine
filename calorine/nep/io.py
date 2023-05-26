@@ -25,13 +25,18 @@ def read_loss(filename: str) -> DataFrame:
     if isinstance(data[0], np.float64):
         # If only a single row in loss.out, append a dimension
         data = data.reshape(1, -1)
-    if len(data[0]) != 10:
+    if len(data[0]) != 10 and len(data[0]) != 6:
         raise ValueError(
-            f'Input file contains {len(data[0])} data columns.' f' Expected 10 columns.'
+            f'Input file contains {len(data[0])} data columns.' f' Expected 10 or 6 columns.'
         )
-    tags = 'total_loss L1 L2'
-    tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
-    tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    if len(data[0]) == 6:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_P_train'
+        tags += ' RMSE_P_test'
+    else:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
+        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
     generations = range(100, len(data) * 100 + 1, 100)
     df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
     return df
@@ -127,7 +132,7 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
     for key, val in settings.items():
-        if key in ['version', 'neuron', 'generation', 'batch', 'population']:
+        if key in ['version', 'neuron', 'generation', 'batch', 'population', 'mode']:
             settings[key] = int(val)
         elif key in [
             'lambda_1',
@@ -149,9 +154,78 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
 
 
 def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
-    """Parses the ``energy_*.out``, ``force_*.out``, and ``virial_*.out``
-    files from a nep run and returns their content as lists.  The
-    first and second list contain the structures from the training and
+    """Parses the ``energy_*.out``, ``force_*.out``, ``virial_*.out``,
+    ``polarizability_*.out`` and ``dipole_*.out`` files from a nep run and
+    returns their content as lists. The first and second list contain the structures
+    from the training and test sets, respectively. Each list entry corresponds to an ASE
+    Atoms object, which in turn contains predicted and target energies, forces and virials/stresses
+    or polarizability/diople stored in the `info` property.
+
+    Parameters
+    ----------
+    dirname
+        directory from which to read output files
+
+    """
+    path = join_path(dirname)
+    if not exists(path):
+        raise ValueError(f'Directory {path} does not exist')
+    nep_info = read_nepfile(f'{path}/nep.in')
+    if 'mode' in nep_info:
+        ftype = nep_info['mode']
+        if ftype == 2 or ftype == 1:
+            return _read_structures_polarizability(dirname, ftype)
+    return _read_structures_potential(dirname)
+
+
+def _read_structures_polarizability(dirname: str, ftype: int) \
+        -> Tuple[List[Atoms], List[Atoms]]:
+    """Parses the ``polarizability_*.out`` and ``dipole_*.out``
+    files from a nep run and returns their content as lists.
+    The first and second list contain the structures from the training and
+    test sets, respectively. Each list entry corresponds to an ASE
+    Atoms object, which in turn contains predicted and target
+    dipole or polarizability stored in the `info`
+    property.
+
+    Parameters
+    ----------
+    dirname
+        directory from which to read output files
+
+    """
+    path = join_path(dirname)
+    structures = {}
+
+    if ftype == 1:
+        sname = 'dipole'
+    else:
+        sname = 'polarizability'
+
+    for stype in ['train', 'test']:
+        structures[stype] = read(
+            join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':'
+        )
+
+        n_structures = len(structures[stype])
+        ts, ps = _read_data_file(path, f'{sname}_{stype}.out')
+        ts = np.array(ts).reshape((-1, 6))  # GPUMD 3.6 compatibility
+        ps = np.array(ps).reshape((-1, 6))
+        assert len(ts) == n_structures, \
+            f'Number of structures in {sname}_{stype}.out ({len(ts)})' \
+            f' and {stype}.xyz ({n_structures}) inconsistent'
+        for structure, t, p in zip(structures[stype], ts, ps):
+            assert np.shape(t) == (6,)
+            structure.info[f'{sname}_target'] = t
+            structure.info[f'{sname}_predicted'] = p
+
+    return structures['train'], structures['test']
+
+
+def _read_structures_potential(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
+    """Parses the ``energy_*.out``, ``force_*.out``, ``virial_*.out``
+    files from a nep run and returns their content as lists.
+    The first and second list contain the structures from the training and
     test sets, respectively. Each list entry corresponds to an ASE
     Atoms object, which in turn contains predicted and target
     energies, forces and virials/stresses stored in the `info`
@@ -164,9 +238,6 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
 
     """
     path = join_path(dirname)
-    if not exists(path):
-        raise ValueError(f'Directory {path} does not exist')
-
     structures = {}
 
     for stype in ['train', 'test']:
@@ -263,7 +334,7 @@ def get_parity_data(
     structures
         List of structures as read with :func:`read_structures <calorine.nep.read_structures>`.
     property
-        One of ``energy``, ``force``, ``virial``, ``stress``.
+        One of ``energy``, ``force``, ``virial``, ``stress``, ``polarizability``, ``dipole``.
     selection
         A list containing which components to return, and/or the absolute value.
         Possible values are ``x``, ``y``, ``z``, ``xx``, ``yy``,
@@ -284,9 +355,10 @@ def get_parity_data(
         'xz': 4,
         'xy': 5,
     }
-    if property not in ('energy', 'force', 'virial', 'stress'):
+    if property not in ('energy', 'force', 'virial', 'stress', 'polarizability', 'dipole'):
         raise ValueError(
-            "`property` must be one of 'energy', 'force', 'virial', 'stress'."
+            "`property` must be one of 'energy', 'force', 'virial', 'stress',"
+            " 'polarizability', 'dipole'."
         )
     if property == 'energy' and selection:
         raise ValueError('Selection does nothing for scalar-valued `energy`.')
