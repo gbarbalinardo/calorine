@@ -1,12 +1,15 @@
 from __future__ import annotations
-import os
+
 import contextlib
-from typing import List
-import numpy as np
+import os
 from tempfile import TemporaryFile
+from typing import List
+
+import numpy as np
 from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 from ase.stress import full_3x3_to_voigt_6_stress
+
 import _nepy
 
 
@@ -239,7 +242,11 @@ class CPUNEP(Calculator):
         if displacement <= 0:
             raise ValueError('displacement must be > 0 Å')
 
-        implemented_methods = {'forward difference': 0, 'central difference': 1}
+        implemented_methods = {
+            'forward difference': 0,
+            'central difference': 1,
+            'second order central difference': 2,
+        }
 
         if method not in implemented_methods.keys():
             raise ValueError(f'Invalid method {method} for calculating gradient')

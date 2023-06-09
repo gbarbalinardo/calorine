@@ -1,18 +1,19 @@
-import pytest
 import numpy as np
+import pytest
 from ase import Atoms
 from ase.io import read
-from calorine.nep.potential import read_potential
+
 from calorine.nep.nep import (
+    _clean_tmp_dir,
+    _predict_dipole_batch,
+    _set_dummy_energy_forces,
     get_descriptors,
     get_dipole,
     get_dipole_gradient,
     get_latent_space,
     get_potential_forces_and_virials,
-    _clean_tmp_dir,
-    _predict_dipole_batch,
-    _set_dummy_energy_forces,
 )
+from calorine.nep.potential import read_potential
 
 
 @pytest.fixture
@@ -443,6 +444,66 @@ def test_get_dipole_gradient():
     )
     assert np.allclose(
         gradient_central_cpp, gradient_central_python, atol=1e-12, rtol=1e-6
+    )
+
+
+def test_get_dipole_gradient_second_order():
+    """Compare second order central difference to first order"""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')
+    N = len(structure)
+
+    gradient_first_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=1e-2,
+        backend='python',
+        method='central difference',
+        charge=1.0,
+    )
+    gradient_second_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=1e-2,
+        backend='python',
+        method='second order central difference',
+        charge=1.0,
+    )
+    assert gradient_first_python.shape == (N, 3, 3)
+    assert gradient_second_python.shape == (N, 3, 3)
+    # Second order should give somewhat the same results as first order
+    # I.e. on the same order.
+    assert np.allclose(
+        gradient_first_python, gradient_second_python, atol=1e-1, rtol=1e-1
+    )
+
+    gradient_first_cpp = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=1e-2,
+        backend='c++',
+        method='central difference',
+        charge=1.0,
+    )
+
+    gradient_second_cpp = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=1e-2,
+        backend='c++',
+        method='second order central difference',
+        charge=1.0,
+    )
+
+    assert gradient_first_cpp.shape == (N, 3, 3)
+    assert gradient_second_cpp.shape == (N, 3, 3)
+    # Second order should give somewhat the same results as first order
+    # I.e. on the same order.
+    assert np.allclose(gradient_first_cpp, gradient_second_cpp, atol=1e-1, rtol=1e-1)
+
+    # Should be numerically exact with Python
+    assert np.allclose(
+        gradient_second_cpp, gradient_second_python, atol=1e-12, rtol=1e-6
     )
 
 

@@ -213,6 +213,97 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
         center_of_mass_backward[j] = old_center_of_mass;
       }
     }
+  } else if (method == 2) {
+    // Second order central differences
+    // Need to compute four dipoles for each structure, yielding an error O(h^4)
+    // Coefficients are defined here:
+    // https://en.wikipedia.org/wiki/Finite_difference_coefficient#Central_finite_difference
+
+    // Compute dipole for forward displacement
+    const int N_cartesian = 3;
+    const int values_per_atom = N_cartesian * N_cartesian;
+
+    // dipole vectors are zeroed in find_dipole, can be allocated here
+    std::vector<double> dipole_forward_one_h(3);
+    std::vector<double> dipole_forward_two_h(3);
+    std::vector<double> dipole_backward_one_h(3);
+    std::vector<double> dipole_backward_two_h(3);
+
+    // use center of mass to correct for permanent dipole
+    std::vector<double> center_of_mass_forward_one_h(3);
+    _getCenterOfMass(center_of_mass_forward_one_h);
+    std::vector<double> center_of_mass_forward_two_h(
+        center_of_mass_forward_one_h);
+    std::vector<double> center_of_mass_backward_one_h(
+        center_of_mass_forward_one_h);
+    std::vector<double> center_of_mass_backward_two_h(
+        center_of_mass_forward_one_h);
+
+    // Positions are in order [x1, ..., xN, y1, ..., yN, ...]
+    int index = 0;
+    double old_position = 0.0;
+    double old_center_of_mass = 0.0;
+    const double displacement_over_M = displacement / M;
+    const double one_over_displacement =
+        1.0 / displacement; // coefficients are scaled properly
+
+    const double c0 = -1.0 / 12.0; // coefficient for 2h
+    const double c1 = 2.0 / 3.0;   // coefficient for h
+    for (int i = 0; i < atom.N; i++) {
+      for (int j = 0; j < N_cartesian; j++) {
+        index = i + atom.N * j; // idx of position to change
+        old_position = atom.position[index];
+        old_center_of_mass = center_of_mass_forward_one_h[j];
+
+        // --- Forward displacement
+        // Step one displacement forward
+        atom.position[index] += displacement; // + h
+        center_of_mass_forward_one_h[j] +=
+            displacement_over_M * atom.mass[i]; // center of mass gets moved by
+                                                // +h/N in the same direction
+        nep.find_dipole(atom.type, atom.cell, atom.position,
+                        dipole_forward_one_h);
+        // Step two displacements forward
+        atom.position[index] += displacement; // + 2h total
+        center_of_mass_forward_two_h[j] +=
+            2 * displacement_over_M *
+            atom.mass[i]; // center of mass gest moved by
+                          // +2h/N in the same direction
+        nep.find_dipole(atom.type, atom.cell, atom.position,
+                        dipole_forward_two_h);
+
+        // --- Backwards displacement
+        atom.position[index] -= 3 * displacement; // 2h - 3h = -h
+        center_of_mass_backward_one_h[j] -= displacement_over_M * atom.mass[i];
+        nep.find_dipole(atom.type, atom.cell, atom.position,
+                        dipole_backward_one_h);
+
+        atom.position[index] -= displacement; // -h - h = -2h
+        center_of_mass_backward_two_h[j] -=
+            2 * displacement_over_M * atom.mass[i];
+        nep.find_dipole(atom.type, atom.cell, atom.position,
+                        dipole_backward_two_h);
+
+        for (int k = 0; k < N_cartesian; k++) {
+          dipole_gradient[i * values_per_atom + j * N_cartesian + k] =
+              (c0 * (dipole_forward_two_h[k] +
+                     charge * center_of_mass_forward_two_h[k]) +
+               c1 * (dipole_forward_one_h[k] +
+                     charge * center_of_mass_forward_one_h[k]) -
+               c1 * (dipole_backward_one_h[k] +
+                     charge * center_of_mass_backward_one_h[k]) -
+               c0 * (dipole_backward_two_h[k] +
+                     charge * center_of_mass_backward_two_h[k])) *
+              one_over_displacement;
+        }
+        // Restore positions
+        atom.position[index] = old_position;
+        center_of_mass_forward_one_h[j] = old_center_of_mass;
+        center_of_mass_forward_two_h[j] = old_center_of_mass;
+        center_of_mass_backward_one_h[j] = old_center_of_mass;
+        center_of_mass_backward_two_h[j] = old_center_of_mass;
+      }
+    }
   }
   // dipole gradient component d_x refers to cartesian direction x
   // x1 refers to x position of atom 1

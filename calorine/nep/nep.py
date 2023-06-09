@@ -1,11 +1,13 @@
-import os
 import contextlib
+import os
 import shutil
 import tempfile
 import warnings
-from typing import List, Tuple, Union, Optional
+from typing import List, Optional, Tuple, Union
+
 import numpy as np
 from ase import Atoms
+
 import _nepy
 
 
@@ -435,7 +437,11 @@ def _dipole_gradient_cpp(
     if displacement <= 0:
         raise ValueError('displacement must be > 0 Å')
 
-    implemented_methods = {'forward difference': 0, 'central difference': 1}
+    implemented_methods = {
+        'forward difference': 0,
+        'central difference': 1,
+        'second order central difference': 2,
+    }
 
     if method not in implemented_methods.keys():
         raise ValueError(f'Invalid method {method} for calculating gradient')
@@ -528,6 +534,51 @@ def _dipole_gradient_python(
                     + charge * copy_backward.get_center_of_mass()
                 )
         gradient = (d_forward - d_backward) / (2 * displacement)
+    elif method == 'second order central difference':
+        # Coefficients from
+        # https://en.wikipedia.org/wiki/Finite_difference_coefficient#Central_finite_difference
+        d_forward_one_h = np.zeros((N, 3, 3))
+        d_forward_two_h = np.zeros((N, 3, 3))
+        d_backward_one_h = np.zeros((N, 3, 3))
+        d_backward_two_h = np.zeros((N, 3, 3))
+        for atom in range(N):
+            for cartesian in range(3):
+                copy = structure.copy()
+                positions = copy.get_positions()
+                # Forward displacements
+                positions[atom, cartesian] += displacement  # + h
+                copy.set_positions(positions)
+                d_forward_one_h[atom, cartesian, :] = (
+                    get_dipole(copy, potential_filename)
+                    + charge * copy.get_center_of_mass()
+                )
+                positions[atom, cartesian] += displacement  # + 2h total
+                copy.set_positions(positions)
+                d_forward_two_h[atom, cartesian, :] = (
+                    get_dipole(copy, potential_filename)
+                    + charge * copy.get_center_of_mass()
+                )
+                # Backwards displacement
+                positions[atom, cartesian] -= 3 * displacement  # 2h - 3h = -h
+                copy.set_positions(positions)
+                d_backward_one_h[atom, cartesian, :] = (
+                    get_dipole(copy, potential_filename)
+                    + charge * copy.get_center_of_mass()
+                )
+                positions[atom, cartesian] -= displacement  # - 2h total
+                copy.set_positions(positions)
+                d_backward_two_h[atom, cartesian, :] = (
+                    get_dipole(copy, potential_filename)
+                    + charge * copy.get_center_of_mass()
+                )
+            c0 = -1.0 / 12.0
+            c1 = 2.0 / 3.0
+            gradient = (
+                c0 * d_forward_two_h
+                + c1 * d_forward_one_h
+                - c1 * d_backward_one_h
+                - c0 * d_backward_two_h
+            ) / displacement
     else:
         raise ValueError(f'Invalid method {method} for calculating gradient')
     return gradient
@@ -641,7 +692,7 @@ def _dipole_gradient_nep(
             _predict_dipole_batch(structures, potential_filename, nep_command) * N
         )  # dipole/atom, shape (6N, 3)
         d_forward = dipoles[: 3 * N, :]
-        d_backward = dipoles[3 * N:, :]
+        d_backward = dipoles[3 * N :, :]
 
         d_forward += corrections_forward
         d_backward += corrections_backward
@@ -702,7 +753,8 @@ def _predict_dipole_batch(
     from os.path import join as join_path
     from subprocess import run
     from tempfile import TemporaryDirectory
-    from calorine.nep import write_nepfile, write_structures, read_potential
+
+    from calorine.nep import read_potential, write_nepfile, write_structures
 
     with TemporaryDirectory() as directory:
         shutil.copy2(potential_filename, join_path(directory, 'nep.txt'))

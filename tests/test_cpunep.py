@@ -1,14 +1,15 @@
 import contextlib
+
 import numpy as np
 import pytest
 from ase import Atoms
-from ase.io import read
 from ase.build import bulk
-from ase.stress import full_3x3_to_voigt_6_stress
 from ase.db import connect
+from ase.io import read
+from ase.stress import full_3x3_to_voigt_6_stress
+
 from calorine.calculators import CPUNEP, GPUNEP
 from calorine.nep import get_dipole_gradient
-
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
@@ -561,6 +562,49 @@ def test_get_dipole_gradient():
     )
     assert np.allclose(
         gradient_central_cpp, gradient_central_python, atol=1e-12, rtol=1e-6
+    )
+
+
+def test_get_dipole_gradient_second_order():
+    """Compare second order central difference to first order"""
+    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
+    structure = read('tests/example_files/dipole/test.xyz')
+    N = len(structure)
+
+    gradient_second_python = get_dipole_gradient(
+        structure,
+        potential_filename=nep3,
+        displacement=1e-2,
+        backend='python',
+        method='second order central difference',
+        charge=2.0,
+    )
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_first_cpp = calc.get_dipole_gradient(
+        displacement=1e-2, method='central difference', charge=2.0
+    )
+
+    calc = CPUNEP(
+        nep3,
+        atoms=structure,
+    )
+    gradient_second_cpp = calc.get_dipole_gradient(
+        displacement=1e-2, method='second order central difference', charge=2.0
+    )
+
+    assert gradient_first_cpp.shape == (N, 3, 3)
+    assert gradient_second_cpp.shape == (N, 3, 3)
+    # Second order should give somewhat the same results as first order
+    # I.e. on the same order.
+    assert np.allclose(gradient_first_cpp, gradient_second_cpp, atol=1e-1, rtol=1e-1)
+
+    # Should be numerically exact with Python
+    assert np.allclose(
+        gradient_second_cpp, gradient_second_python, atol=1e-12, rtol=1e-6
     )
 
 
