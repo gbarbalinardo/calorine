@@ -5,10 +5,9 @@ import re
 import sys
 
 import setuptools
+from pybind11.setup_helpers import Pybind11Extension
 from setuptools import find_packages, setup
 from setuptools.command.build_ext import build_ext
-from pybind11.setup_helpers import Pybind11Extension
-
 
 nepy_cpp_module = Pybind11Extension(
     '_nepy',
@@ -126,8 +125,7 @@ if __name__ == '__main__':
         install_requires=['ase',
                           'matplotlib',
                           'numpy',
-                          'pandas>=0.23',
-                          'pybind11'],
+                          'pandas>=0.23'],
         packages=find_packages(),
         python_requires='>=3.8',
         cmdclass={'build_ext': BuildExt},
