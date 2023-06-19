@@ -36,7 +36,6 @@ RUN \
     numpy \
     pandas \
     phonopy \
-    pybind11 \
     scikit-learn \
     seekpath
 
