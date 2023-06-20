@@ -1,12 +1,21 @@
-import pytest
+import shutil
+from pathlib import Path
+
 import numpy as np
-from ase.io import read
+import pytest
 from ase import Atoms
 from ase.build import bulk
-from ase.stress import voigt_6_to_full_3x3_stress
 from ase.calculators.lj import LennardJones
-from calorine.nep import (read_loss, read_nepfile, write_structures, get_parity_data,
-                          read_structures)
+from ase.io import read
+from ase.stress import voigt_6_to_full_3x3_stress
+
+from calorine.nep import (
+    get_parity_data,
+    read_loss,
+    read_nepfile,
+    read_structures,
+    write_structures,
+)
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.stress import full_3x3_to_voigt_6_stress
 
@@ -656,3 +665,68 @@ def test_read_structures_dipole(tmpdir):
 
         assert np.allclose(read_test.info['dipole_target'], test.get_dipole_moment() - 1,
                            atol=1e-5)
+
+
+# --- read_structures
+def test_read_structures_virials_3v6():
+    """Read virials for GPUMD v3.6"""
+    folder = './tests/example_files/nep/v3.6'
+    train, test = read_structures(folder)
+    assert len(train) == 2
+    assert len(test) == 1
+
+    virials_train = np.loadtxt(f'{folder}/virial_train.out').reshape((6, -1, 2)).T
+    virials_test = np.loadtxt(f'{folder}/virial_test.out').reshape((6, -1, 2)).T
+
+    total = train + test
+    virials = np.concatenate((virials_train, virials_test), axis=1)
+    for i, structure in enumerate(total):
+        assert structure.info['energy_predicted'] is not None
+        assert structure.info['energy_target'] is not None
+        assert structure.info['force_predicted'].shape == (2, 3)
+        assert structure.info['force_target'].shape == (2, 3)
+        assert structure.info['virial_predicted'].shape == (6,)
+        assert structure.info['virial_target'].shape == (6,)
+        assert structure.info['stress_predicted'].shape == (6,)
+        assert structure.info['stress_target'].shape == (6,)
+        assert np.allclose(structure.info['virial_predicted'], virials[0, i, :])
+        assert np.allclose(structure.info['virial_target'], virials[1, i, :])
+
+
+def test_read_structures_virials_3v7():
+    """Read virials for GPUMD v3.7"""
+    folder = './tests/example_files/nep/v3.7'
+    train, test = read_structures(folder)
+    assert len(train) == 2
+    assert len(test) == 1
+
+    virials_train = np.loadtxt(f'{folder}/virial_train.out').reshape((-1, 12))
+    virials_test = np.loadtxt(f'{folder}/virial_test.out').reshape((-1, 12))
+    total = train + test
+    virials = np.concatenate((virials_train, virials_test), axis=0)
+    for i, structure in enumerate(total):
+        assert structure.info['energy_predicted'] is not None
+        assert structure.info['energy_target'] is not None
+        assert structure.info['force_predicted'].shape == (2, 3)
+        assert structure.info['force_target'].shape == (2, 3)
+        assert structure.info['virial_predicted'].shape == (6,)
+        assert structure.info['virial_target'].shape == (6,)
+        assert structure.info['stress_predicted'].shape == (6,)
+        assert structure.info['stress_target'].shape == (6,)
+        assert np.allclose(structure.info['virial_predicted'], virials[i, :6])
+        assert np.allclose(structure.info['virial_target'], virials[i, 6:])
+
+
+def test_read_structures_virials_invalid_virial_shape(tmp_path):
+    folder = './tests/example_files/nep/v3.7'
+    for file in Path(folder).glob('*'):
+        destination = tmp_path / file.name
+        shutil.copy(file, destination)
+
+    # Modify virial_train.out
+    with open(tmp_path / 'virial_train.out', 'w') as f:
+        f.write('0 1 2 3 4 5\n')
+
+    with pytest.raises(ValueError) as e:
+        read_structures(tmp_path)
+    assert 'virial_*.out has invalid shape, (1, 3)' in str(e)
