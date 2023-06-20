@@ -1,12 +1,14 @@
+from os.path import exists
+from os.path import join as join_path
 from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
 from warnings import warn
-from os.path import exists, join as join_path
+
 import numpy as np
-from pandas import DataFrame
 from ase import Atoms
-from ase.units import GPa
 from ase.io import read, write
 from ase.stress import voigt_6_to_full_3x3_stress
+from ase.units import GPa
+from pandas import DataFrame
 
 
 def read_loss(filename: str) -> DataFrame:
@@ -271,8 +273,22 @@ def _read_structures_potential(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
             n += nat
 
         ts, ps = _read_data_file(path, f'virial_{stype}.out')
-        ts = np.array(ts).reshape((-1, 6))  # GPUMD 3.6 compatibility
-        ps = np.array(ps).reshape((-1, 6))
+        ts, ps = np.array(ts), np.array(ps)
+        N = len(structures[stype])
+        if ts.shape == (6*N,):
+            # GPUMD <=v3.6 style virial_*.out
+            # First column are NEP predictions, second are targets
+            # Order: First N values are xx, second are yy etc.
+            ts = np.array(ts).reshape((6, -1)).T  # GPUMD 3.6 compatibility
+            ps = np.array(ps).reshape((6, -1)).T
+        elif ts.shape == (N, 6):
+            # GPUMD >=v3.7 style virial_*.out
+            # First 6 columns are NEP predictions, last 6 are targets
+            # Order: xx, yy, zz, xy, yz, zx
+            pass
+        else:
+            raise ValueError(f'virial_*.out has invalid shape, {ts.shape}')
+
         assert len(ts) == n_structures, \
             f'Number of structures in virial_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
