@@ -6,18 +6,11 @@ import pytest
 from ase import Atoms
 from ase.build import bulk
 from ase.calculators.lj import LennardJones
-from ase.io import read
-from ase.stress import voigt_6_to_full_3x3_stress
-
-from calorine.nep import (
-    get_parity_data,
-    read_loss,
-    read_nepfile,
-    read_structures,
-    write_structures,
-)
 from ase.calculators.singlepoint import SinglePointCalculator
-from ase.stress import full_3x3_to_voigt_6_stress
+from ase.io import read
+from ase.stress import full_3x3_to_voigt_6_stress, voigt_6_to_full_3x3_stress
+
+from calorine.nep import get_parity_data, read_loss, read_nepfile, read_structures, write_structures
 
 
 @pytest.fixture
@@ -626,6 +619,31 @@ def test_read_structures_polarizability(tmpdir):
 
         assert np.allclose(read_test.info['polarizability_target'],
                            test.calc.results['polarizability'] - 1, atol=1e-5)
+
+
+def test_read_structures_polarizability_xyz_missing(tmpdir):
+    """Should raise warning if train.xyz or test.xyz are missing"""
+    p = tmpdir.join('nep.in')
+    p.write('mode 2\n')
+
+    polarizability = [full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3)))
+                      for _ in range(4)]
+    atoms_test = [_get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(4)]
+    polarizability = [full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3)))
+                      for _ in range(7)]
+    atoms_train = [_get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(7)]
+    polarizability_train = tmpdir.join('polarizability_train.out')
+    polarizability_test = tmpdir.join('polarizability_test.out')
+
+    _write_mock_nep_files(polarizability_test,
+                          [a.calc.results['polarizability'] for a in atoms_test], 6)
+    _write_mock_nep_files(polarizability_train,
+                          [a.calc.results['polarizability'] for a in atoms_train], 6)
+    with pytest.warns(UserWarning) as record:
+        read_structures(tmpdir)
+    assert len(record) == 2
+    assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
+    assert f'File {tmpdir}/test.xyz not found.' == record[1].message.args[0]
 
 
 def test_read_structures_dipole(tmpdir):

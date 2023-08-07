@@ -205,9 +205,13 @@ def _read_structures_polarizability(dirname: str, ftype: int) \
         sname = 'polarizability'
 
     for stype in ['train', 'test']:
-        structures[stype] = read(
-            join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':'
-        )
+        filename = join_path(dirname, f'{stype}.xyz')
+        try:
+            structures[stype] = read(filename, format='extxyz', index=':')
+        except FileNotFoundError:
+            warn(f'File {filename} not found.')
+            structures[stype] = []
+            continue
 
         n_structures = len(structures[stype])
         ts, ps = _read_data_file(path, f'{sname}_{stype}.out')
