@@ -125,6 +125,7 @@ if __name__ == '__main__':
         install_requires=['ase',
                           'matplotlib',
                           'numpy',
+                          'scikit-learn',
                           'pandas>=0.23'],
         packages=find_packages(),
         python_requires='>=3.8',

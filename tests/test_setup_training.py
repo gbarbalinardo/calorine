@@ -1,9 +1,12 @@
-import pytest
+from os.path import exists
+from os.path import join as join_path
+
 import numpy as np
+import pytest
 from ase.build import bulk
 from ase.calculators.emt import EMT
 from ase.io import read
-from os.path import exists, join as join_path
+
 from calorine.nep import read_nepfile, setup_training
 
 
@@ -26,9 +29,10 @@ def nep_parameters():
 @pytest.fixture
 def structures():
     structures = []
-    for alat in np.arange(3, 6, 0.1):
+    for i, alat in enumerate(np.arange(3, 6, 0.1)):
         structure = bulk('AuCu', crystalstructure='rocksalt', a=alat)
         structure.calc = EMT()
+        structure.info['index'] = i
         structures.append(structure)
     return structures
 
@@ -36,7 +40,6 @@ def structures():
 @pytest.fixture
 def setup_parameters():
     return dict(rootdir='test_dir',
-                train_fraction=0.8,
                 seed=42,
                 n_splits=3,
                 overwrite=True)
@@ -46,8 +49,6 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
     setup_training(nep_parameters, structures, **setup_parameters)
     rootdir = setup_parameters['rootdir']
     n_splits = setup_parameters['n_splits']
-    train_fraction = setup_parameters['train_fraction']
-
     assert exists(rootdir), 'Root directory not created'
 
     path = join_path(rootdir, 'nepmodel_full')
@@ -63,6 +64,7 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
     assert len(test_structures) == 1, \
         'Incorrect number of test structures generated'
 
+    all_test_structures = []
     for k in range(1, n_splits + 1):
         path = join_path(rootdir, f'nepmodel_split{k}')
         assert exists(path), f'nepmodel_split{k} subdirectory not created'
@@ -72,19 +74,19 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
 
         train_structures = read(join_path(path, 'train.xyz'), ':')
         test_structures = read(join_path(path, 'test.xyz'), ':')
-        train_size = int(train_fraction * len(structures))
+        test_size = int((1/n_splits) * len(structures))
+        train_size = len(structures) - test_size
         assert len(train_structures) == train_size, \
             'Incorrect number of training structures generated'
-        assert len(test_structures) == len(structures) - train_size, \
+        assert len(test_structures) == test_size, \
             'Incorrect number of test structures generated'
-
-
-def test_setup_training_invalid_train_fraction(nep_parameters, structures, setup_parameters):
-    setup_parameters['train_fraction'] = 1.5
-    with pytest.raises(ValueError) as excinfo:
-        setup_training(nep_parameters, structures, **setup_parameters)
-    assert 'train_fraction (1.5) must fall in the interval (0,1]' in str(excinfo.value), \
-        'Incorrect error message for train_fraction outside of interval'
+        all_test_structures.extend(test_structures)
+    # make sure that all structures have been in the test set exactly once
+    assert len(all_test_structures) == len(structures)
+    indices = [s.info['index'] for s in structures]
+    test_indices = [ts.info['index'] for ts in all_test_structures]
+    assert len(set(test_indices)) == len(structures)
+    assert set(indices) == set(test_indices)
 
 
 def test_setup_training_existing_dir_no_overwrite(nep_parameters, structures, setup_parameters):
@@ -97,10 +99,10 @@ def test_setup_training_existing_dir_no_overwrite(nep_parameters, structures, se
 
 
 def test_setup_training_invalid_n_splits(nep_parameters, structures, setup_parameters):
-    setup_parameters['n_splits'] = 20
+    setup_parameters['n_splits'] = 31
     with pytest.raises(ValueError) as excinfo:
         setup_training(nep_parameters, structures, **setup_parameters)
-    assert 'n_splits (20) must be positive and must not exceed' in str(excinfo.value), \
+    assert 'n_splits (31) must be positive and must not exceed' in str(excinfo.value), \
         'Incorrect error message for invalid value for n_splits'
 
 

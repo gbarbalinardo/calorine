@@ -1,8 +1,11 @@
 from os import makedirs
 from os.path import exists, join as join_path
 from typing import List, NamedTuple, Optional
+
 import numpy as np
 from ase import Atoms
+from sklearn.model_selection import KFold
+
 from .io import write_nepfile, write_structures
 
 
@@ -11,7 +14,6 @@ def setup_training(parameters: NamedTuple,
                    enforced_structures: List[int] = [],
                    rootdir: str = '.',
                    n_splits: int = None,
-                   train_fraction: float = 0.9,
                    seed: int = 42,
                    overwrite: bool = False,
                    ) -> None:
@@ -35,8 +37,6 @@ def setup_training(parameters: NamedTuple,
         number of splits of the input structures in training and test sets that ought to be
         performed; by default no split will be done and all input structures will be used
         for training
-    train_fraction
-        fraction of structures to be used for training
     seed
         random number generator seed to be used; this ensures reproducability
     overwrite
@@ -46,16 +46,13 @@ def setup_training(parameters: NamedTuple,
         raise FileExistsError('Output directory exists.'
                               ' Set overwrite=True in order to override this behavior.')
 
-    if n_splits is not None and (n_splits <= 0 or n_splits > 0.1 * len(structures)):
+    if n_splits is not None and (n_splits <= 0 or n_splits > len(structures)):
         raise ValueError(f'n_splits ({n_splits}) must be positive and'
-                         f' must not exceed {0.1*len(structures)}.')
-
-    if train_fraction <= 0 or train_fraction > 1:
-        raise ValueError(f'train_fraction ({train_fraction}) must fall in the interval (0,1].')
+                         f' must not exceed {len(structures)}.')
 
     rs = np.random.RandomState(seed)
     _prepare_training(parameters, structures, enforced_structures,
-                      rootdir, n_splits, train_fraction, rs)
+                      rootdir, n_splits, rs)
 
 
 def _prepare_training(parameters: NamedTuple,
@@ -63,7 +60,6 @@ def _prepare_training(parameters: NamedTuple,
                       enforced_structures: List[int],
                       rootdir: str,
                       n_splits: Optional[int],
-                      train_fraction: Optional[float],
                       rs: np.random.RandomState) -> None:
     """Prepares training and test sets and writes structural data as well as parameters files.
 
@@ -78,21 +74,17 @@ def _prepare_training(parameters: NamedTuple,
     if n_splits is None:
         return
 
-    for k in range(n_splits):
-        # fill up training set while reserving space for enforced structures
-        n_structures = len(structures)
-        remaining_structures = list(set(range(n_structures)) - set(enforced_structures))
-        train_selection = rs.choice(
-            remaining_structures,
-            size=int(train_fraction * n_structures) - len(enforced_structures),
-            replace=False)
-
+    kf = KFold(n_splits=n_splits, shuffle=True, random_state=rs)
+    n_structures = len(structures)
+    remaining_structures = list(set(range(n_structures)) - set(enforced_structures))
+    for k, (train_selection, test_selection) in enumerate(kf.split(remaining_structures)):
         # append enforced structures at the end of the training set
         train_selection = list(train_selection)
         train_selection.extend(enforced_structures)
 
-        # add the remaining structures to the test set
-        test_selection = list(set(range(n_structures)) - set(train_selection))
+        # sanity check: make sure there is no overlap between train and test
+        assert set(train_selection).intersection(set(test_selection)) == set(), \
+            'Train and test set should not overlap'
 
         subdir = f'nepmodel_split{k+1}'
         dirname = join_path(rootdir, subdir)
