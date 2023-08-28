@@ -1,12 +1,14 @@
-import pytest
 import subprocess
 import tempfile
+from os.path import join as join_path
+
 import numpy as np
+import pytest
 from ase.build import bulk
 from ase.calculators.emt import EMT
 from ase.io import read
 from ase.units import GPa
-from os.path import join as join_path
+
 from calorine.nep import read_loss, read_nepfile, read_structures, setup_training
 
 
@@ -45,9 +47,8 @@ def structures():
 
 @pytest.fixture
 def setup_parameters():
-    return dict(train_fraction=0.5,
-                seed=42,
-                n_splits=None,
+    return dict(seed=42,
+                n_splits=2,
                 overwrite=True)
 
 
