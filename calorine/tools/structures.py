@@ -1,6 +1,6 @@
 from ase import Atoms
 from ase.constraints import ExpCellFilter
-from ase.optimize import BFGS, FIRE, GPMin
+from ase.optimize import BFGS, LBFGS, FIRE, GPMin
 from ase.optimize.sciopt import SciPyFminBFGS
 
 
@@ -22,7 +22,7 @@ def relax_structure(structure: Atoms,
     steps
         maximum number of relaxation steps the minimizer is allowed to take
     minimizer
-        minimizer to use; possible values: 'bfgs', 'fire', 'gpmin', 'bfgs-scipy'
+        minimizer to use; possible values: 'bfgs', 'lbfgs', 'fire', 'gpmin', 'bfgs-scipy'
     constant_cell
         if True do not relax the cell or the volume
     constant_volume
@@ -40,6 +40,9 @@ def relax_structure(structure: Atoms,
     kwargs['logfile'] = kwargs.get('logfile', None)
     if minimizer == 'bfgs':
         dyn = BFGS(ucf, **kwargs)
+        dyn.run(fmax=fmax, steps=steps)
+    elif minimizer == 'lbfgs':
+        dyn = LBFGS(ucf, **kwargs)
         dyn.run(fmax=fmax, steps=steps)
     elif minimizer == 'bfgs-scipy':
         dyn = SciPyFminBFGS(ucf, **kwargs)
