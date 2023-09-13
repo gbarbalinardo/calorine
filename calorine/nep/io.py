@@ -27,18 +27,18 @@ def read_loss(filename: str) -> DataFrame:
     if isinstance(data[0], np.float64):
         # If only a single row in loss.out, append a dimension
         data = data.reshape(1, -1)
-    if len(data[0]) != 10 and len(data[0]) != 6:
-        raise ValueError(
-            f'Input file contains {len(data[0])} data columns.' f' Expected 10 or 6 columns.'
-        )
     if len(data[0]) == 6:
         tags = 'total_loss L1 L2'
         tags += ' RMSE_P_train'
         tags += ' RMSE_P_test'
-    else:
+    elif len(data[0]) == 10:
         tags = 'total_loss L1 L2'
         tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
         tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    else:
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.' f' Expected 6 or 10 columns.'
+        )
     generations = range(100, len(data) * 100 + 1, 100)
     df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
     return df
@@ -328,6 +328,8 @@ def _read_data_file(dirname: str, fname: str):
         elif len(flds) == 2:  # Energy, virial before GPUMD 3.7
             predicted.append(float(flds[0]))
             target.append(float(flds[1]))
+        else:
+            raise ValueError(f'Malformed file {path}')
     return target, predicted
 
 

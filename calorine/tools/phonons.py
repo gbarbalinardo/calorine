@@ -1,4 +1,5 @@
 from typing import Any, Dict
+
 import numpy as np
 from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
@@ -6,9 +7,11 @@ from ase.calculators.singlepoint import SinglePointCalculator
 try:
     from phonopy import Phonopy
     from phonopy.structure.atoms import PhonopyAtoms
-except ModuleNotFoundError:
-    raise ModuleNotFoundError('phonopy (https://pypi.org/project/phonopy/) is required in '
-                              'order to use the functionality in the phonons module.')
+except ModuleNotFoundError:  # pragma: no cover
+    raise ModuleNotFoundError('phonopy (https://pypi.org/project/phonopy/) is '
+                              'required in order to use the functionality '
+                              'in the phonons module.'
+                              )  # pragma: no cover
 
 
 def get_force_constants(structure: Atoms,

@@ -61,6 +61,17 @@ def NEP3CPUNEP(NEP3File):
     return calc
 
 
+@pytest.fixture
+def DipoleFile():
+    return 'tests/nep_models/nep4_dipole_Christian.txt'
+
+
+@pytest.fixture
+def DipoleCPUNEP(DipoleFile):
+    calc = CPUNEP(DipoleFile, debug=True)
+    return calc
+
+
 def get_expected_forces(path):
     return np.loadtxt(path)
 
@@ -454,7 +465,7 @@ def test_CPU_GPU_equivalent_bulk(PbTeBulk):
 
 def test_cpunep_readwrite_dict(NEP3CPUNEP):
     dict = NEP3CPUNEP.todict()
-    assert dict['potential_filename'] == 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    assert dict['model_filename'] == 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     restored_calc = CPUNEP(**dict)
     all_keys = dict.keys()
     assert all(
@@ -478,19 +489,17 @@ def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
             atoms.calc = CPUNEP(**row.calculator_parameters)
     assert atoms == PbTeBulk
     assert atoms.calc is not None
-    all_keys = ['potential_filename']
+    all_keys = ['model_filename']
     assert all(
         [getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys]
     )
 
 
 # ---- get_dipole() ----
-def test_get_dipole_NEP3():
-    """NEP3 model supplied. Compares results to output from DFT."""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
-    calc = CPUNEP(nep3)
+def test_get_dipole(DipoleCPUNEP):
+    """Compares results to output from DFT."""
     structure = read('tests/example_files/dipole/test.xyz')
-    structure.calc = calc
+    structure.calc = DipoleCPUNEP
 
     dipole = structure.get_dipole_moment()
     dft_dipole = structure.info['dipole']
@@ -503,19 +512,18 @@ def test_get_dipole_NEP3():
 
 
 # ---- get_dipole_gradient ----
-def test_get_dipole_gradient():
+def test_get_dipole_gradient(DipoleCPUNEP, DipoleFile):
     """
     Dipole gradients are computed using finite differences.
     Compare calculator to Python implementation.
     """
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
 
     # Get reference values with Python implementation
     gradient_forward_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=DipoleFile,
         displacement=0.001,
         backend='python',
         method='forward difference',
@@ -524,7 +532,7 @@ def test_get_dipole_gradient():
 
     gradient_central_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=DipoleFile,
         displacement=0.001,
         backend='python',
         method='central difference',
@@ -539,19 +547,12 @@ def test_get_dipole_gradient():
     assert not np.allclose(gradient_forward_python, 0, atol=1e-12, rtol=1e-6)
 
     # Test CPUNEP implementation
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_forward_cpp = calc.get_dipole_gradient(
+    DipoleCPUNEP.atoms = structure
+    gradient_forward_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=0.001, method='forward difference', charge=2.0
     )
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_central_cpp = calc.get_dipole_gradient(
+    gradient_central_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=0.001, method='central difference', charge=2.0
     )
 
@@ -565,34 +566,26 @@ def test_get_dipole_gradient():
     )
 
 
-def test_get_dipole_gradient_second_order():
+def test_get_dipole_gradient_second_order(DipoleCPUNEP, DipoleFile):
     """Compare second order central difference to first order"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
 
     gradient_second_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=DipoleFile,
         displacement=1e-2,
         backend='python',
         method='second order central difference',
         charge=2.0,
     )
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_first_cpp = calc.get_dipole_gradient(
+    DipoleCPUNEP.atoms = structure
+    gradient_first_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=1e-2, method='central difference', charge=2.0
     )
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_second_cpp = calc.get_dipole_gradient(
+    gradient_second_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=1e-2, method='second order central difference', charge=2.0
     )
 
@@ -608,22 +601,15 @@ def test_get_dipole_gradient_second_order():
     )
 
 
-def test_get_dipole_gradient_defaults():
+def test_get_dipole_gradient_defaults(DipoleCPUNEP, DipoleFile):
     """Make sure that the results with default kwargs match expected results."""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_default = calc.get_dipole_gradient()
+    DipoleCPUNEP.atoms = structure
+    gradient_default = DipoleCPUNEP.get_dipole_gradient()
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_central = calc.get_dipole_gradient(
+    DipoleCPUNEP.atoms = structure
+    gradient_central = DipoleCPUNEP.get_dipole_gradient(
         displacement=0.01, method='central difference'
     )
 
@@ -631,15 +617,14 @@ def test_get_dipole_gradient_defaults():
     assert np.allclose(gradient_default, gradient_central, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_numeric():
+def test_get_dipole_gradient_numeric(DipoleCPUNEP, DipoleFile):
     """Compare gradient to manually computed, for a two atom system"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
     expected = [733.95084217, 4.56472784, 16.75684465]
     gradient_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=DipoleFile,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -648,26 +633,22 @@ def test_get_dipole_gradient_numeric():
     gradient = gradient_python[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_cpp = calc.get_dipole_gradient(
+    DipoleCPUNEP.atoms = structure
+    gradient_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=0.01, method='forward difference', charge=2.0
     )
     gradient = gradient_cpp[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_numeric_without_correction():
+def test_get_dipole_gradient_numeric_without_correction(DipoleCPUNEP, DipoleFile):
     """Compare gradient to manually computed, for a two atom system"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
     expected = [733.14383155, 4.56472784, 16.75684465]
     gradient_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=DipoleFile,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -676,34 +657,33 @@ def test_get_dipole_gradient_numeric_without_correction():
     gradient = gradient_python[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
-    calc = CPUNEP(
-        nep3,
-        atoms=structure,
-    )
-    gradient_cpp = calc.get_dipole_gradient(
+    DipoleCPUNEP.atoms = structure
+    gradient_cpp = DipoleCPUNEP.get_dipole_gradient(
         displacement=0.01, method='forward difference', charge=0.0
     )
     gradient = gradient_cpp[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_invalid_method(NEP3File, PbTe):
+def test_get_dipole_gradient_invalid_method(DipoleCPUNEP, PbTe):
     """Tries to get dipole gradient whilst specifying an invalid method"""
     with pytest.raises(ValueError) as e:
-        calc = CPUNEP(
-            NEP3File,
-            atoms=PbTe,
-        )
-        calc.get_dipole_gradient(displacement=0.01, method='lmao')
+        DipoleCPUNEP.atoms = PbTe
+        DipoleCPUNEP.get_dipole_gradient(displacement=0.01, method='lmao')
     assert 'Invalid method lmao for calculating gradient' in str(e)
 
 
-def test_get_dipole_gradient_invalid_displacement(NEP3File, PbTe):
+def test_get_dipole_gradient_invalid_displacement(DipoleCPUNEP, PbTe):
     """Tries to get dipole gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
-        calc = CPUNEP(
-            NEP3File,
-            atoms=PbTe,
-        )
-        calc.get_dipole_gradient(displacement=-0.01, method='lmao')
+        DipoleCPUNEP.atoms = PbTe
+        DipoleCPUNEP.get_dipole_gradient(displacement=-0.01, method='lmao')
     assert 'displacement must be > 0 Å' in str(e)
+
+
+def test_get_dipole_gradient_invalid_potential(NEP3CPUNEP, PbTe):
+    """Tries to get dipole gradient with a non-dipole model"""
+    with pytest.raises(ValueError) as e:
+        NEP3CPUNEP.atoms = PbTe
+        NEP3CPUNEP.get_dipole_gradient()
+    assert 'Dipole gradients are only defined for dipole NEP models.' in str(e)

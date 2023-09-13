@@ -11,6 +11,7 @@ from ase.calculators.calculator import Calculator, all_changes
 from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
+from calorine.nep import get_model_type
 
 
 class CPUNEP(Calculator):
@@ -19,8 +20,8 @@ class CPUNEP(Calculator):
 
     Parameters
     ----------
-    potential_filename : str
-        Path to nep.txt potential
+    model_filename : str
+        Path to nep.txt model
     atoms : Atoms
         Atoms to attach the calculator to
     label : str
@@ -31,7 +32,7 @@ class CPUNEP(Calculator):
     Raises
     ------
     FileNotFoundError
-        Raises FileNotFoundError if `potential_filename` does not point to a valid file.
+        Raises FileNotFoundError if `model_filename` does not point to a valid file.
     ValueError
         Raises ValueError atoms are not defined when trying to get energies and forces.
     Example
@@ -47,28 +48,34 @@ class CPUNEP(Calculator):
         'energies',
         'forces',
         'stress',
-        'dipole',
     ]
     debug = False
     nepy = None
 
     def __init__(
         self,
-        potential_filename: str,
+        model_filename: str,
         atoms: Atoms | None = None,
         label: str | None = None,
         debug: bool = False,
     ):
         self.debug = debug
 
-        if not os.path.exists(potential_filename):
-            raise FileNotFoundError(f'{potential_filename} does not exist.')
-        self.potential_filename = potential_filename
+        if not os.path.exists(model_filename):
+            raise FileNotFoundError(f'{model_filename} does not exist.')
+        self.model_filename = model_filename
+
+        # Get model type from first row in nep.txt
+        self.model_type = get_model_type(model_filename)
+
+        if self.model_type == 'dipole':
+            # Only available for dipole models
+            self.implemented_properties = ['dipole']
 
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
         if atoms is not None:
             self.set_atoms(atoms)
-        parameters = {'potential_filename': potential_filename}
+        parameters = {'model_filename': model_filename}
         Calculator.__init__(self, label=label, atoms=atoms, **parameters)
         if atoms is not None:
             self._setup_nepy()
@@ -97,8 +104,8 @@ class CPUNEP(Calculator):
         if self.atoms.cell.rank == 0:
             raise ValueError('Atoms must have a defined cell.')
 
-        N_atoms = len(self.atoms)
-        self.N_atoms = N_atoms
+        natoms = len(self.atoms)
+        self.natoms = natoms
         c = self.atoms.get_cell(complete=True).flatten()
         cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
         symbols = self.atoms.get_chemical_symbols()
@@ -110,14 +117,14 @@ class CPUNEP(Calculator):
         # Disable output from C++ code by default
         if self.debug:
             self.nepy = _nepy.NEPY(
-                self.potential_filename, self.N_atoms, cell, symbols, positions, masses
+                self.model_filename, self.natoms, cell, symbols, positions, masses
             )
         else:
             with TemporaryFile('w') as f:
                 with contextlib.redirect_stdout(f):
                     self.nepy = _nepy.NEPY(
-                        self.potential_filename,
-                        self.N_atoms,
+                        self.model_filename,
+                        self.natoms,
                         cell,
                         symbols,
                         positions,
@@ -194,22 +201,21 @@ class CPUNEP(Calculator):
             elif change == 'cell':
                 self._update_cell()
 
-        energies, forces, virials = self.nepy.get_potential_forces_and_virials()
-        energies_per_atom = np.array(energies)
-        energy = energies_per_atom.sum()
-        forces_per_atom = np.array(forces).reshape(-1, self.N_atoms).T
-        virials_per_atom = np.array(virials).reshape(-1, self.N_atoms).T
-        stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape(
-            (3, 3)
-        )
-        stress = full_3x3_to_voigt_6_stress(stress)
+        if 'dipole' in self.implemented_properties:
+            dipole = np.array(self.nepy.get_dipole())
+            self.results['dipole'] = dipole
+        else:
+            energies, forces, virials = self.nepy.get_potential_forces_and_virials()
+            energies_per_atom = np.array(energies)
+            energy = energies_per_atom.sum()
+            forces_per_atom = np.array(forces).reshape(-1, self.natoms).T
+            virials_per_atom = np.array(virials).reshape(-1, self.natoms).T
+            stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape((3, 3))
+            stress = full_3x3_to_voigt_6_stress(stress)
 
-        dipole = np.array(self.nepy.get_dipole())
-
-        self.results['energy'] = energy
-        self.results['forces'] = forces_per_atom
-        self.results['stress'] = stress
-        self.results['dipole'] = dipole
+            self.results['energy'] = energy
+            self.results['forces'] = forces_per_atom
+            self.results['stress'] = stress
 
     def get_dipole_gradient(
         self,
@@ -223,8 +229,8 @@ class CPUNEP(Calculator):
         ----------
         structure
             Input structure
-        potential_filename
-            Path to NEP potential. Defaults to None.
+        model_filename
+            Path to NEP model. Defaults to None.
         method
             Method for computing gradient with finite differences.
             One of 'forward difference' and 'central difference'.
@@ -239,6 +245,9 @@ class CPUNEP(Calculator):
         Returns
         ------- dipole gradient with shape `(N, 3, 3)`
         """
+        if 'dipole' not in self.implemented_properties:
+            raise ValueError('Dipole gradients are only defined for dipole NEP models.')
+
         if displacement <= 0:
             raise ValueError('displacement must be > 0 Å')
 
@@ -259,5 +268,5 @@ class CPUNEP(Calculator):
             self.nepy.get_dipole_gradient(
                 displacement, implemented_methods[method], charge
             )
-        ).reshape(self.N_atoms, 3, 3)
+        ).reshape(self.natoms, 3, 3)
         return dipole_gradient

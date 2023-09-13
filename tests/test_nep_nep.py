@@ -11,9 +11,10 @@ from calorine.nep.nep import (
     get_dipole,
     get_dipole_gradient,
     get_latent_space,
+    get_polarizability,
     get_potential_forces_and_virials,
 )
-from calorine.nep.potential import read_potential
+from calorine.nep.model import read_model
 
 
 @pytest.fixture
@@ -43,6 +44,16 @@ def CO():
 @pytest.fixture
 def CON():
     return Atoms('CON', positions=[(0, 0, 0), (0, 0.0, 1.1), (0, 0.0, 2.2)])
+
+
+@pytest.fixture
+def nep3_dipole():
+    return 'tests/nep_models/nep4_dipole_Christian.txt'
+
+
+@pytest.fixture
+def nep3_pol():
+    return 'tests/nep_models/nep3_polarizability_BaZrO3.txt'
 
 
 def get_expected(path):
@@ -141,7 +152,7 @@ def test_get_descriptors_NEP2_dummy(PbTe):
 def test_get_descriptors_NEP3(PbTe):
     """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    descriptors_PbTe = get_descriptors(PbTe, potential_filename=nep3)
+    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep3)
     expected_PbTe = np.loadtxt(
         'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_descriptor.out'
     )
@@ -172,7 +183,7 @@ def test_get_potential_forces_and_virials_NEP3(PbTe):
     """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        PbTe, potential_filename=nep3
+        PbTe, model_filename=nep3
     )
 
     expected_forces = get_expected(
@@ -193,7 +204,7 @@ def test_get_potential_forces_and_virials_NEP3_debug(PbTe):
     """Compares result with debug flag enabled."""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        PbTe, potential_filename=nep3, debug=True
+        PbTe, model_filename=nep3, debug=True
     )
 
     expected_forces = get_expected(
@@ -214,7 +225,7 @@ def test_get_potential_forces_and_virials_dummy_NEP2(CO):
     """Dummy NEP2 model supplied. Compares results to output from `nep_cpu` for another system"""
     nep2_dummy = 'tests/nep_models/CO_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        CO, potential_filename=nep2_dummy
+        CO, model_filename=nep2_dummy
     )
 
     expected_forces = get_expected(
@@ -236,7 +247,7 @@ def test_get_potential_forces_and_virials_no_cell(CO):
     nep2_dummy = 'tests/nep_models/CO_NEP2_dummy.txt'
     with pytest.warns(UserWarning) as record:
         energies, forces, virials = get_potential_forces_and_virials(
-            CO, potential_filename=nep2_dummy
+            CO, model_filename=nep2_dummy
         )
 
     expected_forces = get_expected(
@@ -261,7 +272,7 @@ def test_get_potential_forces_and_virials_several_of_same_species(CC):
     """Check that forces are correct for a CC system"""
     nep = 'tests/nep_models/C_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        CC, potential_filename=nep
+        CC, model_filename=nep
     )
 
     expected_forces = get_expected(
@@ -285,7 +296,7 @@ def test_get_potential_forces_and_virials_several_different_species(CON):
     """
     nep = 'tests/nep_models/CON_NEP2_dummy.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        CON, potential_filename=nep
+        CON, model_filename=nep
     )
 
     expected_forces = get_expected(
@@ -309,16 +320,37 @@ def test_get_potential_forces_and_virials_no_potential(PbTe):
     """Tries to get potentials, forces and virials without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_potential_forces_and_virials(PbTe)
-    assert 'Potential must be defined!' in str(e)
+    assert 'Model must be defined!' in str(e)
+
+
+def test_get_potential_forces_and_virials_invalid_potential(PbTe):
+    """Tries to get potential with a dipole potential"""
+    with pytest.raises(ValueError) as e:
+        get_potential_forces_and_virials(
+            PbTe, model_filename='tests/nep_models/nep4_dipole_Christian.txt'
+        )
+    assert (
+        'A NEP model trained for predicting energies and forces must be used.' in str(e)
+    )
+
+
+def test_get_potential_forces_and_virials_malformed_potential(tmp_path, PbTe):
+    """Tries to get potential with a malformed potential"""
+    p = tmp_path / 'nep.txt'
+    p.write_text('npe3_lmao\n')
+    with pytest.raises(ValueError) as e:
+        get_potential_forces_and_virials(PbTe, model_filename=str(p))
+    assert 'Model file is malformed. First row does not specify model type.' in str(
+        e
+    )
 
 
 # --- get_dipole ---
-def test_get_dipole_NEP3():
+def test_get_dipole_NEP3(nep3_dipole):
     """Case: NEP3 model supplied. Compares results to output from DFT."""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
 
-    dipole = get_dipole(structure, potential_filename=nep3)
+    dipole = get_dipole(structure, model_filename=nep3_dipole)
     dft_dipole = structure.info['dipole']
     delta = dipole - dft_dipole
     assert dipole.shape == (3,)
@@ -331,22 +363,28 @@ def test_get_dipole_no_potential(PbTe):
     """Tries to get dipole without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_dipole(PbTe)
-    assert 'Potential must be defined!' in str(e)
+    assert 'Model must be defined!' in str(e)
 
 
-def test_dipole_consistent_CPU_GPU():
+def test_get_dipole_invalid_potential(PbTe):
+    """Tries to get dipole with a non-dipole potential"""
+    with pytest.raises(ValueError) as e:
+        get_dipole(PbTe, model_filename='tests/nep_models/nep4_PbTe.txt')
+    assert 'A NEP model trained for predicting dipoles must be used.' in str(e)
+
+
+def test_dipole_consistent_CPU_GPU(nep3_dipole):
     """
     Make sure that the NEP_CPU implementation yields the same results as
     predicting with the NEP executable
     """
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     structure = _set_dummy_energy_forces(structure)
 
-    dipole = get_dipole(structure, potential_filename=nep3)
+    dipole = get_dipole(structure, model_filename=nep3_dipole)
     nep_dipole = _predict_dipole_batch(
         structures=[structure],
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         nep_command='nep',
     ) * len(structure)
     delta = dipole - nep_dipole
@@ -357,15 +395,14 @@ def test_dipole_consistent_CPU_GPU():
 
 
 # --- get_dipole_gradient ---
-def test_get_dipole_gradient():
+def test_get_dipole_gradient(nep3_dipole):
     """Dipole gradients are computed using finite differences"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
     # Test python implementation
     gradient_forward_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='python',
         method='forward difference',
@@ -374,7 +411,7 @@ def test_get_dipole_gradient():
 
     gradient_central_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='python',
         method='central difference',
@@ -391,7 +428,7 @@ def test_get_dipole_gradient():
     # Test nep implementation
     gradient_forward_nep = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,  # Results seems to become unstable below 1e-2; rounding errors?
         backend='nep',
         method='forward difference',
@@ -401,7 +438,7 @@ def test_get_dipole_gradient():
 
     gradient_central_nep = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='nep',
         method='central difference',
@@ -421,7 +458,7 @@ def test_get_dipole_gradient():
     # Test CPU implementation
     gradient_forward_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='c++',
         method='forward difference',
@@ -430,7 +467,7 @@ def test_get_dipole_gradient():
 
     gradient_central_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='c++',
         method='central difference',
@@ -447,15 +484,14 @@ def test_get_dipole_gradient():
     )
 
 
-def test_get_dipole_gradient_second_order():
+def test_get_dipole_gradient_second_order(nep3_dipole):
     """Compare second order central difference to first order"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
 
     gradient_first_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='python',
         method='central difference',
@@ -463,7 +499,7 @@ def test_get_dipole_gradient_second_order():
     )
     gradient_second_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='python',
         method='second order central difference',
@@ -479,7 +515,7 @@ def test_get_dipole_gradient_second_order():
 
     gradient_first_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='c++',
         method='central difference',
@@ -488,7 +524,7 @@ def test_get_dipole_gradient_second_order():
 
     gradient_second_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=1e-2,
         backend='c++',
         method='second order central difference',
@@ -507,9 +543,8 @@ def test_get_dipole_gradient_second_order():
     )
 
 
-def test_get_dipole_gradient_numeric():
+def test_get_dipole_gradient_numeric(nep3_dipole):
     """Compare gradient to manually computed, for a two atom system"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
     # Calculate expected dipole gradient
@@ -517,7 +552,7 @@ def test_get_dipole_gradient_numeric():
     # charge = 2.0
     # copy = structure.copy()
     # dipole = (
-    #     get_dipole(copy, potential_filename=nep3) + charge * copy.get_center_of_mass()
+    #     get_dipole(copy, model_filename=nep3_dipole) + charge * copy.get_center_of_mass()
     # )
 
     # displacement = 0.01
@@ -525,7 +560,7 @@ def test_get_dipole_gradient_numeric():
     # positions[0, 0] += displacement  # move in x direction
     # copy.set_positions(positions)
     # dipole_forward = (
-    #     get_dipole(copy, potential_filename=nep3) + charge * copy.get_center_of_mass()
+    #     get_dipole(copy, model_filename=nep3_dipole) + charge * copy.get_center_of_mass()
     # )
 
     # expected = (dipole_forward - dipole) / displacement
@@ -533,7 +568,7 @@ def test_get_dipole_gradient_numeric():
     expected = [733.95084217, 4.56472784, 16.75684465]
     gradient_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -544,7 +579,7 @@ def test_get_dipole_gradient_numeric():
 
     gradient_nep = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='nep',
         method='forward difference',
@@ -556,7 +591,7 @@ def test_get_dipole_gradient_numeric():
 
     gradient_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='c++',
         method='forward difference',
@@ -566,25 +601,24 @@ def test_get_dipole_gradient_numeric():
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_numeric_without_correction():
+def test_get_dipole_gradient_numeric_without_correction(nep3_dipole):
     """Compare gradient to manually computed, for a two atom system"""
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
     # Calculate expected dipole gradient
     # copy = structure.copy()
-    # dipole = get_dipole(copy, potential_filename=nep3)
+    # dipole = get_dipole(copy, model_filename=nep3_dipole)
     # displacement = 0.01
     # positions = copy.get_positions()
     # positions[0, 0] += displacement  # move in x direction
     # copy.set_positions(positions)
-    # dipole_forward = get_dipole(copy, potential_filename=nep3)
+    # dipole_forward = get_dipole(copy, model_filename=nep3_dipole)
     # expected = (dipole_forward - dipole) / displacement
     # print(expected)
     expected = [733.14383155, 4.56472784, 16.75684465]
     gradient_python = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -595,7 +629,7 @@ def test_get_dipole_gradient_numeric_without_correction():
 
     gradient_nep = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='nep',
         method='forward difference',
@@ -607,7 +641,7 @@ def test_get_dipole_gradient_numeric_without_correction():
 
     gradient_cpp = get_dipole_gradient(
         structure,
-        potential_filename=nep3,
+        model_filename=nep3_dipole,
         displacement=0.01,
         backend='c++',
         method='forward difference',
@@ -617,19 +651,18 @@ def test_get_dipole_gradient_numeric_without_correction():
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_nep_too_small_displacement():
+def test_get_dipole_gradient_nep_too_small_displacement(nep3_dipole):
     """
     NEP implementation seems susceptible to small displacements,
     probably because of rounding errors.
     """
-    nep3 = 'tests/nep_models/nep4_dipole_Christian.txt'
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
 
     with pytest.warns(UserWarning) as record:
         gradient_nep = get_dipole_gradient(
             structure,
-            potential_filename=nep3,
+            model_filename=nep3_dipole,
             displacement=1e-6,
             backend='nep',
             method='forward difference',
@@ -642,12 +675,38 @@ def test_get_dipole_gradient_nep_too_small_displacement():
     assert gradient_nep.shape == (N, 3, 3)
 
 
+def test_get_dipole_gradient_invalid_potential(PbTe):
+    """Tries to get dipole gradient with a non-dipole potential"""
+    with pytest.raises(ValueError) as e:
+        get_dipole_gradient(
+            PbTe,
+            model_filename='tests/nep_models/nep4_PbTe.txt',
+            displacement=0.01,
+            method='lmao',
+            backend='c#',
+        )
+    assert 'A NEP model trained for predicting dipoles must be used.' in str(e)
+
+
+def test_get_dipole_gradient_no_potential(PbTe):
+    """Tries to get dipole gradient without a potential"""
+    with pytest.raises(ValueError) as e:
+        get_dipole_gradient(
+            PbTe,
+            model_filename=None,
+            displacement=0.01,
+            method='lmao',
+            backend='c#',
+        )
+    assert 'Model must be defined!' in str(e)
+
+
 def test_get_dipole_gradient_invalid_backend(PbTe):
     """Tries to get dipole gradient whilst specifying an invalid backend"""
     with pytest.raises(ValueError) as e:
         get_dipole_gradient(
             PbTe,
-            potential_filename='hmm.txt',
+            model_filename='tests/nep_models/nep4_dipole_Christian.txt',
             displacement=0.01,
             method='lmao',
             backend='c#',
@@ -655,36 +714,42 @@ def test_get_dipole_gradient_invalid_backend(PbTe):
     assert 'Invalid backend c#' in str(e)
 
 
-def test_get_dipole_gradient_invalid_method(PbTe):
+@pytest.mark.parametrize('backend', ['nep', 'python', 'c++'])
+def test_get_dipole_gradient_invalid_method(PbTe, backend):
     """Tries to get dipole gradient whilst specifying an invalid method"""
+    print(backend)
     with pytest.raises(ValueError) as e:
         get_dipole_gradient(
             PbTe,
-            potential_filename='hmm.txt',
+            model_filename='tests/nep_models/nep4_dipole_Christian.txt',
             displacement=0.01,
             method='lmao',
-            backend='python',
+            backend=backend,
         )
     assert 'Invalid method lmao for calculating gradient' in str(e)
 
 
-def test_get_dipole_gradient_invalid_displacement(PbTe):
+@pytest.mark.parametrize('backend', ['nep', 'python', 'c++'])
+def test_get_dipole_gradient_invalid_displacement(backend, PbTe):
     """Tries to get dipole gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
         get_dipole_gradient(
-            PbTe, potential_filename='hmm.txt', displacement=0, backend='python'
+            PbTe,
+            model_filename='tests/nep_models/nep4_dipole_Christian.txt',
+            displacement=0,
+            backend=backend,
         )
-    assert 'displacement must be > 0 Å' in str(e)
+    assert 'Displacement must be > 0 Å' in str(e)
 
 
-def latent_space_reference(structure: Atoms, potential_filename: str) -> np.ndarray:
+def latent_space_reference(structure: Atoms, model_filename: str) -> np.ndarray:
     """Reference function for computing the latent space representation of a structure"""
-    potential = read_potential(potential_filename)
+    potential = read_model(model_filename)
     # Network parameters
     w0 = potential.ann_parameters['all_species']['w0']
     b0 = potential.ann_parameters['all_species']['b0']
     w1 = potential.ann_parameters['all_species']['w1']
-    d = get_descriptors(structure, potential_filename=potential_filename)
+    d = get_descriptors(structure, model_filename=model_filename)
     z0 = w0 @ d.T
     a0 = np.tanh(z0 - b0)
     z1 = a0.T * w1
@@ -692,11 +757,38 @@ def latent_space_reference(structure: Atoms, potential_filename: str) -> np.ndar
     return z1
 
 
+# --- get_polarizability ---
+def test_get_polarizability_NEP3(nep3_pol):
+    """Case: NEP3 model supplied. Compares results to output from DFT."""
+    structure = read('tests/example_files/polarizability/test.xyz')
+
+    pol = get_polarizability(structure, model_filename=nep3_pol)
+    dft_pol = structure.info['pol'].reshape(3, 3)
+    delta = pol - dft_pol
+
+    assert pol.shape == (3, 3)
+    assert np.allclose(delta.mean(), 0.0323862, atol=1e-12, rtol=1e-5)
+
+
+def test_get_polarizability_no_potential(PbTe):
+    """Tries to get dipole without specifying potential"""
+    with pytest.raises(ValueError) as e:
+        get_polarizability(PbTe)
+    assert 'Model must be defined!' in str(e)
+
+
+def test_get_polarizability_invalid_potential(PbTe):
+    """Tries to get polarizability with a non-dipole potential"""
+    with pytest.raises(ValueError) as e:
+        get_polarizability(PbTe, model_filename='tests/nep_models/nep4_PbTe.txt')
+    assert 'A NEP model trained for predicting polarizability must be used.' in str(e)
+
+
 # --- get_latent_space ---
 def test_get_latent_space_NEP3(PbTe):
     """Case: NEP3 model supplied. Returns a latent space with expected shape."""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    latent = get_latent_space(PbTe, potential_filename=nep3)
+    latent = get_latent_space(PbTe, model_filename=nep3)
     reference_latent = latent_space_reference(PbTe, nep3)
     assert latent.shape == (2, 30)
     assert np.allclose(latent, reference_latent)
@@ -706,4 +798,4 @@ def test_get_latent_space_no_potential(PbTe):
     """Tries to get latent space without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_latent_space(PbTe)
-    assert 'Potential must be defined!' in str(e)
+    assert 'Model must be defined!' in str(e)

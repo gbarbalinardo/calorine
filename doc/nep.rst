@@ -7,5 +7,5 @@ NEP interface
 .. automodule:: calorine.nep
    :members:
 
-.. autoclass:: calorine.nep.potential.Potential
+.. autoclass:: calorine.nep.model.Model
    :members:
