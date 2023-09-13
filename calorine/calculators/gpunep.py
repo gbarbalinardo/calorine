@@ -23,8 +23,8 @@ class GPUNEP(FileIOCalculator):
 
     Parameters
     ----------
-    potential_filename : str
-        Path to nep.txt potential
+    model_filename : str
+        Path to nep.txt model
     directory : str
         Directory to run GPUMD in. If None, a temporary directory
         will be created and removed once the calculations are finished.
@@ -68,7 +68,7 @@ class GPUNEP(FileIOCalculator):
                                ('run', 1)]
 
     def __init__(self,
-                 potential_filename: str,
+                 model_filename: str,
                  directory: str = None,
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
@@ -83,7 +83,7 @@ class GPUNEP(FileIOCalculator):
             command += ' > stdout'
         self.command = command
 
-        self.potential_filename = potential_filename
+        self.model_filename = model_filename
 
         # Determine directory to run in
         self._use_temporary_directory = directory is None
@@ -92,19 +92,19 @@ class GPUNEP(FileIOCalculator):
             self._make_new_tmp_directory()
         else:
             self._potential_path = os.path.relpath(
-                os.path.abspath(self.potential_filename), self._directory)
+                os.path.abspath(self.model_filename), self._directory)
 
         FileIOCalculator.__init__(self, directory=self._directory, label=label,
                                   atoms=atoms)
 
-        # If the potential file is missing we should abort immediately
+        # If the model file is missing we should abort immediately
         # such that we can provide a more clear error message
         # (otherwise the code would fail without telling what is wrong).
-        if not os.path.exists(potential_filename):
-            raise FileNotFoundError(f'{potential_filename} does not exist.')
+        if not os.path.exists(model_filename):
+            raise FileNotFoundError(f'{model_filename} does not exist.')
 
         # Read species from nep.txt
-        with open(potential_filename, 'r') as f:
+        with open(model_filename, 'r') as f:
             for line in f:
                 if 'nep' in line:
                     self.species = line.split()[2:]
@@ -287,7 +287,7 @@ class GPUNEP(FileIOCalculator):
         if self._directory is None or \
            (os.path.isdir(self._directory) and len(os.listdir(self._directory)) > 0):
             self._directory = tempfile.mkdtemp()
-        self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
+        self._potential_path = os.path.relpath(os.path.abspath(self.model_filename),
                                                self._directory)
 
     def set_atoms(self, atoms):
@@ -306,5 +306,5 @@ class GPUNEP(FileIOCalculator):
         """
         self._directory = directory
         self._use_temporary_directory = False
-        self._potential_path = os.path.relpath(os.path.abspath(self.potential_filename),
+        self._potential_path = os.path.relpath(os.path.abspath(self.model_filename),
                                                self._directory)

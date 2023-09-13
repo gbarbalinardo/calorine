@@ -63,7 +63,7 @@ def PbTe() -> Atoms:
     return structure
 
 
-def runfile_matches_parameters(fname, parameters, potential_filename):
+def runfile_matches_parameters(fname, parameters, model_filename):
     """Checks whether content of runfile matches parameters list."""
     with open(fname, 'r') as f:
         for line in f:
@@ -71,7 +71,7 @@ def runfile_matches_parameters(fname, parameters, potential_filename):
             found_match = False
             for param in parameters:
                 if row[0] == 'potential':
-                    if potential_filename not in line:
+                    if model_filename not in line:
                         return False
                     found_match = True
                 elif row[0] == param[0]:
@@ -112,7 +112,7 @@ def test_init(fname, species):
     calc = GPUNEP(fname)
     assert isinstance(calc, GPUNEP)
     assert calc.command == 'gpumd > /dev/null'
-    assert calc.potential_filename == fname
+    assert calc.model_filename == fname
     assert calc._use_temporary_directory
     assert tuple(calc.species) == species
 
@@ -135,7 +135,7 @@ def test_init_with_custom_settings(fname, directory, label, command):
         assert calc.command == command
     else:
         assert calc.command == command + ' > stdout'
-    assert calc.potential_filename == fname
+    assert calc.model_filename == fname
     assert not calc._use_temporary_directory
 
 
@@ -162,7 +162,7 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
         # Check that run file was properly written
         assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
                                           custom_parameters,
-                                          calculator.potential_filename)
+                                          calculator.model_filename)
     else:
         assert not os.path.exists(calculator.directory)
 
@@ -179,7 +179,7 @@ def test_run_custom_md_only_prepare(PbTe, calculator, custom_parameters):
     # Check that run file was properly written
     assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
                                       custom_parameters,
-                                      calculator.potential_filename)
+                                      calculator.model_filename)
 
 
 @pytest.mark.parametrize('calculator',
@@ -235,7 +235,7 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
     # Check that content of run.in is proper single point calculation parameters
     assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
                                       single_point_parameters,
-                                      calculator.potential_filename)
+                                      calculator.model_filename)
 
 
 @pytest.mark.parametrize('calculator',
@@ -248,7 +248,7 @@ def test_write_runfile(calculator, custom_parameters):
     calculator._write_runfile(custom_parameters)
     assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
                                       custom_parameters,
-                                      calculator.potential_filename)
+                                      calculator.model_filename)
 
 
 @pytest.mark.parametrize('calculator',

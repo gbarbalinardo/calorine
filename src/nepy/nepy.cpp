@@ -11,15 +11,15 @@
 using namespace std;
 namespace py = pybind11;
 
-NEPY::NEPY(const std::string &potential_filename, int N_atoms,
+NEPY::NEPY(const std::string &model_filename, int N_atoms,
            std::vector<double> cell, std::vector<std::string> atom_symbols,
            std::vector<double> positions, std::vector<double> masses)
-    : nep(potential_filename), potential_filename(potential_filename) {
+    : nep(model_filename), model_filename(model_filename) {
   /**
    @brief Wrapper class for NEP3 in nep.cpp.
    @details This class wraps the setup functionality of the NEP3 class in
    nep.cpp.
-   @param potential_filename   Path to the NEP model (/path/nep.txt).
+   @param model_filename   Path to the NEP model (/path/nep.txt).
    @param N_atoms              The number of atoms in the structure.
    @param cell                 The cell vectors for the structure.
    @param atom_symbols         The atomic symbol for each atom in the structure.
@@ -33,14 +33,14 @@ NEPY::NEPY(const std::string &potential_filename, int N_atoms,
   atom.type.resize(atom.N);
 
   std::vector<std::string> model_atom_symbols =
-      _getAtomSymbols(potential_filename); // load atom symbols used in model
+      _getAtomSymbols(model_filename); // load atom symbols used in model
   _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
 }
 
 std::vector<double> NEPY::getDescriptors() {
   /**
    @brief Get NEP descriptors.
-   @details Calculates NEP descriptors for a given structure and NEP potential.
+   @details Calculates NEP descriptors for a given structure and NEP model.
   */
   std::vector<double> descriptor(atom.N * nep.annmb.dim);
   nep.find_descriptor(atom.type, atom.cell, atom.position, descriptor);
@@ -315,12 +315,25 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
   return dipole_gradient;
 }
 
+std::vector<double> NEPY::getPolarizability() {
+
+  /**
+   @brief Get polarizability.
+   @details Calculates the polarizability (a 2-tensor, represented as vector of
+   length 9) for the whole box.
+   Output order is pxx pxy pxz pyx pyy pyz pzx pzy pzz.
+  */
+  std::vector<double> polarizability(6);
+  nep.find_polarizability(atom.type, atom.cell, atom.position, polarizability);
+  return polarizability;
+}
+
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>
 NEPY::getPotentialForcesAndVirials() {
   /**
    @brief Calculate potential, forces and virials.
    @details Calculates potential energy, forces and virials for a given
-   structure and NEP potential.
+   structure and NEP model.
   */
   std::vector<double> potential(atom.N);
   std::vector<double> force(atom.N * 3);
@@ -329,14 +342,14 @@ NEPY::getPotentialForcesAndVirials() {
   return std::make_tuple(potential, force, virial);
 }
 
-std::vector<std::string> NEPY::_getAtomSymbols(std::string potential_filename) {
+std::vector<std::string> NEPY::_getAtomSymbols(std::string model_filename) {
   /**
    @brief Fetches atomic symbols
    @details This function fetches the atomic symbols from the header of a NEP
    model. These are later used to ensure consistent indices for the atom types.
-   @param potential_filename Path to the NEP model (/path/nep.txt).
+   @param model_filename Path to the NEP model (/path/nep.txt).
    */
-  std::ifstream input_potential(potential_filename);
+  std::ifstream input_potential(model_filename);
   if (!input_potential.is_open()) {
     std::cout << "Error: cannot open nep.txt.\n";
     exit(1);
@@ -366,7 +379,7 @@ void NEPY::_convertAtomTypeNEPIndex(int N,
   */
   for (int n = 0; n < N; n++) {
     // Convert atom type to index for consistency with nep.txt
-    // (potential_filename)
+    // (model_filename)
     std::string atom_symbol = atom_symbols[n];
     bool is_allowed_element = false;
     for (int t = 0; (unsigned)t < model_atom_symbols.size(); ++t) {
@@ -377,7 +390,7 @@ void NEPY::_convertAtomTypeNEPIndex(int N,
     }
     if (!is_allowed_element) {
       std::cout << "Error: Atom type " << atom_symbols[n]
-                << " not used in the given NEP potential.\n";
+                << " not used in the given NEP model.\n";
       exit(1);
     }
   }
@@ -425,7 +438,7 @@ void NEPY::setSymbols(std::vector<std::string> atom_symbols) {
    @param atom_symbols        List of symbols.
   */
   std::vector<std::string> model_atom_symbols =
-      _getAtomSymbols(potential_filename); // load atom symbols used in model
+      _getAtomSymbols(model_filename); // load atom symbols used in model
   _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
 }
 
@@ -435,7 +448,7 @@ PYBIND11_MODULE(_nepy, m) {
       .def(py::init<const std::string &, int, std::vector<double>,
                     std::vector<std::string>, std::vector<double>,
                     std::vector<double>>(),
-           py::arg("potential_filename"), py::arg("N_atoms"), py::arg("cell"),
+           py::arg("model_filename"), py::arg("N_atoms"), py::arg("cell"),
            py::arg("atom_symbols"), py::arg("positions"), py::arg("masses"),
            py::call_guard<py::scoped_ostream_redirect,
                           py::scoped_estream_redirect>())
@@ -449,6 +462,7 @@ PYBIND11_MODULE(_nepy, m) {
       .def("get_dipole", &NEPY::getDipole, "Get dipole")
       .def("get_dipole_gradient", &NEPY::getDipoleGradient, "Get dipole",
            py::arg("displacement"), py::arg("method"), py::arg("charge"))
+      .def("get_polarizability", &NEPY::getPolarizability, "Get polarizability")
       .def("get_latent_space", &NEPY::getLatentSpace, "Get latent space")
       .def("get_potential_forces_and_virials",
            &NEPY::getPotentialForcesAndVirials,
