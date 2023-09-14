@@ -3,6 +3,7 @@ import pytest
 from ase import Atoms
 from ase.io import read
 
+from calorine.nep.model import read_model
 from calorine.nep.nep import (
     _clean_tmp_dir,
     _predict_dipole_batch,
@@ -14,7 +15,6 @@ from calorine.nep.nep import (
     get_polarizability,
     get_potential_forces_and_virials,
 )
-from calorine.nep.model import read_model
 
 
 @pytest.fixture
@@ -335,12 +335,19 @@ def test_get_potential_forces_and_virials_invalid_potential(PbTe):
 
 
 def test_get_potential_forces_and_virials_malformed_potential(tmp_path, PbTe):
-    """Tries to get potential with a malformed potential"""
+    """Tries to get potential energy with a malformed potential"""
     p = tmp_path / 'nep.txt'
-    p.write_text('npe3_lmao\n')
+    p.write_text((
+        'npe3_lmao\n'
+        'cutoff 8 4\n'
+        'n_max 4 4\n'
+        'l_max 4 2\n'
+        'ANN 30 0\n'
+        ' 1.0'
+    ))
     with pytest.raises(ValueError) as e:
         get_potential_forces_and_virials(PbTe, model_filename=str(p))
-    assert 'Model file is malformed. First row does not specify model type.' in str(
+    assert 'Unknown field: npe3_lmao' in str(
         e
     )
 

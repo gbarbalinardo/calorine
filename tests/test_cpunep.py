@@ -1,4 +1,5 @@
 import contextlib
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -397,11 +398,20 @@ def test_reset_calculator_on_atoms_change(PbTe):
     )
 
 
+def test_get_potential_posix_path(PbTe):
+    """Should properly cast posix path to str"""
+    nep3 = Path('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt')
+    calc = CPUNEP(nep3)
+    PbTe.calc = calc
+    energy = PbTe.get_potential_energy()
+    assert np.isclose(energy, -4.909041589570421, atol=1e-12, rtol=1e-6)
+
+
 def test_get_potential_and_forces_no_cell():
     """Should raise error if no cell is supplied"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
     calc = CPUNEP(nep3)
-    atoms = Atoms('C', positions=[(0, 0, 0)])
+    atoms = Atoms('Pb', positions=[(0, 0, 0)])
     atoms.calc = calc
     with pytest.raises(ValueError) as e:
         atoms.get_potential_energy()
@@ -687,3 +697,42 @@ def test_get_dipole_gradient_invalid_potential(NEP3CPUNEP, PbTe):
         NEP3CPUNEP.atoms = PbTe
         NEP3CPUNEP.get_dipole_gradient()
     assert 'Dipole gradients are only defined for dipole NEP models.' in str(e)
+
+
+# --- meta data ---
+@pytest.mark.parametrize(
+    'nep_file,version,species',
+    [
+        ('./tests/nep_models/C_NEP2_dummy.txt', 2, ['C']),
+        ('./tests/nep_models/nep3_v3.2_PbTe_Fan22.txt', 3, ['Pb', 'Te']),
+        ('./tests/nep_models/nep4_dipole_Christian.txt', 4, ['F', 'Si', 'C', 'H']),
+    ],
+)
+def test_model_type_version_and_species(nep_file, version, species):
+    """Check that CPUNEP has correct attributes set."""
+    calc = CPUNEP(nep_file)
+    assert calc.nep_version == version
+    assert set(calc.supported_species) == set(species)
+
+
+@pytest.mark.parametrize(
+    'nep_file,atoms,raises',
+    [
+        ('./tests/nep_models/C_NEP2_dummy.txt', 'PbTe', True),
+        ('./tests/nep_models/nep3_v3.2_PbTe_Fan22.txt', 'C', True),
+        ('./tests/nep_models/C_NEP2_dummy.txt', 'CO', True),
+        ('./tests/nep_models/CO_NEP2_dummy.txt', 'C', False),
+    ],
+)
+def test_CPUNEP_invalid_species(request, nep_file, atoms, raises):
+    """Check that CPUNEP throws an error if atoms contains unsupported species."""
+    atoms = request.getfixturevalue(atoms)
+    calc = CPUNEP(nep_file)
+    if raises:
+        with pytest.raises(ValueError) as e:
+            atoms.calc = calc
+        assert 'Structure contains species that are not supported by the NEP model.' in str(e)
+    else:
+        atoms.calc = calc
+        species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
+        assert species_in_atoms_object.issubset(calc.supported_species)

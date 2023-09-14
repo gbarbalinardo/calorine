@@ -821,7 +821,7 @@ def test_read_structures_malformed_file(tmp_path):
     p.write_text('1 2 3')  # should have 2, 6 or 12 columns
     with pytest.raises(ValueError) as e:
         read_structures(tmp_path)
-    assert f'Malformed file {str(p)}' in str(e)
+    assert f'Malformed file: {str(p)}' in str(e)
 
 
 def test_read_structures_missing_direcotry():

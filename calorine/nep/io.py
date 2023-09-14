@@ -37,7 +37,7 @@ def read_loss(filename: str) -> DataFrame:
         tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
     else:
         raise ValueError(
-            f'Input file contains {len(data[0])} data columns.' f' Expected 6 or 10 columns.'
+            f'Input file contains {len(data[0])} data columns. Expected 6 or 10 columns.'
         )
     generations = range(100, len(data) * 100 + 1, 100)
     df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
@@ -329,7 +329,7 @@ def _read_data_file(dirname: str, fname: str):
             predicted.append(float(flds[0]))
             target.append(float(flds[1]))
         else:
-            raise ValueError(f'Malformed file {path}')
+            raise ValueError(f'Malformed file: {path}')
     return target, predicted
 
 
