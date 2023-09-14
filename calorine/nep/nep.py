@@ -9,7 +9,7 @@ import numpy as np
 from ase import Atoms
 
 import _nepy
-from calorine.nep.model import get_model_type
+from calorine.nep.model import _get_nep_contents
 
 
 def _create_dummy_nep2(model_filename: str, symbols: List[str]) -> None:
@@ -187,10 +187,10 @@ def get_descriptors(
     structure
         Input structure
     model_filename
-        Path to NEP model. Defaults to None.
+        Path to NEP model in ``nep.txt`` format. Defaults to ``None``.
     debug
         Flag to toggle debug mode. Makes the generated dummy NEP2 model available
-        in a local tmp directory, as well as prints GPUMD output. Defaults to False.
+        in a local tmp directory, as well as prints GPUMD output. Defaults to ``False``.
 
     Returns
     -------
@@ -279,7 +279,7 @@ def get_potential_forces_and_virials(
     if model_filename is None:
         raise ValueError('Model must be defined!')
 
-    model_type = get_model_type(model_filename)
+    model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'potential':
         raise ValueError(
             'A NEP model trained for predicting energies and forces must be used.'
@@ -305,7 +305,7 @@ def get_polarizability(
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the polarizability tensor for a given structure. A NEP model defined
-    by a `nep.txt` file needs to be provided. The model must be trained to predict the
+    by a ``nep.txt`` file needs to be provided. The model must be trained to predict the
     polarizability.
 
     Parameters
@@ -313,18 +313,18 @@ def get_polarizability(
     structure
         Input structure
     model_filename
-        Path to NEP model. Defaults to None.
+        Path to NEP model in ``nep.txt`` format. Defaults to ``None``.
     debug
         Flag to toggle debug mode. Prints GPUMD output. Defaults to ``False``.
 
     Returns
     -------
-    polarizability with shape `(3, 3)`
+    polarizability with shape ``(3, 3)``
     """
     if model_filename is None:
         raise ValueError('Model must be defined!')
 
-    model_type = get_model_type(model_filename)
+    model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'polarizability':
         raise ValueError(
             'A NEP model trained for predicting polarizability must be used.'
@@ -337,8 +337,8 @@ def get_polarizability(
     nepy = _setup_nepy(
         model_filename, natoms, cell, symbols, positions, masses, debug
     )
-    # Components are almost in Voigt order
-    pol = nepy.get_polarizability()  # Order: xx yy zz xy yz zx
+    # Components are in order xx yy zz xy yz zx.
+    pol = nepy.get_polarizability()
     polarizability = np.array([
         [pol[0], pol[3], pol[5]],
         [pol[3], pol[1], pol[4]],
@@ -354,25 +354,25 @@ def get_dipole(
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the dipole for a given structure. A NEP model defined by a
-    `nep.txt` file needs to be provided.
+    ``nep.txt`` file needs to be provided.
 
     Parameters
     ----------
     structure
         Input structure
     model_filename
-        Path to NEP model. Defaults to None.
+        Path to NEP model in ``nep.txt`` format. Defaults to ``None``.
     debug
-        Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+        Flag to toggle debug mode. Prints GPUMD output. Defaults to ``False``.
 
     Returns
     -------
-    dipole with shape `(3,)`
+    dipole with shape ``(3,)``
     """
     if model_filename is None:
         raise ValueError('Model must be defined!')
 
-    model_type = get_model_type(model_filename)
+    model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'dipole':
         raise ValueError('A NEP model trained for predicting dipoles must be used.')
 
@@ -406,34 +406,35 @@ def get_dipole_gradient(
     structure
         Input structure
     model_filename
-        Path to NEP model. Defaults to None.
+        Path to NEP model in ``nep.txt`` format. Defaults to ``None``.
     backend
         Backend to use for computing dipole gradient with finite differences.
-        One of 'c++' (CPU), 'python' (CPU) and 'nep' (GPU).
-        Defaults to 'c++'.
+        One of ``'c++'`` (CPU), ``'python'`` (CPU) and ``'nep'`` (GPU).
+        Defaults to ``'c++'``.
     method
         Method for computing gradient with finite differences.
         One of 'forward difference' and 'central difference'.
         Defaults to 'central difference'
     displacement
-        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+        Displacement in Å to use for finite differences. Defaults to ``0.01``.
     charge
         System charge in units of the elemental charge.
         Used for correcting the dipoles before computing the gradient.
-        Defaults to 1.0.
+        Defaults to ``1.0``.
     nep_command
-        Command for running the NEP executable. Defaults to `nep`.
+        Command for running the NEP executable. Defaults to ``'nep'``.
     debug
-        Flag to toggle debug mode. Prints GPUMD output (if applicable). Defaults to False.
+        Flag to toggle debug mode. Prints GPUMD output (if applicable). Defaults to ``False``.
 
 
     Returns
-    ------- dipole gradient with shape `(N, 3, 3)`
+    -------
+        dipole gradient with shape ``(N, 3, 3)``
     """
     if model_filename is None:
         raise ValueError('Model must be defined!')
 
-    model_type = get_model_type(model_filename)
+    model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'dipole':
         raise ValueError('A NEP model trained for predicting dipoles must be used.')
 
@@ -485,21 +486,21 @@ def _dipole_gradient_cpp(
     structure
         Input structure
     model_filename
-        Path to NEP model.
+        Path to NEP model in ``nep.txt`` format.
     method
         Method for computing gradient with finite differences.
-        One of 'forward difference' and 'central difference'.
-        Defaults to 'central difference'
+        One of ``'forward difference'`` and ``'central difference'``.
+        Defaults to ``'central difference'``
     displacement
-        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+        Displacement in Å to use for finite differences. Defaults to ``0.01``.
     charge
         System charge in units of the elemental charge.
         Used for correcting the dipoles before computing the gradient.
-        Defaults to 1.0.
-
+        Defaults to ``1.0``.
 
     Returns
-    ------- dipole gradient with shape `(N, 3, 3)`
+    -------
+        dipole gradient with shape ``(N, 3, 3)``
     """
     if displacement <= 0:
         raise ValueError('Displacement must be > 0 Å')
@@ -539,20 +540,21 @@ def _dipole_gradient_python(
     structure
         Input structure
     model_filename
-        Path to NEP model.
+        Path to NEP model in ``nep.txt`` format.
     method
         Method for computing gradient with finite differences.
-        One of 'forward difference' and 'central difference'.
-        Defaults to 'central difference'
+        One of ``'forward difference'`` and ``'central difference'``.
+        Defaults to ``'central difference'``
     displacement
-        Displacement in Å to use for finite differences. Defaults to 0.01 Å.
+        Displacement in Å to use for finite differences. Defaults to ``0.01``.
     charge
         System charge in units of the elemental charge.
         Used for correcting the dipoles before computing the gradient.
-        Defaults to 1.0.
+        Defaults to ``1.0``.
 
     Returns
-    ------- dipole gradient with shape `(N, 3, 3)`
+    -------
+        dipole gradient with shape ``(N, 3, 3)``
     """
     if displacement <= 0:
         raise ValueError('Displacement must be > 0 Å')
@@ -666,11 +668,11 @@ def _dipole_gradient_nep(
     structure
         Input structure
     model_filename
-        Path to NEP model.
+        Path to NEP model in ``nep.txt`` format.
     method
         Method for computing gradient with finite differences.
-        One of 'forward difference' and 'central difference'.
-        Defaults to 'central difference'
+        One of ``'forward difference'`` and ``'central difference'``.
+        Defaults to ``'central difference'``
     displacement
         Displacement in Å to use for finite differences. Defaults to 0.01 Å.
         Note that results are possibly unreliable for displacemen < 0.01,
@@ -680,11 +682,12 @@ def _dipole_gradient_nep(
         Used for correcting the dipoles before computing the gradient.
         Defaults to 1.0.
     nep_command
-        Command for running the NEP executable. Defaults to `nep`.
+        Command for running the NEP executable. Defaults to ``'nep'``.
 
 
     Returns
-    ------- dipole gradient with shape `(N, 3, 3)`
+    -------
+        dipole gradient with shape ``(N, 3, 3)``
     """
     if displacement <= 0:
         raise ValueError('Displacement must be > 0 Å')
@@ -808,9 +811,9 @@ def _predict_dipole_batch(
     structure
         Input structures
     model_filename
-        Path to NEP model.
+        Path to NEP model in ``nep.txt`` format.
     nep_command
-        Command for running the NEP executable. Defaults to `nep`.
+        Command for running the NEP executable. Defaults to ``'nep'``.
 
 
     Returns

@@ -7,6 +7,7 @@ from .io import (
     write_nepfile,
     write_structures,
 )
+from .model import read_model
 from .nep import (
     get_descriptors,
     get_dipole,
@@ -15,7 +16,6 @@ from .nep import (
     get_polarizability,
     get_potential_forces_and_virials,
 )
-from .model import get_model_type, read_model
 from .training_factory import setup_training
 
 __all__ = [
@@ -30,7 +30,6 @@ __all__ = [
     'get_polarizability',
     'get_latent_space',
     'get_potential_forces_and_virials',
-    'get_model_type',
     'setup_training',
     'write_nepfile',
     'write_structures',

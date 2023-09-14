@@ -5,26 +5,75 @@ from typing import Dict, List, Tuple
 import numpy as np
 
 
-def get_model_type(filename: str) -> str:
-    """Parses a ``nep.txt`` file, and returns the type of NEP model.
-    Available types are ``potential``, ``dipole`` and ``polarizability``.
+def _get_model_type(first_row: List[str]) -> str:
+    """Parses a the first row of a ``nep.txt`` file,
+    and returns the type of NEP model. Available types
+    are ``potential``, ``dipole`` and ``polarizability``.
+
+    Parameters
+    ----------
+    first_row
+        first row of a NEP file, split by white space.
+    """
+    model_type = first_row[0]
+    if 'dipole' in model_type:
+        return 'dipole'
+    elif 'polarizability' in model_type:
+        return 'polarizability'
+    return 'potential'
+
+
+def _get_nep_contents(filename: str) -> Tuple[Dict, List]:
+    """Parses a ``nep.txt`` file, and returns a dict describing the header
+    and an unformatted list of all model parameters.
+    Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
 
     Parameters
     ----------
     filename
         input file name
     """
-    with open(filename, 'r') as f:
-        model_type = f.readline().split(' ')[0]
-    if 'nep' in model_type:
-        if 'dipole' in model_type:
-            return 'dipole'
-        elif 'polarizability' in model_type:
-            return 'polarizability'
-        return 'potential'
-    raise ValueError(
-        'Model file is malformed. First row does not specify model type.'
-    )
+    # parse file and split header and parameters
+    header = []
+    parameters = []
+    nheader = 5  # 5 rows for NEP2, 6-7 rows for NEP3 onwards
+    base_line = 3
+    with open(filename) as f:
+        for k, line in enumerate(f.readlines()):
+            flds = line.split()
+            assert len(flds) != 0, f'Empty line number {k}'
+            if k == 0 and 'zbl' in flds[0]:
+                base_line += 1
+                nheader += 1
+            if k == base_line and 'basis_size' in flds[0]:
+                # Introduced in nep.txt after GPUMD v3.2
+                nheader += 1
+            if k < nheader:
+                header.append(tuple(flds))
+            elif len(flds) == 1:
+                parameters.append(float(flds[0]))
+            else:
+                raise IOError(f'Failed to parse line {k} from {filename}')
+    # compile data from the header into a dict
+    data = {}
+    for flds in header:
+        if flds[0] in ['cutoff']:
+            data[flds[0]] = tuple(map(float, flds[1:]))
+        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
+            data[flds[0]] = tuple(map(int, flds[1:]))
+        elif flds[0].startswith('nep'):
+            version = flds[0].replace('nep', '').split('_')[0]
+            if version == '':
+                # Case for NEP2
+                version = 2
+            else:
+                version = int(version)
+            data['version'] = version
+            data['types'] = flds[2:]
+            data['model_type'] = _get_model_type(flds)
+        else:
+            raise ValueError(f'Unknown field: {flds[0]}')
+    return data, parameters
 
 
 @dataclass
@@ -166,7 +215,7 @@ class Model:
         return ''.join(s)
 
     def write(self, filename: str) -> None:
-        """Write NEP model to file in `nep.txt` format."""
+        """Write NEP model to file in ``nep.txt`` format."""
         with open(filename, 'w') as f:
             # header
             version_name = f'nep{self.version}'
@@ -191,7 +240,7 @@ class Model:
 
             # neural network weights
             keys = self.types if self.version == 4 else ['all_species']
-            suffixes = ['', '_pol'] if self.model_type == 'polarizability' else ['']
+            suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
             for suffix in suffixes:
                 for s in keys:
                     # Order: w0, b0, w1
@@ -233,7 +282,7 @@ class Model:
 
 
 def read_model(filename: str) -> Model:
-    """Parses a file in ``nep.txt`` format from GPUMD and returns the
+    """Parses a file in ``nep.txt`` format and returns the
     content in the form of a :class:`Model <calorine.nep.model.Model>`
     object.
 
@@ -242,37 +291,7 @@ def read_model(filename: str) -> Model:
     filename
         input file name
     """
-
-    # parse file and split header and parameters
-    header = []
-    parameters = []
-    nheader = 6
-    with open(filename) as f:
-        for k, line in enumerate(f.readlines()):
-            flds = line.split()
-            assert len(flds) != 0, f'Empty line number {k}'
-            if k == 0 and 'zbl' in flds[0]:
-                nheader += 1
-            if k < nheader:
-                header.append(tuple(flds))
-            elif len(flds) == 1:
-                parameters.append(float(flds[0]))
-            else:
-                raise IOError(f'Failed to parse line {k} from {filename}')
-
-    # compile data from the header into a dict
-    data = {}
-    for flds in header:
-        if flds[0] in ['cutoff']:
-            data[flds[0]] = tuple(map(float, flds[1:]))
-        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
-            data[flds[0]] = tuple(map(int, flds[1:]))
-        elif flds[0].startswith('nep'):
-            data['version'] = int(flds[0].replace('nep', '').split('_')[0])
-            data['types'] = flds[2:]
-        else:
-            raise ValueError(f'Unknown field: {flds[0]}')
-    data['model_type'] = get_model_type(filename)
+    data, parameters = _get_nep_contents(filename)
 
     # sanity checks
     for fld in ['cutoff', 'basis_size', 'n_max', 'l_max', 'ANN']:
@@ -344,8 +363,8 @@ def read_model(filename: str) -> Model:
             'Model is not labelled as a polarizability model, but the number of '
             'parameters matches a polarizability model.\n'
             'If this is a polarizability model trained with GPUMD <=v3.8, please '
-            'modify the header in the nep.txt file to say '
-            f'``nep{data["version"]}_polarizability``.\n'
+            'modify the header in the nep.txt file to read '
+            f'`nep{data["version"]}_polarizability`.\n'
         )
     assert data['n_parameters'] == len(parameters), (
         'Parsing of parameters inconsistent; please submit a bug report\n'
@@ -416,12 +435,12 @@ def read_model(filename: str) -> Model:
             if count == 0:
                 pars[s] = dict(w0=w0, b0=b0, w1=w1)
             else:
-                pars[s].update({'w0_pol': w0, 'b0_pol': b0, 'w1_pol': w1})
+                pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
             n1 += n_network_params
         if count == 0:
             pars['b1'] = data['ann_parameters'][n1]
         else:
-            pars['b1_pol'] = data['ann_parameters'][n1]
+            pars['b1_polar'] = data['ann_parameters'][n1]
 
     sum = 0
     for s in pars.keys():

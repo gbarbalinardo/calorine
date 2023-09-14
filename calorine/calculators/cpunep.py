@@ -11,7 +11,7 @@ from ase.calculators.calculator import Calculator, all_changes
 from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
-from calorine.nep import get_model_type
+from calorine.nep.model import _get_nep_contents
 
 
 class CPUNEP(Calculator):
@@ -21,7 +21,7 @@ class CPUNEP(Calculator):
     Parameters
     ----------
     model_filename : str
-        Path to nep.txt model
+        Path to file in ``nep.txt`` format with model parameters
     atoms : Atoms
         Atoms to attach the calculator to
     label : str
@@ -32,9 +32,9 @@ class CPUNEP(Calculator):
     Raises
     ------
     FileNotFoundError
-        Raises FileNotFoundError if `model_filename` does not point to a valid file.
+        Raises :class:`FileNotFoundError` if :attr:`model_filename` does not point to a valid file.
     ValueError
-        Raises ValueError atoms are not defined when trying to get energies and forces.
+        Raises :class:`ValueError` atoms are not defined when trying to get energies and forces.
     Example
     -------
 
@@ -63,10 +63,13 @@ class CPUNEP(Calculator):
 
         if not os.path.exists(model_filename):
             raise FileNotFoundError(f'{model_filename} does not exist.')
-        self.model_filename = model_filename
+        self.model_filename = str(model_filename)
 
         # Get model type from first row in nep.txt
-        self.model_type = get_model_type(model_filename)
+        header, _ = _get_nep_contents(self.model_filename)
+        self.model_type = header['model_type']
+        self.supported_species = set(header['types'])
+        self.nep_version = header['version']
 
         if self.model_type == 'dipole':
             # Only available for dipole models
@@ -139,6 +142,9 @@ class CPUNEP(Calculator):
         atoms : Atoms
             Atoms to attach the calculator to
         """
+        species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
+        if not species_in_atoms_object.issubset(self.supported_species):
+            raise ValueError('Structure contains species that are not supported by the NEP model.')
         self.atoms = atoms
         self.results = {}
         self.nepy = None
@@ -230,7 +236,7 @@ class CPUNEP(Calculator):
         structure
             Input structure
         model_filename
-            Path to NEP model. Defaults to None.
+            Path to NEP model. Defaults to ``None``.
         method
             Method for computing gradient with finite differences.
             One of 'forward difference' and 'central difference'.

@@ -170,6 +170,13 @@ def test_potential_read_and_write_polarizability_model(nep_file):
         new_data = get_polarizability(conf, tmp.name)
     assert np.allclose(new_data, ref_data)
 
+    # Check that polarizability parameters are accessible and have correct shape.
+    par = potential.ann_parameters['all_species']
+    assert np.all(par['w0'].shape == par['w0_polar'].shape)
+    assert np.all(par['w1'].shape == par['w1_polar'].shape)
+    assert isinstance(par['b0_polar'], np.ndarray)
+    assert isinstance(potential.ann_parameters['b1_polar'], float)
+
 
 @pytest.mark.parametrize('nep_file', ['tests/nep_models/nep4_dipole_Christian.txt'])
 def test_potential_read_and_write_dipole_model(nep_file):
@@ -294,4 +301,4 @@ def test_potential_read_and_write_old_polarizability_model():
     fname = './tests/nep_models/nep3_v3.8_BaZrO3_polarizability.txt'
     with pytest.raises(AssertionError) as e:
         read_model(fname)
-    assert '``nep3_polarizability``' in str(e)
+    assert '`nep3_polarizability`' in str(e)

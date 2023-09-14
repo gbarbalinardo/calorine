@@ -24,7 +24,7 @@ class GPUNEP(FileIOCalculator):
     Parameters
     ----------
     model_filename : str
-        Path to nep.txt model
+        Path to file in ``nep.txt`` format with model parameters
     directory : str
         Directory to run GPUMD in. If None, a temporary directory
         will be created and removed once the calculations are finished.
