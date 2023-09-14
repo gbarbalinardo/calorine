@@ -610,10 +610,11 @@ def test_read_structures_potential(tmpdir):
         )
 
 
-def test_read_structures_polarizability(tmpdir):
+@pytest.mark.parametrize('keyword', ['mode', 'model_type'])
+def test_read_structures_polarizability(tmpdir, keyword):
     """Read polarizability_*.out file"""
     p = tmpdir.join('nep.in')
-    p.write('mode 2\n')
+    p.write(f'{keyword} 2\n')
 
     polarizability = [
         full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(4)
