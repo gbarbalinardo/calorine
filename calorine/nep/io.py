@@ -134,7 +134,7 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
     for key, val in settings.items():
-        if key in ['version', 'neuron', 'generation', 'batch', 'population', 'mode']:
+        if key in ['version', 'neuron', 'generation', 'batch', 'population', 'mode', 'model_type']:
             settings[key] = int(val)
         elif key in [
             'lambda_1',
@@ -173,8 +173,8 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     if not exists(path):
         raise ValueError(f'Directory {path} does not exist')
     nep_info = read_nepfile(f'{path}/nep.in')
-    if 'mode' in nep_info:
-        ftype = nep_info['mode']
+    if 'mode' in nep_info or 'model_type' in nep_info:
+        ftype = nep_info.get('mode', nep_info.get('model_type'))
         if ftype == 2 or ftype == 1:
             return _read_structures_polarizability(dirname, ftype)
     return _read_structures_potential(dirname)
