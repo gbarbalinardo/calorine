@@ -10,6 +10,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    :caption: Main
 
    installation
+   credits
 
 .. toctree::
    :maxdepth: 2
