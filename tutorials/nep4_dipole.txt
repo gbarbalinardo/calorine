@@ -1,4 +1,4 @@
-nep4 4 Si F C H 
+nep4_dipole 4 Si F C H 
 cutoff 8 6 26 26
 n_max 15 8
 basis_size 8 8

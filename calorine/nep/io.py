@@ -337,7 +337,7 @@ def get_parity_data(
     structures: List[Atoms],
     property: str,
     selection: List[str] = None,
-    flatten: bool = False,
+    flatten: bool = True,
 ) -> DataFrame:
     """Returns the predicted and target energies, forces, virials or stresses
     from a list of structures in a format suitable for generating parity plots.

@@ -269,7 +269,7 @@ def test_write_structure_with_zero_cell_volume(tmpdir):
 @pytest.mark.parametrize('property', ['energy', 'force', 'virial', 'stress'])
 def test_get_parity_data(property, TenPbTeWithInfo):
     """Extracts parity data from a list of structures"""
-    df = get_parity_data(structures=TenPbTeWithInfo, property=property)
+    df = get_parity_data(structures=TenPbTeWithInfo, property=property, flatten=False)
     assert np.all(df.columns == ['predicted', 'target'])
     assert len(df['target']) == 10
     assert len(df['target']) == len(df['predicted'])
@@ -284,7 +284,7 @@ def test_get_parity_data(property, TenPbTeWithInfo):
 def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, selecting properties on the diagonal."""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -313,7 +313,7 @@ def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selectio
 def test_get_parity_data_off_diagonal_components(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, selecting properties on the off-diagonal."""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -336,7 +336,7 @@ def test_get_parity_data_polarizability_components(
 ):
     """Extracts parity data from a list of structures, selecting properties on the diagonal."""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -357,7 +357,7 @@ def test_get_parity_data_polarizability_components(
 def test_get_parity_data_dipole_components(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, selecting properties on the diagonal."""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -378,7 +378,7 @@ def test_get_parity_data_dipole_components(TenPbTeWithInfo, property, selection)
 def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, calculating the absolute value"""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -406,7 +406,7 @@ def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
 def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, calculating the pressure"""
     df = get_parity_data(
-        structures=TenPbTeWithInfo, property=property, selection=selection
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
         assert len(df['target'][i]) == len(selection)
@@ -435,7 +435,7 @@ def test_get_parity_data_invalid_selection(
     """Tries to extract parity data from structures with an invalid selection"""
     with pytest.raises(ValueError) as e:
         get_parity_data(
-            structures=TenPbTeWithInfo, property=property, selection=selection
+            structures=TenPbTeWithInfo, property=property, selection=selection, flatten=True
         )
     assert output in str(e)
 
@@ -453,7 +453,7 @@ def test_get_parity_data_invalid_selection(
 def test_get_parity_data_invalid_property(TenPbTeWithInfo, property, output):
     """Tries to extract parity data from structures with an invalid property"""
     with pytest.raises(ValueError) as e:
-        get_parity_data(structures=TenPbTeWithInfo, property=property)
+        get_parity_data(structures=TenPbTeWithInfo, property=property, flatten=False)
     assert output in str(e)
 
 
@@ -468,7 +468,7 @@ def test_get_parity_data_missing_info():
         atoms.info['energy_target'] = 1.0
         structures.append(atoms)
     with pytest.raises(KeyError) as e:
-        get_parity_data(structures, property='energy')
+        get_parity_data(structures, property='energy', flatten=True)
     assert 'energy_predicted does not exist in info object!' in str(e)
 
 
