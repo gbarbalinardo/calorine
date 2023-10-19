@@ -1,3 +1,10 @@
+.. raw:: html
+
+  <p>
+  <a href="https://badge.fury.io/py/calorine"><img src="https://badge.fury.io/py/calorine.svg" alt="PyPI version" height="18"></a>
+  <a href="https://doi.org/10.5281/zenodo.7919206"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.7919206.svg" alt="zenodo" height="18"></a>
+  </p>
+
 :program:`calorine`
 *******************
 
