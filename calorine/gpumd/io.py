@@ -1,4 +1,6 @@
-from typing import List
+from collections.abc import Iterable
+from pathlib import Path
+from typing import List, Tuple, Union
 
 import numpy as np
 from ase import Atoms
@@ -24,8 +26,10 @@ def read_kappa(filename: str) -> DataFrame:
         data = data.reshape(1, -1)
     tags = 'kx_in kx_out ky_in ky_out kz_tot'.split()
     if len(data[0]) != len(tags):
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected {len(tags)} columns.')
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.'
+            f' Expected {len(tags)} columns.'
+        )
     df = DataFrame(data=data, columns=tags)
     df['kx_tot'] = df.kx_in + df.kx_out
     df['ky_tot'] = df.ky_in + df.ky_out
@@ -53,8 +57,10 @@ def read_hac(filename: str) -> DataFrame:
     tags += ' kx_in kx_out ky_in ky_out kz_tot'
     tags = tags.split()
     if len(data[0]) != len(tags):
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         f' Expected {len(tags)} columns.')
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.'
+            f' Expected {len(tags)} columns.'
+        )
     df = DataFrame(data=data, columns=tags)
     df['kx_tot'] = df.kx_in + df.kx_out
     df['ky_tot'] = df.ky_in + df.ky_out
@@ -65,8 +71,7 @@ def read_hac(filename: str) -> DataFrame:
     return df
 
 
-def read_thermo(filename: str,
-                natoms: int = 1) -> DataFrame:
+def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
     """Parses a file in ``thermo.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
     content and units can be found `here
@@ -98,15 +103,21 @@ def read_thermo(filename: str,
         # triclinic box
         tags = 'temperature kinetic_energy potential_energy'
         tags += ' stress_xx stress_yy stress_zz'
-        tags += ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
+        tags += (
+            ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
+        )
     elif len(data[0]) == 18:
         # triclinic box with stresses in Voigt notation (v3.3.1+)
         tags = 'temperature kinetic_energy potential_energy'
         tags += ' stress_xx stress_yy stress_zz stress_yz stress_xz stress_xy'
-        tags += ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
+        tags += (
+            ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz'
+        )
     else:
-        raise ValueError(f'Input file contains {len(data[0])} data columns.'
-                         ' Expected 9, 12, 15 or 18 columns.')
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.'
+            ' Expected 9, 12, 15 or 18 columns.'
+        )
     df = DataFrame(data=data, columns=tags.split())
     assert natoms > 0, 'natoms must be positive'
     df.kinetic_energy /= natoms
@@ -116,8 +127,8 @@ def read_thermo(filename: str,
 
 def read_xyz(filename: str) -> Atoms:
     """
-    Read the structure input file (`model.xyz`) for GPUMD and return the
-    structure along with run input parameters from the file.
+    Reads the structure input file (``model.xyz``) for GPUMD and returns the
+    structure.
 
     This is a wrapper function around :func:`ase.io.read_xyz` since the ASE implementation does
     not read velocities properly.
@@ -129,8 +140,8 @@ def read_xyz(filename: str) -> Atoms:
 
     Returns
     -------
-    structure as ASE Atoms object with additional per-atom arrays
-    representing atomic masses, velocities etc.
+        structure as ASE Atoms object with additional per-atom arrays
+        representing atomic masses, velocities etc.
     """
     structure = read(filename, format='extxyz')
     if structure.has('vel'):
@@ -138,9 +149,71 @@ def read_xyz(filename: str) -> Atoms:
     return structure
 
 
-def write_xyz(filename: str,
-              structure: Atoms,
-              groupings: List[List[List[int]]] = None):
+def read_runfile(filename: str) -> List[Tuple[str, list]]:
+    """
+    Parses a GPUMD input file in ``run.in`` format and returns the
+    content in the form a list of keyword-value pairs.
+
+    Parameters
+    ----------
+    filename
+        Name of input file
+
+    Returns
+    -------
+        List of keyword-value pairs
+    """
+    data = []
+    with open(filename, 'r') as f:
+        for k, line in enumerate(f.readlines()):
+            flds = line.split()
+            if len(flds) == 0:
+                continue
+            elif len(flds) == 1:
+                raise ValueError(f'Line {k} contains only one field:\n{line}')
+            keyword = flds[0]
+            values = tuple(flds[1:])
+            if keyword in ['time_step', 'velocity']:
+                values = float(values[0])
+            elif keyword in ['dump_thermo', 'dump_position', 'dump_restart', 'run']:
+                values = int(values[0])
+            elif keyword == 'ensemble':
+                values = tuple([values[0]] + [float(v) for v in values[1:]])
+            elif len(values) == 1:
+                values = values[0]
+            data.append((keyword, values))
+    return data
+
+
+def write_runfile(
+    file: Path, parameters: List[Tuple[str, Union[int, float, Tuple[str, float]]]]
+):
+    """Write a file in run.in format to define input parameters for MD simulation.
+
+    Parameters
+    ----------
+    file
+        Path to file to be written.
+
+    parameters : dict
+        Defines all key-value pairs used in run.in file
+        (see GPUMD documentation for a complete list).
+        Values can be either floats, integers, or lists/tuples.
+    """
+
+    with open(file, 'w') as f:
+        # Write all keywords with parameter(s)
+        for key, val in parameters:
+            f.write(f'{key} ')
+            if isinstance(val, Iterable) and not isinstance(val, str):
+                for v in val:
+                    f.write(f'{v} ')
+            else:
+                f.write(f'{val}')
+            f.write('\n')
+
+
+def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] = None):
     """
     Writes a structure into GPUMD input format (`model.xyz`).
 
@@ -182,11 +255,13 @@ def write_xyz(filename: str,
             raise ValueError('There can be no more than 3 grouping methods!')
         for g, grouping in enumerate(groupings):
             all_indices = [i for group in grouping for i in group]
-            if len(all_indices) != len(_structure) or \
-                    set(all_indices) != set(range(len(_structure))):
-                raise ValueError(f'The indices listed in grouping method {g} are'
-                                 ' not compatible with the input'
-                                 ' structure!')
+            if len(all_indices) != len(_structure) or set(all_indices) != set(
+                range(len(_structure))
+            ):
+                raise ValueError(
+                    f'The indices listed in grouping method {g} are'
+                    ' not compatible with the input structure!'
+                )
 
     # Allowed keyword=value pairs. Use ASEs extyz write functionality.:
     #   pbc="pbc_a pbc_b pbc_c"
@@ -201,12 +276,19 @@ def write_xyz(filename: str,
     if has_velocity:
         _structure.new_array('vel', _structure.get_velocities())
     if groupings is not None:
-        group_indices = np.array([
+        group_indices = np.array(
             [
-                [group_index for group_index, group in enumerate(
-                    grouping) if structure_idx in group] for grouping in groupings
+                [
+                    [
+                        group_index
+                        for group_index, group in enumerate(grouping)
+                        if structure_idx in group
+                    ]
+                    for grouping in groupings
+                ]
+                for structure_idx in range(len(_structure))
             ]
-            for structure_idx in range(len(_structure))]).squeeze()  # pythoniccc
+        ).squeeze()  # pythoniccc
         _structure.new_array('group', group_indices)
 
     write(filename=filename, images=_structure, write_info=True, format='extxyz')
