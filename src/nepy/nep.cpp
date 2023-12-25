@@ -40,7 +40,7 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 namespace
 {
 const int MAX_NEURON = 200; // maximum number of neurons in the hidden layer
-const int MN = 10000;       // maximum number of neighbors for one atom
+const int MN = 1000;       // maximum number of neighbors for one atom
 const int NUM_OF_ABC = 24;  // 3 + 5 + 7 + 9 for L_max = 4
 const int MAX_NUM_N = 20;   // n_max+1 = 19+1
 const int MAX_DIM = MAX_NUM_N * 7;
@@ -171,8 +171,6 @@ void find_f_and_fp_zbl(
   double* zbl_para,
   double zizj,
   double a_inv,
-  double rc_inner,
-  double rc_outer,
   double d12,
   double d12inv,
   double& f,
@@ -180,15 +178,16 @@ void find_f_and_fp_zbl(
 {
   double x = d12 * a_inv;
   f = fp = 0.0f;
-  find_phi_and_phip_zbl(zbl_para[0], zbl_para[1], x, f, fp);
   find_phi_and_phip_zbl(zbl_para[2], zbl_para[3], x, f, fp);
   find_phi_and_phip_zbl(zbl_para[4], zbl_para[5], x, f, fp);
+  find_phi_and_phip_zbl(zbl_para[6], zbl_para[7], x, f, fp);
+  find_phi_and_phip_zbl(zbl_para[8], zbl_para[9], x, f, fp);
   f *= zizj;
   fp *= zizj * a_inv;
   fp = fp * d12inv - f * d12inv * d12inv;
   f *= d12inv;
   double fc, fcp;
-  find_fc_and_fcp_zbl(rc_inner, rc_outer, d12, fc, fcp);
+  find_fc_and_fcp_zbl(zbl_para[0], zbl_para[1], d12, fc, fcp);
   fp = fp * fc + f * fcp;
   f *= fc;
 }
@@ -1366,13 +1365,11 @@ void find_force_ZBL_small_box(
           t2 = type1;
         }
         int zbl_index = t1 * zbl.num_types - (t1 * (t1 - 1)) / 2 + (t2 - t1);
-        double rc_inner = zbl.rc_flexible_inner[zbl_index];
-        double rc_outer = zbl.rc_flexible_outer[zbl_index];
-        double ZBL_para[6];
-        for (int i = 0; i < 6; ++i) {
-          ZBL_para[i] = zbl.para[6 * zbl_index + i];
+        double ZBL_para[10];
+        for (int i = 0; i < 10; ++i) {
+          ZBL_para[i] = zbl.para[10 * zbl_index + i];
         }
-        find_f_and_fp_zbl(ZBL_para, zizj, a_inv, rc_inner, rc_outer, d12, d12inv, f, fp);
+        find_f_and_fp_zbl(ZBL_para, zizj, a_inv, d12, d12inv, f, fp);
       } else {
         find_f_and_fp_zbl(zizj, a_inv, zbl.rc_inner, zbl.rc_outer, d12, d12inv, f, fp);
       }
@@ -2042,13 +2039,11 @@ void find_force_ZBL_for_lammps(
           t2 = type1;
         }
         int zbl_index = t1 * zbl.num_types - (t1 * (t1 - 1)) / 2 + (t2 - t1);
-        double rc_inner = zbl.rc_flexible_inner[zbl_index];
-        double rc_outer = zbl.rc_flexible_outer[zbl_index];
-        double ZBL_para[6];
-        for (int i = 0; i < 6; ++i) {
-          ZBL_para[i] = zbl.para[6 * zbl_index + i];
+        double ZBL_para[10];
+        for (int i = 0; i < 10; ++i) {
+          ZBL_para[i] = zbl.para[10 * zbl_index + i];
         }
-        find_f_and_fp_zbl(ZBL_para, zizj, a_inv, rc_inner, rc_outer, d12, d12inv, f, fp);
+        find_f_and_fp_zbl(ZBL_para, zizj, a_inv, d12, d12inv, f, fp);
       } else {
         find_f_and_fp_zbl(zizj, a_inv, zbl.rc_inner, zbl.rc_outer, d12, d12inv, f, fp);
       }
@@ -2136,7 +2131,7 @@ void get_inverse(double* cpu_h)
   }
 }
 
-void get_expanded_box(const double rc, const double* box, int* num_cells, double* ebox)
+bool get_expanded_box(const double rc, const double* box, int* num_cells, double* ebox)
 {
   double volume = get_volume(box);
   double thickness_x = volume / get_area(0, box);
@@ -2145,6 +2140,17 @@ void get_expanded_box(const double rc, const double* box, int* num_cells, double
   num_cells[0] = int(ceil(2.0 * rc / thickness_x));
   num_cells[1] = int(ceil(2.0 * rc / thickness_y));
   num_cells[2] = int(ceil(2.0 * rc / thickness_z));
+  
+  bool is_small_box = false;
+  if (thickness_x <= 2.5 * rc) {
+    is_small_box = true;
+  }
+  if (thickness_y <= 2.5 * rc) {
+    is_small_box = true;
+  }
+  if (thickness_z <= 2.5 * rc) {
+    is_small_box = true;
+  }
 
   ebox[0] = box[0] * num_cells[0];
   ebox[3] = box[3] * num_cells[0];
@@ -2157,6 +2163,9 @@ void get_expanded_box(const double rc, const double* box, int* num_cells, double
   ebox[8] = box[8] * num_cells[2];
 
   get_inverse(ebox);
+  
+
+  return is_small_box;
 }
 
 void applyMicOne(double& x12)
@@ -2180,6 +2189,175 @@ void apply_mic_small_box(const double* ebox, double& x12, double& y12, double& z
   z12 = ebox[6] * sx12 + ebox[7] * sy12 + ebox[8] * sz12;
 }
 
+void findCell(
+  const double* box,
+  const double* thickness,
+  const double* r,
+  double cutoffInverse,
+  const int* numCells,
+  int* cell)
+{
+  double s[3];
+  s[0] = box[9] * r[0] + box[10] * r[1] + box[11] * r[2];
+  s[1] = box[12] * r[0] + box[13] * r[1] + box[14] * r[2];
+  s[2] = box[15] * r[0] + box[16] * r[1] + box[17] * r[2];
+  for (int d = 0; d < 3; ++d) {
+    cell[d] = floor(s[d] * thickness[d] * cutoffInverse);
+    if (cell[d] < 0)
+      cell[d] += numCells[d];
+    if (cell[d] >= numCells[d])
+      cell[d] -= numCells[d];
+  }
+  cell[3] = cell[0] + numCells[0] * (cell[1] + numCells[1] * cell[2]);
+}
+
+void applyPbcOne(double& sx)
+{
+  while (sx < 0.0) {
+    sx += 1.0;
+  } 
+  while (sx > 1.0) {
+    sx -= 1.0;
+  }
+}
+
+void applyPbc(const int N, const double* box, double* x, double* y, double* z)
+{
+  for (int n = 0; n < N; ++n) {
+    double sx = box[9] * x[n] + box[10] * y[n] + box[11] * z[n];
+    double sy = box[12] * x[n] + box[13] * y[n] + box[14] * z[n];
+    double sz = box[15] * x[n] + box[16] * y[n] + box[17] * z[n];
+    applyPbcOne(sx);
+    applyPbcOne(sy);
+    applyPbcOne(sz);
+    x[n] = box[0] * sx + box[1] * sy + box[2] * sz;
+    y[n] = box[3] * sx + box[4] * sy + box[5] * sz;
+    z[n] = box[6] * sx + box[7] * sy + box[8] * sz;
+  }
+}
+
+void find_neighbor_list_large_box(
+  const double rc_radial,
+  const double rc_angular,
+  const int N,
+  const std::vector<double>& box,
+  const std::vector<double>& position,
+  int* num_cells,
+  double* ebox,
+  std::vector<int>& g_NN_radial,
+  std::vector<int>& g_NL_radial,
+  std::vector<int>& g_NN_angular,
+  std::vector<int>& g_NL_angular,
+  std::vector<double>& r12)
+{
+  const int size_x12 = N * MN;
+  std::vector<double> position_copy(position);
+  double* g_x = position_copy.data();
+  double* g_y = position_copy.data() + N;
+  double* g_z = position_copy.data() + N * 2;
+  double* g_x12_radial = r12.data();
+  double* g_y12_radial = r12.data() + size_x12;
+  double* g_z12_radial = r12.data() + size_x12 * 2;
+  double* g_x12_angular = r12.data() + size_x12 * 3;
+  double* g_y12_angular = r12.data() + size_x12 * 4;
+  double* g_z12_angular = r12.data() + size_x12 * 5;
+  
+  applyPbc(N, ebox, g_x, g_y, g_z);
+
+  const double cutoffInverse = 2.0 / rc_radial;
+  double thickness[3];
+  double volume = get_volume(box.data());
+  thickness[0] = volume / get_area(0, box.data());
+  thickness[1] = volume / get_area(1, box.data());
+  thickness[2] = volume / get_area(2, box.data());
+
+  int numCells[4];
+
+  for (int d = 0; d < 3; ++d) {
+    numCells[d] = floor(thickness[d] * cutoffInverse);
+  }
+
+  numCells[3] = numCells[0] * numCells[1] * numCells[2];
+  int cell[4];
+
+  std::vector<int> cellCount(numCells[3], 0);
+  std::vector<int> cellCountSum(numCells[3], 0);
+
+  for (int n = 0; n < N; ++n) {
+    const double r[3] = {g_x[n], g_y[n], g_z[n]};
+    findCell(ebox, thickness, r, cutoffInverse, numCells, cell);
+    ++cellCount[cell[3]];
+  }
+
+  for (int i = 1; i < numCells[3]; ++i) {
+    cellCountSum[i] = cellCountSum[i - 1] + cellCount[i - 1];
+  }
+
+  std::fill(cellCount.begin(), cellCount.end(), 0);
+
+  std::vector<int> cellContents(N, 0);
+
+  for (int n = 0; n < N; ++n) {
+    const double r[3] = {g_x[n], g_y[n], g_z[n]};
+    findCell(ebox, thickness, r, cutoffInverse, numCells, cell);
+    cellContents[cellCountSum[cell[3]] + cellCount[cell[3]]] = n;
+    ++cellCount[cell[3]];
+  }
+
+  for (int n1 = 0; n1 < N; ++n1) {
+	int count_radial = 0;
+    int count_angular = 0;
+    const double r1[3] = {g_x[n1], g_y[n1], g_z[n1]};
+    findCell(ebox, thickness, r1, cutoffInverse, numCells, cell);
+    for (int k = -2; k <= 2; ++k) {
+      for (int j = -2; j <= 2; ++j) {
+        for (int i = -2; i <= 2; ++i) {
+          int neighborCell = cell[3] + (k * numCells[1] + j) * numCells[0] + i;
+          if (cell[0] + i < 0)
+            neighborCell += numCells[0];
+          if (cell[0] + i >= numCells[0])
+            neighborCell -= numCells[0];
+          if (cell[1] + j < 0)
+            neighborCell += numCells[1] * numCells[0];
+          if (cell[1] + j >= numCells[1])
+            neighborCell -= numCells[1] * numCells[0];
+          if (cell[2] + k < 0)
+            neighborCell += numCells[3];
+          if (cell[2] + k >= numCells[2])
+            neighborCell -= numCells[3];
+
+          for (int m = 0; m < cellCount[neighborCell]; ++m) {
+            const int n2 = cellContents[cellCountSum[neighborCell] + m];
+            if (n1 != n2) {
+              double x12 = g_x[n2] - r1[0];
+              double y12 = g_y[n2] - r1[1];
+              double z12 = g_z[n2] - r1[2];
+              apply_mic_small_box(ebox, x12, y12, z12);
+              const double distance_square = x12 * x12 + y12 * y12 + z12 * z12;
+              if (distance_square < rc_radial * rc_radial) {
+                g_NL_radial[count_radial * N + n1] = n2;
+                g_x12_radial[count_radial * N + n1] = x12;
+                g_y12_radial[count_radial * N + n1] = y12;
+                g_z12_radial[count_radial * N + n1] = z12;
+                count_radial++;
+              }
+              if (distance_square < rc_angular * rc_angular) {
+                g_NL_angular[count_angular * N + n1] = n2;
+                g_x12_angular[count_angular * N + n1] = x12;
+                g_y12_angular[count_angular * N + n1] = y12;
+                g_z12_angular[count_angular * N + n1] = z12;
+                count_angular++;
+              }
+            }
+          }
+        }
+      }
+    }
+	g_NN_radial[n1] = count_radial;
+    g_NN_angular[n1] = count_angular;
+  }
+}
+
 void find_neighbor_list_small_box(
   const double rc_radial,
   const double rc_angular,
@@ -2194,7 +2372,13 @@ void find_neighbor_list_small_box(
   std::vector<int>& g_NL_angular,
   std::vector<double>& r12)
 {
-  get_expanded_box(rc_radial, box.data(), num_cells, ebox);
+  bool is_small_box = get_expanded_box(rc_radial, box.data(), num_cells, ebox);
+  
+  if (!is_small_box) {
+    find_neighbor_list_large_box(rc_radial, rc_angular, N, box, position, num_cells, ebox, g_NN_radial,
+	  g_NL_radial, g_NN_angular, g_NL_angular, r12);
+    return;
+  }
 
   const int size_x12 = N * MN;
   const double* g_x = position.data();
@@ -2534,15 +2718,7 @@ void NEP3::init_from_file(const std::string& potential_filename, const bool is_r
   // flexible zbl potential parameters if (zbl.flexibled)
   if (zbl.flexibled) {
     int num_type_zbl = (paramb.num_types * (paramb.num_types + 1)) / 2;
-    for (int d = 0; d < num_type_zbl; ++d) {
-      tokens = get_tokens(input);
-      zbl.rc_flexible_inner[d] = get_double_from_token(tokens[0], __FILE__, __LINE__);
-    }
-    for (int d = 0; d < num_type_zbl; ++d) {
-      tokens = get_tokens(input);
-      zbl.rc_flexible_outer[d] = get_double_from_token(tokens[0], __FILE__, __LINE__);
-    }
-    for (int d = 0; d < 6 * num_type_zbl; ++d) {
+    for (int d = 0; d < 10 * num_type_zbl; ++d) {
       tokens = get_tokens(input);
       zbl.para[d] = get_double_from_token(tokens[0], __FILE__, __LINE__);
     }

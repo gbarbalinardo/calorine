@@ -42,24 +42,20 @@ RUN \
 # Packages for building documentation
 RUN \
   pip3 install --upgrade \
-    sphinx==5.3.0 \
+    sphinx \
     sphinx_autodoc_typehints \
     sphinx-rtd-theme \
     sphinx_sitemap \
     sphinxcontrib-bibtex \
-    cloud_sptheme \
-    nbsphinx \
-  && \
-  pip3 install --upgrade \
-    jinja2==3.0.3
+    nbsphinx
 
 # Install GPUMD
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v3.7 && \
+  git checkout v3.9.1 && \
   cd src && \
-  make CFLAGS="-std=c++11 -O3 -arch=sm_72 -DDEBUG" -j4 && \
+  make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
   cd ../.. && \
   rm -fr GPUMD

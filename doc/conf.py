@@ -22,7 +22,6 @@ extensions = [
     'sphinx.ext.graphviz',
     'sphinx_autodoc_typehints',
     'sphinx_sitemap',
-    'cloud_sptheme.ext.table_styling',
     'nbsphinx']
 
 graphviz_output_format = 'svg'
