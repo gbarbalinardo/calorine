@@ -9,6 +9,7 @@ from ase.io import read, write
 from calorine.gpumd import (
     read_hac,
     read_kappa,
+    read_mcmd,
     read_runfile,
     read_thermo,
     read_xyz,
@@ -144,6 +145,37 @@ def test_read_hac_malformed_file(tmpdir):
     with pytest.raises(ValueError) as e:
         read_hac(str(p))
     assert 'Input file contains 3 data columns. Expected 11 columns.' in str(e)
+
+
+# --- read_mcmd ---
+def test_read_mcmd():
+    """Reads a mcmd.out file"""
+    df = read_mcmd('tests/example_files/mixed_mcmd.out')
+    columns_check = df.columns == [
+        'step', 'mc_type', 'md_steps', 'mc_trials',
+        'temperature_initial', 'temperature_final', 'acceptance_ratio',
+        'phi_Br', 'phi_Cl', 'kappa', 'conc_Br', 'conc_Cl', 'phi_I', 'conc_I',
+        'phi_Cs', 'phi_Rb', 'conc_Cs', 'conc_Rb',
+    ]
+
+    assert columns_check.all()
+    assert len(df) == 18
+    assert isinstance(df.index[0], int)
+    assert df.index[0] == 0
+    assert df.step.iloc[-1] == 1400
+    assert df.mc_type.iloc[6] == 'sgc'
+    assert df.mc_type.iloc[9] == 'vcsgc'
+    assert df.mc_type.iloc[11] == 'canonical'
+    assert np.isclose(df.conc_Cs.iloc[15], 0.167095)
+    assert np.isclose(df.acceptance_ratio.iloc[6], 0.480952)
+    assert df.temperature_initial.iloc[4] == 150.0
+    assert df.temperature_initial.iloc[15] == 150.0
+    assert df.temperature_final.iloc[15] == 250.0
+    assert df.mc_trials.iloc[10] == 240
+    assert df.mc_trials.iloc[12] == 2100
+
+    df = read_mcmd('tests/example_files/mixed_mcmd.out', False)
+    assert df.step.iloc[-1] == 250
 
 
 # --- read_thermo ---

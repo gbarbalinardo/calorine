@@ -17,8 +17,7 @@ def read_kappa(filename: str) -> DataFrame:
     Parameters
     ----------
     filename
-        input file name
-
+        Input file name.
     """
     data = np.loadtxt(filename)
     if isinstance(data[0], np.float64):
@@ -45,8 +44,7 @@ def read_hac(filename: str) -> DataFrame:
     Parameters
     ----------
     filename
-        input file name
-
+        Input file name.
     """
     data = np.loadtxt(filename)
     if isinstance(data[0], np.float64):
@@ -80,10 +78,9 @@ def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
     Parameters
     ----------
     filename
-        input file name
+        Input file name.
     natoms
-        number of atoms; used to normalize energies
-
+        Number of atoms; used to normalize energies.
     """
     data = np.loadtxt(filename)
     if isinstance(data[0], np.float64):
@@ -136,11 +133,11 @@ def read_xyz(filename: str) -> Atoms:
     Parameters
     ----------
     filename
-        Name of file from which to read the structure
+        Name of file from which to read the structure.
 
     Returns
     -------
-        structure as ASE Atoms object with additional per-atom arrays
+        Structure as ASE Atoms object with additional per-atom arrays
         representing atomic masses, velocities etc.
     """
     structure = read(filename, format='extxyz')
@@ -157,11 +154,11 @@ def read_runfile(filename: str) -> List[Tuple[str, list]]:
     Parameters
     ----------
     filename
-        Name of input file
+        Input file name.
 
     Returns
     -------
-        List of keyword-value pairs
+        List of keyword-value pairs.
     """
     data = []
     with open(filename, 'r') as f:
@@ -220,9 +217,9 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
     Parameters
     ----------
     filename
-        Name of file to which the structure should be written
+        Name of file to which the structure should be written.
     structure
-        Input structure
+        Input structure.
     groupings
         Groups into which the individual atoms should be divided in the form of
         a list of list of lists. Specifically, the outer list corresponds to
@@ -234,7 +231,7 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
     Raises
     ------
     ValueError
-        Raised if parameters are incompatible
+        Raised if parameters are incompatible.
     """
     # Make a local copy of the atoms object
     _structure = structure.copy()
@@ -263,7 +260,7 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
                     ' not compatible with the input structure!'
                 )
 
-    # Allowed keyword=value pairs. Use ASEs extyz write functionality.:
+    # Allowed keyword=value pairs. Use ASEs extyz write functionality.
     #   pbc="pbc_a pbc_b pbc_c"
     #   lattice="ax ay az bx by bz cx cy cz"
     #   properties=property_name:data_type:number_of_columns
@@ -292,3 +289,69 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
         _structure.new_array('group', group_indices)
 
     write(filename=filename, images=_structure, write_info=True, format='extxyz')
+
+
+def read_mcmd(filename: str, accumulate: bool = True) -> DataFrame:
+    """Parses a Monte Carlo output file in ``mcmd.out`` format
+    and returns the content in the form of a DataFrame.
+
+    Parameters
+    ----------
+    filename
+        Path to file to be parsed.
+    accumulate
+        If ``True`` the MD steps between subsequent Monte Carlo
+        runs in the same output file will be accumulated.
+
+    Returns
+    -------
+        DataFrame containing acceptance ratios and concentrations (if available),
+        as well as key Monte Carlo parameters.
+    """
+    with open(filename, 'r') as f:
+        lines = f.readlines()
+    data = []
+    offset = 0
+    step = 0
+    accummulated_step = 0
+    for line in lines:
+        if line.startswith('# mc'):
+            flds = line.split()
+            mc_type = flds[2]
+            md_steps = int(flds[3])
+            mc_trials = int(flds[4])
+            temperature_initial = float(flds[5])
+            temperature_final = float(flds[6])
+            if mc_type.endswith('sgc'):
+                ntypes = int(flds[7])
+                species = [flds[8+2*k] for k in range(ntypes)]
+                phis = {f'phi_{flds[8+2*k]}': float(flds[9+2*k]) for k in range(ntypes)}
+            kappa = float(flds[8+2*ntypes]) if mc_type == 'vcsgc' else np.nan
+        elif line.startswith('# num_MD_steps'):
+            continue
+        else:
+            flds = line.split()
+            previous_step = step
+            step = int(flds[0])
+            if step <= previous_step and accumulate:
+                offset += previous_step
+            accummulated_step = step + offset
+            record = dict(
+                step=accummulated_step,
+                mc_type=mc_type,
+                md_steps=md_steps,
+                mc_trials=mc_trials,
+                temperature_initial=temperature_initial,
+                temperature_final=temperature_final,
+                acceptance_ratio=float(flds[1]),
+            )
+            if mc_type.endswith('sgc'):
+                record.update(phis)
+                if mc_type == 'vcsgc':
+                    record['kappa'] = kappa
+                concentrations = {f'conc_{s}': float(flds[k])
+                                  for k, s in enumerate(species, start=2)}
+                record.update(concentrations)
+            data.append(record)
+    df = DataFrame.from_dict(data)
+    return df
