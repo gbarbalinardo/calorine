@@ -20,7 +20,7 @@ def single_point_parameters() -> List[Tuple]:
             ('dump_position', 1),
             ('velocity', 1e-24),
             ('time_step', 1e-6),
-            ('ensemble', ['nvt_lan', 1e-24, 1e-24, 1000]),
+            ('ensemble', 'nve'),
             ('run', 1)]
 
 
@@ -265,8 +265,8 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
 
 @pytest.mark.parametrize('calculator, target_energy, target_stress',
                          [((3, True), -4.8747868538,
-                           [-0.17525766, -0.17440966, -0.17390886,
-                            -7.08215934e-08, -5.95844148e-08, -5.78122793e-03])],
+                           [-1.75264518e-01, -1.74415774e-01, -1.73915106e-01,
+                            -8.22096822e-08, -6.34192454e-08, -5.78386724e-03])],
                          indirect=['calculator'],
                          )
 def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, calculator,
@@ -294,8 +294,8 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
 
 
 @pytest.mark.parametrize('calculator, target_forces',
-                         [((3, True), [[3.97509e-01, 2.73986e-01, 6.98623e-06],
-                                       [-3.97509e-01, -2.73986e-01, -6.98623e-06]])],
+                         [((3, True), [[3.97592e-01, 2.74049e-01, 6.09441e-06],
+                                       [-3.97592e-01, -2.74049e-01, -6.09441e-06]])],
                          indirect=['calculator'],
                          )
 def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces):

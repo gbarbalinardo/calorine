@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import warnings
 from collections.abc import Iterable
+from typing import Any, List, Tuple
 
 import numpy as np
 from ase import Atoms
@@ -24,7 +25,7 @@ class GPUNEP(FileIOCalculator):
     Parameters
     ----------
     model_filename : str
-        Path to file in ``nep.txt`` format with model parameters
+        Path to file in ``nep.txt`` format with model parameters.
     directory : str
         Directory to run GPUMD in. If None, a temporary directory
         will be created and removed once the calculations are finished.
@@ -32,15 +33,15 @@ class GPUNEP(FileIOCalculator):
         case, it is advisable to do no more than one calculation with
         this calculator (unless you know exactly what you are doing).
     label : str
-        Label for this calculator
+        Label for this calculator.
     atoms : Atoms
-        atoms to attach this calculator to
+        Atoms to attach to this calculator.
     command : str
         Command to run GPUMD with.
-        Default: `gpumd`
-    prefix
+        Default: ``gpumd``
+    prefix : str
         Filename (excluding file ending) for run script.
-        Default: `to_run`
+        Default: ``to_run``
 
     Example
     -------
@@ -62,9 +63,7 @@ class GPUNEP(FileIOCalculator):
                                ('dump_position', 1),
                                ('velocity', 1e-24),
                                ('time_step', 1e-6),  # 1 zeptosecond
-                               # for some reason NVE does not yield stresses for some
-                               # configurations, so we do NVT
-                               ('ensemble', ['nvt_lan', 1e-24, 1e-24, 1000]),
+                               ('ensemble', 'nve'),
                                ('run', 1)]
 
     def __init__(self,
@@ -109,35 +108,39 @@ class GPUNEP(FileIOCalculator):
                 if 'nep' in line:
                     self.species = line.split()[2:]
 
-    def run_custom_md(self, parameters, return_last_atoms=False, only_prepare=False):
+    def run_custom_md(
+        self,
+        parameters: List[Tuple[str, Any]],
+        return_last_atoms: bool = False,
+        only_prepare: bool = False,
+    ):
         """
         Run a custom MD simulation.
 
         Parameters
         ----------
-        parameters : List[Tuple[str, float]]
+        parameters
             Parameters to be specified in the run.in file.
             The potential keyword is set automatically, all other
-            keywords need to be set via this argument. Example::
+            keywords need to be set via this argument.
+            Example::
 
-                    [('dump_thermo', 1000),
+                    [('dump_thermo', 100),
                      ('dump_position', 1000),
                      ('velocity', 300),
                      ('time_step', 1),
                      ('ensemble', ['nvt_ber', 300, 300, 100]),
-                     ('neighbor', 1),
-                     ('run', 100000)]
+                     ('run', 10000)]
 
-        return_last_atoms : Atoms
-            If True, the last saved snapshot will be returned.
-            Default: False
-        only_prepare : bool
-            If True, the necessary input files will be written but the
-            MD run will not be executed. Default: False
+        return_last_atoms
+            If ``True`` the last saved snapshot will be returned.
+        only_prepare
+            If ``True`` the necessary input files will be written
+             but theMD run will not be executed.
 
         Returns
         -------
-        The last snapshot (if return_last_atoms = True)
+            The last snapshot if :attr:`return_last_atoms` is ``True``.
         """
         if self._use_temporary_directory:
             self._make_new_tmp_directory()
