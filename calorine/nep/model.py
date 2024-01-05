@@ -57,9 +57,9 @@ def _get_nep_contents(filename: str) -> Tuple[Dict, List]:
     # compile data from the header into a dict
     data = {}
     for flds in header:
-        if flds[0] in ['cutoff']:
+        if flds[0] in ['cutoff', 'zbl']:
             data[flds[0]] = tuple(map(float, flds[1:]))
-        elif flds[0] in ['zbl', 'n_max', 'l_max', 'ANN', 'basis_size']:
+        elif flds[0] in ['n_max', 'l_max', 'ANN', 'basis_size']:
             data[flds[0]] = tuple(map(int, flds[1:]))
         elif flds[0].startswith('nep'):
             version = flds[0].replace('nep', '').split('_')[0]
