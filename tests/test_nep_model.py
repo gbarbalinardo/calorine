@@ -139,19 +139,37 @@ def test_potential_read_and_write_zero_parameters(nep_file):
 
 
 @pytest.mark.parametrize(
-    'nep_file',
+    'nep_file,types,conf_file,nep_version',
     [
-        'tests/nep_models/nep3_polarizability_BaZrO3.txt',
-        'tests/nep_models/nep3_GPUMD@a33bdf9_BaZrO3_zbl_polarizability.txt',
+        (
+            'tests/nep_models/nep3_polarizability_BaZrO3.txt',
+            ['Zr', 'O', 'Ba'],
+            'tests/example_files/polarizability/BaZrO3.xyz',
+            3,
+        ),
+        (
+            'tests/nep_models/nep3_GPUMD@a33bdf9_BaZrO3_zbl_polarizability.txt',
+            ['Zr', 'O', 'Ba'],
+            'tests/example_files/polarizability/BaZrO3.xyz',
+            3,
+        ),
+        (
+            'tests/nep_models/nep4_polarizability_water_tnep.txt',
+            ['H', 'O'],
+            'tests/example_files/polarizability/H2O.xyz',
+            4,
+        ),
     ],
 )
-def test_potential_read_and_write_polarizability_model(nep_file):
+def test_potential_read_and_write_polarizability_model(
+    nep_file, types, conf_file, nep_version
+):
     """
     Reads and rewrites a nep nep.txt file, and verifies that
     the predictions are consistant.
     """
 
-    conf = read('./tests/example_files/polarizability/test.xyz')
+    conf = read(conf_file)
     fname = nep_file
     ref_data = get_polarizability(conf, fname)
 
@@ -163,7 +181,7 @@ def test_potential_read_and_write_polarizability_model(nep_file):
 
     # reorder species, check if predictions are invariant
     potential = read_model(fname)
-    potential.types = ['Zr', 'O', 'Ba']
+    potential.types = types
     assert potential.model_type == 'polarizability'
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)
@@ -171,9 +189,17 @@ def test_potential_read_and_write_polarizability_model(nep_file):
     assert np.allclose(new_data, ref_data)
 
     # Check that polarizability parameters are accessible and have correct shape.
-    par = potential.ann_parameters['all_species']
-    assert np.all(par['w0'].shape == par['w0_polar'].shape)
-    assert np.all(par['w1'].shape == par['w1_polar'].shape)
+    if nep_version == 3:
+        par = potential.ann_parameters['all_species']
+        assert np.all(par['w0'].shape == par['w0_polar'].shape)
+        assert np.all(par['w1'].shape == par['w1_polar'].shape)
+    elif nep_version == 4:
+        for s in types:
+            par = potential.ann_parameters[s]
+            assert np.all(par['w0'].shape == par['w0_polar'].shape)
+            assert np.all(par['w1'].shape == par['w1_polar'].shape)
+    else:
+        raise ValueError(f'Unknown nep version {nep_version}')
     assert isinstance(par['b0_polar'], np.ndarray)
     assert isinstance(potential.ann_parameters['b1_polar'], float)
 

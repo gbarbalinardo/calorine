@@ -767,7 +767,7 @@ def latent_space_reference(structure: Atoms, model_filename: str) -> np.ndarray:
 # --- get_polarizability ---
 def test_get_polarizability_NEP3(nep3_pol):
     """Case: NEP3 model supplied. Compares results to output from DFT."""
-    structure = read('tests/example_files/polarizability/test.xyz')
+    structure = read('tests/example_files/polarizability/BaZrO3.xyz')
 
     pol = get_polarizability(structure, model_filename=nep3_pol)
     dft_pol = structure.info['pol'].reshape(3, 3)

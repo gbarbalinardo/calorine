@@ -389,12 +389,12 @@ def read_model(filename: str) -> Model:
 
     n_count = 2 if is_polarizability_model else 1
     for count in range(n_count):
+        # if polarizability model, all parameters including bias are repeated
+        # need to offset n1 by +1 to handle bias
+        n1 += count
         for s in keys:
             # Get the parameters for the ANN; in the case of NEP4, there is effectively
             # one network per atomic species.
-            # if polarizability model, all parameters including bias are repeated
-            # need to offset n1 by +1 to handle bias
-            n1 += count
             ann_parameters = data['ann_parameters'][n1 : n1 + n_network_params]
             ann_input_weights = ann_parameters[:n_ann_input_weights]
             w0 = np.zeros((n_neuron, n_descriptor))
