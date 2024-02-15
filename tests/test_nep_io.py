@@ -825,13 +825,51 @@ def test_read_structures_malformed_file(tmp_path):
     assert f'Malformed file: {str(p)}' in str(e)
 
 
-def test_read_structures_missing_direcotry():
+def test_read_structures_missing_directory():
     with pytest.raises(ValueError) as e:
         read_structures('/lmao')
     assert 'Directory /lmao does not exist' in str(e)
 
 
-def test_read_data_file_missing_direcotry():
+@pytest.mark.parametrize('file', ('train', 'test', 'NONE'))
+def test_read_structures_missing_train_or_test(tmpdir, file):
+    """Should still be able to read the other file, but raise a warning"""
+    p = tmpdir.join('nep.in')
+    p.write('mode 0\n')
+    atoms = [_get_mock_nep_atoms() for _ in range(7)]
+
+    write_structures(tmpdir.join(f'{file}.xyz'), atoms)
+    energy = tmpdir.join(f'energy_{file}.out')
+    forces = tmpdir.join(f'force_{file}.out')
+    virial = tmpdir.join(f'virial_{file}.out')
+
+    _write_mock_nep_files(
+        energy, [a.get_potential_energy() for a in atoms], 1
+    )
+    _write_mock_nep_files(forces, [a.get_forces() for a in atoms], 3)
+    _write_mock_nep_files(virial, [a.get_stress() for a in atoms], 6)
+
+    with pytest.warns(UserWarning) as record:
+        train, test = read_structures(tmpdir)
+    if file == 'train':
+        assert len(record) == 1
+        assert f'File {tmpdir}/test.xyz not found.' == record[0].message.args[0]
+        assert len(train) == 7
+        assert len(test) == 0
+    elif file == 'test':
+        assert len(record) == 1
+        assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
+        assert len(train) == 0
+        assert len(test) == 7
+    else:
+        assert len(record) == 2
+        assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
+        assert f'File {tmpdir}/test.xyz not found.' == record[1].message.args[0]
+        assert len(train) == 0
+        assert len(test) == 0
+
+
+def test_read_data_file_missing_directory():
     """
     Ideally we shouldn't test private functions explicitly,
     but this case cannot happen when simple calling

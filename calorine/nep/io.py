@@ -247,8 +247,14 @@ def _read_structures_potential(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     structures = {}
 
     for stype in ['train', 'test']:
+        file_path = join_path(dirname, f'{stype}.xyz')
+        if not exists(file_path):
+            warn(f'File {file_path} not found.')
+            structures[stype] = []
+            continue
+
         structures[stype] = read(
-            join_path(dirname, f'{stype}.xyz'), format='extxyz', index=':'
+            file_path, format='extxyz', index=':'
         )
 
         ts, ps = _read_data_file(path, f'energy_{stype}.out')
