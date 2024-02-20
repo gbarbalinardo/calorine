@@ -806,3 +806,11 @@ def test_get_latent_space_no_potential(PbTe):
     with pytest.raises(ValueError) as e:
         get_latent_space(PbTe)
     assert 'Model must be defined!' in str(e)
+
+
+# --- error handling in nepy ---
+def test_setup_nepy_invalid_model_filename(PbTe):
+    """Should raise an error on dummy filename"""
+    with pytest.raises(ValueError) as e:
+        get_latent_space(PbTe, 'lol.txt')
+    assert 'lol.txt does not exist' in str(e)

@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import warnings
+from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
@@ -58,7 +59,6 @@ def _create_tmp_dir(debug: bool) -> str:
     """
     if debug:
         tmp_dir = './tmp_nepy/'
-        # os.mkdir(tmp_dir)
         try:
             os.mkdir(tmp_dir)
             return tmp_dir
@@ -148,6 +148,10 @@ def _setup_nepy(
     NEPY
         NEPY interface
     """
+    # Ensure that `model_filename` exists to avoid segfault in pybind11 code
+    if not os.path.isfile(model_filename):
+        raise ValueError(f'{Path(model_filename)} does not exist')
+
     # Disable output from C++ code by default
     if debug:
         nepy = _nepy.NEPY(model_filename, natoms, cell, symbols, positions, masses)
