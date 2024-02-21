@@ -501,7 +501,8 @@ def _write_mock_nep_files(fname, quantity, shape):
         if shape == 1:
             for q in quantity:
                 fd.write(f'{q:.5f} {q - 1:.5f}\n')
-        elif shape == 3:
+        elif shape == '3N':
+            # Iterate over number of atoms to write e.g. forces
             for q in quantity:
                 for n in range(q.shape[0]):
                     _q = q[n]
@@ -509,6 +510,12 @@ def _write_mock_nep_files(fname, quantity, shape):
                         f'{_q[0]:.5f} {_q[1]:.5f} {_q[2]:.5f}'
                         f' {_q[0] - 1:.5f} {_q[1] - 1:.5f} {_q[2] - 1:.5f}\n'
                     )
+        elif shape == 3:
+            for q in quantity:
+                fd.write(
+                    f'{q[0]:.5f} {q[1]:.5f} {q[2]:.5f}'
+                    f' {q[0] - 1:.5f} {q[1] - 1:.5f} {q[2] - 1:.5f}\n'
+                )
         elif shape == 6:
             for q in quantity:
                 fd.write(
@@ -558,12 +565,12 @@ def test_read_structures_potential(tmpdir):
     _write_mock_nep_files(
         energy_test, [a.get_potential_energy() for a in atoms_test], 1
     )
-    _write_mock_nep_files(forces_test, [a.get_forces() for a in atoms_test], 3)
+    _write_mock_nep_files(forces_test, [a.get_forces() for a in atoms_test], '3N')
     _write_mock_nep_files(virial_test, [a.get_stress() for a in atoms_test], 6)
     _write_mock_nep_files(
         energy_train, [a.get_potential_energy() for a in atoms_train], 1
     )
-    _write_mock_nep_files(forces_train, [a.get_forces() for a in atoms_train], 3)
+    _write_mock_nep_files(forces_train, [a.get_forces() for a in atoms_train], '3N')
     _write_mock_nep_files(virial_train, [a.get_stress() for a in atoms_train], 6)
 
     train, test = read_structures(tmpdir)
@@ -713,19 +720,18 @@ def test_read_structures_dipole(tmpdir):
     dipole_test = tmpdir.join('dipole_test.out')
 
     dipole = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(4)
+        np.random.random(size=(3)) for _ in range(4)
     ]
     atoms_test = [_get_mock_nep_atoms(dipole=dipole[n]) for n in range(4)]
     dipole = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(7)
+        np.random.random(size=(3)) for _ in range(7)
     ]
     atoms_train = [_get_mock_nep_atoms(dipole=dipole[n]) for n in range(7)]
-
     write_structures(tmpdir.join('test.xyz'), atoms_test)
     write_structures(tmpdir.join('train.xyz'), atoms_train)
 
-    _write_mock_nep_files(dipole_test, [a.get_dipole_moment() for a in atoms_test], 6)
-    _write_mock_nep_files(dipole_train, [a.get_dipole_moment() for a in atoms_train], 6)
+    _write_mock_nep_files(dipole_test, [a.get_dipole_moment() for a in atoms_test], 3)
+    _write_mock_nep_files(dipole_train, [a.get_dipole_moment() for a in atoms_train], 3)
 
     train, test = read_structures(tmpdir)
     for read_train, train in zip(train, atoms_train):
