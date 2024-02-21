@@ -176,11 +176,11 @@ def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
     if 'mode' in nep_info or 'model_type' in nep_info:
         ftype = nep_info.get('mode', nep_info.get('model_type'))
         if ftype == 2 or ftype == 1:
-            return _read_structures_polarizability(dirname, ftype)
+            return _read_structures_tensors(dirname, ftype)
     return _read_structures_potential(dirname)
 
 
-def _read_structures_polarizability(dirname: str, ftype: int) \
+def _read_structures_tensors(dirname: str, ftype: int) \
         -> Tuple[List[Atoms], List[Atoms]]:
     """Parses the ``polarizability_*.out`` and ``dipole_*.out``
     files from a nep run and returns their content as lists.
@@ -215,13 +215,22 @@ def _read_structures_polarizability(dirname: str, ftype: int) \
 
         n_structures = len(structures[stype])
         ts, ps = _read_data_file(path, f'{sname}_{stype}.out')
-        ts = np.array(ts).reshape((-1, 6))  # GPUMD 3.6 compatibility
-        ps = np.array(ps).reshape((-1, 6))
+        if ftype == 1:
+            ts = np.array(ts).reshape((-1, 3))
+            ps = np.array(ps).reshape((-1, 3))
+        else:
+            ts = np.array(ts).reshape((-1, 6))
+            ps = np.array(ps).reshape((-1, 6))
         assert len(ts) == n_structures, \
             f'Number of structures in {sname}_{stype}.out ({len(ts)})' \
             f' and {stype}.xyz ({n_structures}) inconsistent'
         for structure, t, p in zip(structures[stype], ts, ps):
-            assert np.shape(t) == (6,)
+            if ftype == 1:
+                assert np.shape(t) == (3,)
+                assert np.shape(p) == (3,)
+            else:
+                assert np.shape(t) == (6,)
+                assert np.shape(p) == (6,)
             structure.info[f'{sname}_target'] = t
             structure.info[f'{sname}_predicted'] = p
 
@@ -410,9 +419,7 @@ def get_parity_data(
                     extracted_property = extracted_property.T
                 if select == 'abs':
                     if property == 'force':
-                        selected_values.append(
-                            np.linalg.norm(extracted_property, axis=0)
-                        )
+                        selected_values.append(np.linalg.norm(extracted_property, axis=0))
                     else:
                         # property can only be in ('virial', 'stress')
                         full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
