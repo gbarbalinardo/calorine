@@ -8,9 +8,8 @@
 :program:`calorine`
 *******************
 
-:program:`calorine` is a Python library for constructing and sampling neuroevolution potentials (NEPs) via `GPUMD <https://gpumd.org/>`_.
-It provides ASE calculators, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows inspection NEP models.
-
+:program:`calorine` is a Python library for constructing and sampling neuroevolution potential (NEP) models via the `GPUMD <https://gpumd.org/>`_ package.
+It provides ASE calculators, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows inspection of NEP models.
 
 .. toctree::
    :maxdepth: 2

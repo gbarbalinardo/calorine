@@ -854,7 +854,7 @@ def test_read_structures_missing_train_or_test(tmpdir, file):
     _write_mock_nep_files(
         energy, [a.get_potential_energy() for a in atoms], 1
     )
-    _write_mock_nep_files(forces, [a.get_forces() for a in atoms], 3)
+    _write_mock_nep_files(forces, [a.get_forces() for a in atoms], '3N')
     _write_mock_nep_files(virial, [a.get_stress() for a in atoms], 6)
 
     with pytest.warns(UserWarning) as record:
