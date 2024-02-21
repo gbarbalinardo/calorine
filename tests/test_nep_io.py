@@ -492,6 +492,8 @@ def test_get_parity_data_flatten(
         structures=TenPbTeWithInfo, property=property, flatten=True
     )
     assert len(df_with_flatten) == count_with_flatten
+    assert df_with_flatten['target'].dtype == 'float64'
+    assert df_with_flatten['predicted'].dtype == 'float64'
 
 
 def _write_mock_nep_files(fname, quantity, shape):

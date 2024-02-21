@@ -437,4 +437,12 @@ def get_parity_data(
         for key, value in data.items():
             if len(np.shape(value[0])) > 0:
                 data[key] = np.concatenate(value).ravel().tolist()
-    return DataFrame(data)
+    df = DataFrame(data)
+    # In case of flatten, cast to float64 for compatibility
+    # with e.g. seaborn.
+    # Casting in this way breaks tensorial properties though,
+    # so skip it there.
+    if flatten:
+        df['target'] = df.target.astype('float64')
+        df['predicted'] = df.predicted.astype('float64')
+    return df
