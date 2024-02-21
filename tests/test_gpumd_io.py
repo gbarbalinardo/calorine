@@ -442,7 +442,7 @@ def test_write_read_runfile(tmpdir):
         ('dump_thermo', 2),
         ('dump_position', 3),
         ('run', 4),
-        ('ensemble', ('nvt_ber', 10.0, 10.3, 100.1337)),
+        ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
         (
             'fix_velocity',
             '10',

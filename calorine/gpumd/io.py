@@ -174,8 +174,6 @@ def read_runfile(filename: str) -> List[Tuple[str, list]]:
                 values = float(values[0])
             elif keyword in ['dump_thermo', 'dump_position', 'dump_restart', 'run']:
                 values = int(values[0])
-            elif keyword == 'ensemble':
-                values = tuple([values[0]] + [float(v) for v in values[1:]])
             elif len(values) == 1:
                 values = values[0]
             data.append((keyword, values))
