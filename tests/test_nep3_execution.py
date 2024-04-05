@@ -46,12 +46,22 @@ def structures():
 
 
 @pytest.fixture
-def setup_parameters():
-    return dict(seed=42,
-                n_splits=2,
-                overwrite=True)
+def setup_parameters(request):
+    if request.param == 'kfold':
+        return dict(mode='kfold',
+                    n_splits=2,
+                    seed=42,
+                    overwrite=True)
+    elif request.param == 'bagging':
+        return dict(mode='bagging',
+                    train_fraction=0.5,
+                    seed=42,
+                    n_splits=None,
+                    overwrite=True)
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_nep_execution(nep_parameters, structures, setup_parameters):
     """This function tests running the nep executable with input generated
     by calorine. Since running the nep binary takes a couple of

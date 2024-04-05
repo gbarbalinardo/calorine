@@ -38,17 +38,31 @@ def structures():
 
 
 @pytest.fixture
-def setup_parameters():
-    return dict(rootdir='test_dir',
-                seed=42,
-                n_splits=3,
-                overwrite=True)
+def setup_parameters(request):
+    if request.param == 'kfold':
+        return dict(mode='kfold',
+                    rootdir='test_dir',
+                    seed=42,
+                    n_splits=3,
+                    overwrite=True,
+                    train_fraction=None)
+    elif request.param == 'bagging':
+        return dict(mode='bagging',
+                    rootdir='test_dir',
+                    train_fraction=0.8,
+                    seed=42,
+                    n_splits=3,
+                    overwrite=True)
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_setup_training(nep_parameters, structures, setup_parameters):
     setup_training(nep_parameters, structures, **setup_parameters)
     rootdir = setup_parameters['rootdir']
     n_splits = setup_parameters['n_splits']
+    mode = setup_parameters['mode']
+    train_fraction = setup_parameters['train_fraction']
     assert exists(rootdir), 'Root directory not created'
 
     path = join_path(rootdir, 'nepmodel_full')
@@ -74,21 +88,32 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
 
         train_structures = read(join_path(path, 'train.xyz'), ':')
         test_structures = read(join_path(path, 'test.xyz'), ':')
-        test_size = int((1/n_splits) * len(structures))
-        train_size = len(structures) - test_size
-        assert len(train_structures) == train_size, \
-            'Incorrect number of training structures generated'
-        assert len(test_structures) == test_size, \
-            'Incorrect number of test structures generated'
-        all_test_structures.extend(test_structures)
-    # make sure that all structures have been in the test set exactly once
-    assert len(all_test_structures) == len(structures)
-    indices = [s.info['index'] for s in structures]
-    test_indices = [ts.info['index'] for ts in all_test_structures]
-    assert len(set(test_indices)) == len(structures)
-    assert set(indices) == set(test_indices)
+        if mode == 'kfold':
+            test_size = int((1/n_splits) * len(structures))
+            train_size = len(structures) - test_size
+            assert len(train_structures) == train_size, \
+                'Incorrect number of training structures generated'
+            assert len(test_structures) == test_size, \
+                'Incorrect number of test structures generated'
+            all_test_structures.extend(test_structures)
+        elif mode == 'bagging':
+            train_size = int(train_fraction * len(structures))
+            assert len(train_structures) == train_size, \
+                'Incorrect number of training structures generated'
+            assert len(test_structures) == len(structures) - train_size, \
+                'Incorrect number of test structures generated'
+
+    # make sure that all structures have been in the test set exactly once if kfold is used
+    if mode == 'kfold':
+        assert len(all_test_structures) == len(structures)
+        indices = [s.info['index'] for s in structures]
+        test_indices = [ts.info['index'] for ts in all_test_structures]
+        assert len(set(test_indices)) == len(structures)
+        assert set(indices) == set(test_indices)
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_setup_training_existing_dir_no_overwrite(nep_parameters, structures, setup_parameters):
     setup_parameters['overwrite'] = False
     with pytest.raises(FileExistsError) as excinfo:
@@ -98,6 +123,8 @@ def test_setup_training_existing_dir_no_overwrite(nep_parameters, structures, se
         'Incorrect error message for existing directory with no overwrite'
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_setup_training_invalid_n_splits(nep_parameters, structures, setup_parameters):
     setup_parameters['n_splits'] = 31
     with pytest.raises(ValueError) as excinfo:
@@ -106,6 +133,8 @@ def test_setup_training_invalid_n_splits(nep_parameters, structures, setup_param
         'Incorrect error message for invalid value for n_splits'
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_setup_training_n_splits_is_none(nep_parameters, structures, setup_parameters):
     setup_parameters['n_splits'] = None
     setup_training(nep_parameters, structures, **setup_parameters)
@@ -118,6 +147,8 @@ def test_setup_training_n_splits_is_none(nep_parameters, structures, setup_param
         'Incorrect number of test structures generated'
 
 
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
 def test_setup_training_nep_parameters(nep_parameters, structures, setup_parameters):
     setup_parameters['n_splits'] = None
     setup_training(nep_parameters, structures, **setup_parameters)
@@ -127,3 +158,32 @@ def test_setup_training_nep_parameters(nep_parameters, structures, setup_paramet
         assert key in rec, f'{key} missing from nep.in'
         val_read = rec[key]
         assert np.all(val_read == val_ref), f'{key} incorrectly written'
+
+
+@pytest.mark.parametrize('setup_parameters', [('bagging')], indirect=['setup_parameters'])
+def test_setup_training_invalid_train_fraction_bagging(nep_parameters, structures,
+                                                       setup_parameters):
+    setup_parameters['train_fraction'] = 1.5
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters, structures, **setup_parameters)
+    assert 'train_fraction (1.5) must be in (0,1]' in str(excinfo.value), \
+        'Incorrect error message for train_fraction outside of interval'
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold')], indirect=['setup_parameters'])
+def test_setup_training_invalid_train_fraction_kfold(nep_parameters, structures,
+                                                     setup_parameters):
+    setup_parameters['train_fraction'] = 1.5
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters, structures, **setup_parameters)
+    assert 'train_fraction cannot be set when mode kfold is used' in str(excinfo.value), \
+        'Incorrect error message for train_fraction set while kfold mode is used'
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold')], indirect=['setup_parameters'])
+def test_setup_training_unknown_mode(nep_parameters, structures, setup_parameters):
+    setup_parameters['mode'] = 'some-string'
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters, structures, **setup_parameters)
+    assert 'Unknown value for mode: some-string.' in \
+        str(excinfo.value), 'Incorrect error message for unknwon mode'

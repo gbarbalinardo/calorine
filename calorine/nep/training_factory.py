@@ -13,7 +13,9 @@ def setup_training(parameters: NamedTuple,
                    structures: List[Atoms],
                    enforced_structures: List[int] = [],
                    rootdir: str = '.',
+                   mode: str = 'kfold',
                    n_splits: int = None,
+                   train_fraction: float = None,
                    seed: int = 42,
                    overwrite: bool = False,
                    ) -> None:
@@ -33,10 +35,14 @@ def setup_training(parameters: NamedTuple,
         of a list of indices that refer to the content of the ``structures`` parameter
     rootdir
         root directory in which to create the input files
+    mode
+        how the test-train split is performed. Options: ``'kfold'`` and ``'bagging'``
     n_splits
         number of splits of the input structures in training and test sets that ought to be
         performed; by default no split will be done and all input structures will be used
         for training
+    train_fraction
+        fraction of structures to use for training when mode ``'bagging'`` is used
     seed
         random number generator seed to be used; this ensures reproducability
     overwrite
@@ -50,23 +56,29 @@ def setup_training(parameters: NamedTuple,
         raise ValueError(f'n_splits ({n_splits}) must be positive and'
                          f' must not exceed {len(structures)}.')
 
+    if mode == 'kfold' and train_fraction is not None:
+        raise ValueError(f'train_fraction cannot be set when mode {mode} is used')
+    elif mode == 'bagging' and (train_fraction <= 0 or train_fraction > 1):
+        raise ValueError(f'train_fraction ({train_fraction}) must be in (0,1]')
+
     rs = np.random.RandomState(seed)
     _prepare_training(parameters, structures, enforced_structures,
-                      rootdir, n_splits, rs)
+                      rootdir, mode, n_splits, train_fraction, rs)
 
 
 def _prepare_training(parameters: NamedTuple,
                       structures: List[Atoms],
                       enforced_structures: List[int],
                       rootdir: str,
+                      mode: str,
                       n_splits: Optional[int],
+                      train_fraction: Optional[float],
                       rs: np.random.RandomState) -> None:
     """Prepares training and test sets and writes structural data as well as parameters files.
 
     See class-level docstring for documentation of parameters.
     """
-    subdir = 'nepmodel_full'
-    dirname = join_path(rootdir, subdir)
+    dirname = join_path(rootdir, 'nepmodel_full')
     makedirs(dirname, exist_ok=True)
     _write_structures(structures, dirname, list(set(range(len(structures)))), [0])
     write_nepfile(parameters, dirname)
@@ -74,23 +86,51 @@ def _prepare_training(parameters: NamedTuple,
     if n_splits is None:
         return
 
-    kf = KFold(n_splits=n_splits, shuffle=True, random_state=rs)
     n_structures = len(structures)
     remaining_structures = list(set(range(n_structures)) - set(enforced_structures))
-    for k, (train_selection, test_selection) in enumerate(kf.split(remaining_structures)):
-        # append enforced structures at the end of the training set
-        train_selection = list(train_selection)
-        train_selection.extend(enforced_structures)
 
-        # sanity check: make sure there is no overlap between train and test
-        assert set(train_selection).intersection(set(test_selection)) == set(), \
-            'Train and test set should not overlap'
+    if mode == 'kfold':
+        kf = KFold(n_splits=n_splits, shuffle=True, random_state=rs)
+        for k, (train_selection, test_selection) in enumerate(kf.split(remaining_structures)):
+            # append enforced structures at the end of the training set
+            train_selection = list(train_selection)
+            train_selection.extend(enforced_structures)
 
-        subdir = f'nepmodel_split{k+1}'
-        dirname = join_path(rootdir, subdir)
-        makedirs(dirname, exist_ok=True)
-        _write_structures(structures, dirname, train_selection, test_selection)
-        write_nepfile(parameters, dirname)
+            # sanity check: make sure there is no overlap between train and test
+            assert set(train_selection).intersection(set(test_selection)) == set(), \
+                'Train and test set should not overlap'
+
+            subdir = f'nepmodel_split{k+1}'
+            dirname = join_path(rootdir, subdir)
+            makedirs(dirname, exist_ok=True)
+            _write_structures(structures, dirname, train_selection, test_selection)
+            write_nepfile(parameters, dirname)
+
+    elif mode == 'bagging':
+        for k in range(n_splits):
+            train_selection = rs.choice(
+                remaining_structures,
+                size=int(train_fraction * n_structures) - len(enforced_structures),
+                replace=False)
+
+            # append enforced structures at the end of the training set
+            train_selection = list(train_selection)
+            train_selection.extend(enforced_structures)
+
+            # add the remaining structures to the test set
+            test_selection = list(set(range(n_structures)) - set(train_selection))
+
+            # sanity check: make sure there is no overlap between train and test
+            assert set(train_selection).intersection(set(test_selection)) == set(), \
+                'Train and test set should not overlap'
+
+            dirname = join_path(rootdir, f'nepmodel_split{k+1}')
+            makedirs(dirname, exist_ok=True)
+            _write_structures(structures, dirname, train_selection, test_selection)
+            write_nepfile(parameters, dirname)
+
+    else:
+        raise ValueError(f'Unknown value for mode: {mode}.')
 
 
 def _write_structures(structures: List[Atoms],
