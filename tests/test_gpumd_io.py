@@ -386,6 +386,43 @@ def test_write_read_xyz_has_velocity(tmpdir):
     assert len(structure_read.get_array('group')[0]) == 2
 
 
+def test_write_read_xyz_has_masses(tmpdir):
+    """
+    Writes and reads an orthorhombic structure with array 'mass'.
+    Note that this is different from the ASE array of masses, which
+    is called 'masses'.
+    This case can occur if an existing xyz file is read with ASE
+    and then written to xyz again.
+    """
+    f = str(tmpdir.join('atoms.xyz'))
+    structure = Atoms(
+        'CCC', positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2)], cell=[1, 2, 3]
+    )
+    masses = np.array([1, 2, 3])
+    structure.new_array('mass', masses)
+    with pytest.warns(UserWarning) as record:
+        write_xyz(f, structure)
+    assert len(record) == 1
+    message = record[0].message.args[0]
+    assert 'Structure already has array "mass"; will use existing values.' == message
+    structure_read = read_xyz(f)
+    read_masses = structure_read.get_array('mass')
+    assert np.allclose(read_masses, masses)
+
+
+def test_write_read_xyz_groupings(tmpdir):
+    """Writes and reads a structure with groups"""
+    f = str(tmpdir.join('atoms.xyz'))
+    structure = Atoms(
+        'CCCC',
+        positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2), (0, 0, 3.3)],
+        cell=[1, 2, 3],
+    )
+    write_xyz(f, structure, groupings=[[[0, 1], [2, 3]], [[0], [1, 2, 3]]])
+    structure_read = read_xyz(f)
+    assert len(structure_read.get_array('group')[0]) == 2
+
+
 def test_write_xyz_invalid_groupings(tmpdir):
     """Tries to write with invalid groups"""
     f = tmpdir.join('atoms.xyz')
@@ -457,7 +494,7 @@ def test_write_read_runfile(tmpdir):
         assert len(orig_entry) == len(read_entry)
         for o, r in zip(orig_entry, read_entry):
             assert o == r
-            assert type(o) == type(r)
+            assert isinstance(o, type(r))
 
 
 def test_read_runfile_skips_blanks(tmpdir):
