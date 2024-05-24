@@ -1,3 +1,4 @@
+from warnings import warn
 from collections.abc import Iterable
 from pathlib import Path
 from typing import List, Tuple, Union
@@ -267,7 +268,12 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
     #       mass:R:1
     #       vel:R:3
     #       group:I:number_of_grouping_methods
-    _structure.new_array('mass', _structure.get_masses())
+    if _structure.has('mass'):
+        # If structure already has masses set, use those
+        warn('Structure already has array "mass"; will use existing values.')
+    else:
+        _structure.new_array('mass', _structure.get_masses())
+
     if has_velocity:
         _structure.new_array('vel', _structure.get_velocities())
     if groupings is not None:
