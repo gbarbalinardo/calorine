@@ -83,3 +83,10 @@ def test_get_force_constants_via_dispersion(material):
     band = phonon.get_band_structure_dict()
     assert np.allclose(band['distances'], qpt_lin, atol=1e-6)
     assert np.allclose(band['frequencies'][0], frequencies, atol=1e-4)
+
+
+def test_get_force_constants_with_phonopy_kwargs():
+    structure = bulk('Al', a=4.05, crystalstructure='fcc')
+    repeat = [2, 2, 2]
+    calculator = EMT()
+    get_force_constants(structure, calculator, repeat,  kwargs_phonopy=dict(symprec=1e-3))
