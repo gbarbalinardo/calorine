@@ -54,11 +54,10 @@ def get_force_constants(structure: Atoms,
     structure_ph = PhonopyAtoms(symbols=structure.symbols,
                                 cell=structure.cell,
                                 scaled_positions=structure.get_scaled_positions(),
-                                pbc=structure.pbc,
-                                **kwargs_phonopy)
+                                pbc=structure.pbc)
 
     # prepare supercells
-    phonon = Phonopy(structure_ph, supercell_matrix)
+    phonon = Phonopy(structure_ph, supercell_matrix, **kwargs_phonopy)
     phonon.generate_displacements(**kwargs_generate_displacements)
 
     # compute force constant matrix
