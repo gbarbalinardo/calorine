@@ -91,10 +91,10 @@ def _prepare_training(parameters: NamedTuple,
 
     if mode == 'kfold':
         kf = KFold(n_splits=n_splits, shuffle=True, random_state=rs)
-        for k, (train_selection, test_selection) in enumerate(kf.split(remaining_structures)):
+        for k, (train_indices, test_indices) in enumerate(kf.split(remaining_structures)):
             # append enforced structures at the end of the training set
-            train_selection = list(train_selection)
-            train_selection.extend(enforced_structures)
+            train_selection = [remaining_structures[x] for x in list(train_indices)]
+            test_selection = [remaining_structures[x] for x in list(test_indices)]
 
             # sanity check: make sure there is no overlap between train and test
             assert set(train_selection).intersection(set(test_selection)) == set(), \

@@ -187,3 +187,25 @@ def test_setup_training_unknown_mode(nep_parameters, structures, setup_parameter
         setup_training(nep_parameters, structures, **setup_parameters)
     assert 'Unknown value for mode: some-string.' in \
         str(excinfo.value), 'Incorrect error message for unknwon mode'
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_training_with_enforced(nep_parameters, structures, setup_parameters):
+    """Assert that the enforced structures appear in all the training sets"""
+    enforced_structures = [0, 1, 2, 3]
+    setup_training(nep_parameters, structures,
+                   enforced_structures=enforced_structures,
+                   **setup_parameters)
+
+    rootdir = setup_parameters['rootdir']
+    n_splits = setup_parameters['n_splits']
+    model_directories = [f'nepmodel_split{k}' for k in range(1, n_splits + 1)]
+    model_directories.append('nepmodel_full')
+    for model_dir in model_directories:
+        path = join_path(rootdir, 'nepmodel_full')
+        train_structures = read(join_path(path, 'train.xyz'), ':')
+        for enforced_index in enforced_structures:
+            # Assert that the structure appears exactly once
+            # in the training set
+            assert np.sum([s.info['index'] == enforced_index for s in train_structures]) == 1
