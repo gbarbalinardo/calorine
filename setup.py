@@ -126,7 +126,7 @@ if __name__ == '__main__':
         description=description,
         long_description=long_description,
         ext_modules=[nepy_cpp_module],
-        install_requires=['ase',
+        install_requires=['ase<=3.22.1',
                           'matplotlib',
                           'numpy',
                           'scikit-learn',
