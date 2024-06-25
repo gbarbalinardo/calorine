@@ -30,6 +30,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    tutorials/structure_relaxation
    tutorials/phonons
    tutorials/elastic_stiffness_tensor
+   tutorials/free_energy_tutorial
    tutorials/thermal_conductivity_from_bte
 
 .. toctree::
