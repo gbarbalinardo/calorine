@@ -73,7 +73,6 @@ class BuildExt(build_ext):
             opts.append("/DVERSION_INFO=\\'{}\\'"
                         .format(self.distribution.get_version()))
         opts.append('-O3')
-        opts.append('-shared')
         opts.append('-fPIC')
         for ext in self.extensions:
             ext.extra_compile_args = opts
