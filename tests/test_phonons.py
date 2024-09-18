@@ -90,3 +90,30 @@ def test_get_force_constants_with_phonopy_kwargs():
     repeat = [2, 2, 2]
     calculator = EMT()
     get_force_constants(structure, calculator, repeat,  kwargs_phonopy=dict(symprec=1e-3))
+
+
+@pytest.mark.parametrize(
+    'material',
+    [
+        ('aluminum'),
+        ('lead_telluride'),
+    ],
+    indirect=['material'],
+)
+def test_get_force_constants_with_custom_masses(material):
+    """
+    Ensure that we do not get the same results when changing the masses
+    Q-points shouldn't change, but the frequencies should shift by 1/sqrt(2)
+    when mass is doubled.
+    """
+    structure, calculator, repeat, bandpath, (qpt_lin, frequencies) = material
+    # Modify mass
+    mass = structure.get_masses()
+    structure.set_masses(mass*2)
+
+    phonon = get_force_constants(structure, calculator, repeat)
+    phonon.run_band_structure(bandpath)
+    band = phonon.get_band_structure_dict()
+    assert np.allclose(band['distances'], qpt_lin, atol=1e-6)
+    # Masses are doubled so frequencies are multipled by 1/sqrt(2)
+    assert np.allclose(band['frequencies'][0], frequencies * 1 / np.sqrt(2) , atol=1e-4)

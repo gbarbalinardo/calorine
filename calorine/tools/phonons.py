@@ -56,6 +56,9 @@ def get_force_constants(structure: Atoms,
                                 scaled_positions=structure.get_scaled_positions(),
                                 pbc=structure.pbc)
 
+    # make sure we are using the masses intended by the user
+    structure_ph.masses = structure.get_masses()
+
     # prepare supercells
     phonon = Phonopy(structure_ph, supercell_matrix, **kwargs_phonopy)
     phonon.generate_displacements(**kwargs_generate_displacements)
