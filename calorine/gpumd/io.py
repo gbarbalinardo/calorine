@@ -359,3 +359,70 @@ def read_mcmd(filename: str, accumulate: bool = True) -> DataFrame:
             data.append(record)
     df = DataFrame.from_dict(data)
     return df
+
+
+def read_thermodynamic_data(directory_name: str) -> DataFrame:
+    """Parses the data in a GPUMD output directory
+    and returns the content in the form of a :class:`DataFrame`.
+    This function reads the ``thermo.out`` and ``run.in`` files,
+    and returns the thermodynamic data including the time (in ps),
+    the pressure (in GPa), the side lengths of the simulation cell
+    (in Å), and the volume (in Å:sup:`3`).
+
+    Parameters
+    ----------
+    directory_name
+        Path to directory to be parsed.
+
+    Returns
+    -------
+        :class:`DataFrame` containing (augmented) thermodynamic data.
+    """
+
+    try:
+        params = read_runfile(f'{directory_name}/run.in')
+    except FileNotFoundError:
+        raise FileNotFoundError(f'No `run.in` file found in {directory_name}')
+
+    time_step, dump_thermo = None, None
+    for p, v in params:
+        if p == 'time_step':
+            if time_step is not None:
+                raise ValueError('There should only be a single occurrence'
+                                 ' of the `time_step` keyword in `run.in`.')
+            time_step = v
+        elif p == 'dump_thermo':
+            if dump_thermo is not None:
+                raise ValueError('This function can only handle runs with a single'
+                                 ' occurrence of the `dump_thermo` keyword in `dump.in`.')
+            dump_thermo = v
+    if time_step is None:
+        raise ValueError('Could not extract value of `time_step` keyword from `run.in` file.')
+    if dump_thermo is None:
+        raise ValueError('Could not extract value of `dump_thermo` keyword from `run.in` file.')
+
+    try:
+        df = read_thermo(f'{directory_name}/thermo.out')
+    except FileNotFoundError:
+        raise FileNotFoundError(f'No `thermo.out` file found in {directory_name}')
+    else:
+        df['time'] = df.index * dump_thermo * time_step * 1e-3   # in ps
+        df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
+        if 'cell_xy' in df:
+            df['alat'] = np.sqrt(df.cell_xx ** 2 + df.cell_xy ** 2 + df.cell_xz ** 2)
+            df['blat'] = np.sqrt(df.cell_yx ** 2 + df.cell_yy ** 2 + df.cell_yz ** 2)
+            df['clat'] = np.sqrt(df.cell_zx ** 2 + df.cell_zy ** 2 + df.cell_zz ** 2)
+            volume = (df.cell_xx * df.cell_yy * df.cell_zz +
+                      df.cell_xy * df.cell_yz * df.cell_xz +
+                      df.cell_xz * df.cell_yx * df.cell_zy -
+                      df.cell_xx * df.cell_yz * df.cell_zy -
+                      df.cell_xy * df.cell_yx * df.cell_zz -
+                      df.cell_xz * df.cell_yy * df.cell_zx)
+        else:
+            df['alat'] = df.cell_xx
+            df['blat'] = df.cell_yy
+            df['clat'] = df.cell_zz
+            volume = (df.cell_xx * df.cell_yy * df.cell_zz)
+        df['volume'] = volume
+
+    return df

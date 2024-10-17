@@ -12,6 +12,7 @@ from calorine.gpumd import (
     read_mcmd,
     read_runfile,
     read_thermo,
+    read_thermodynamic_data,
     read_xyz,
     write_runfile,
     write_xyz,
@@ -179,128 +180,102 @@ def test_read_mcmd():
 
 
 # --- read_thermo ---
-def test_read_thermo_orthorhombic():
-    """Reads a thermo.out file with an orthorhombic structure"""
-    thermo = read_thermo('tests/example_files/thermo_ortho_v3.2.out')
-    columns_check = thermo.columns == [
-        'temperature',
-        'kinetic_energy',
-        'potential_energy',
-        'stress_xx',
-        'stress_yy',
-        'stress_zz',
-        'cell_xx',
-        'cell_yy',
-        'cell_zz',
-    ]
-    assert columns_check.all()
+# 9 columns --> orthorhombic cell pre GPUMD v3.3.1
+orthorombic_pre_gpumd_v331 = [
+                'temperature',
+                'kinetic_energy',
+                'potential_energy',
+                'stress_xx',
+                'stress_yy',
+                'stress_zz',
+                'cell_xx',
+                'cell_yy',
+                'cell_zz',
+]
+
+# 15 columns --> triclinc cell pre GPUMD v3.3.1
+triclinic_pre_gpumd_v331 = [
+                'temperature',
+                'kinetic_energy',
+                'potential_energy',
+                'stress_xx',
+                'stress_yy',
+                'stress_zz',
+                'cell_xx',
+                'cell_xy',
+                'cell_xz',
+                'cell_yx',
+                'cell_yy',
+                'cell_yz',
+                'cell_zx',
+                'cell_zy',
+                'cell_zz',
+            ]
+
+# 12 columns --> orthorhombic cell GPUMD v3.3.1 forward
+orthorombic_post_gpumd_v331 = [
+                'temperature',
+                'kinetic_energy',
+                'potential_energy',
+                'stress_xx',
+                'stress_yy',
+                'stress_zz',
+                'stress_yz',
+                'stress_xz',
+                'stress_xy',
+                'cell_xx',
+                'cell_yy',
+                'cell_zz',
+            ]
+
+# 18 columns --> triclinic cell GPUMD v3.3.1 forward
+triclinic_post_gpumd_v331 = [
+                'temperature',
+                'kinetic_energy',
+                'potential_energy',
+                'stress_xx',
+                'stress_yy',
+                'stress_zz',
+                'stress_yz',
+                'stress_xz',
+                'stress_xy',
+                'cell_xx',
+                'cell_xy',
+                'cell_xz',
+                'cell_yx',
+                'cell_yy',
+                'cell_yz',
+                'cell_zx',
+                'cell_zy',
+                'cell_zz',
+            ]
 
 
-def test_read_thermo_triclinic():
-    """Reads a thermo.out file with an triclinic structure"""
-    thermo = read_thermo('tests/example_files/thermo_tri_v3.2.out')
-    columns_check = thermo.columns == [
-        'temperature',
-        'kinetic_energy',
-        'potential_energy',
-        'stress_xx',
-        'stress_yy',
-        'stress_zz',
-        'cell_xx',
-        'cell_xy',
-        'cell_xz',
-        'cell_yx',
-        'cell_yy',
-        'cell_yz',
-        'cell_zx',
-        'cell_zy',
-        'cell_zz',
-    ]
+@pytest.mark.parametrize('file,columns', [
+    ('thermo_ortho_v3.2.out', orthorombic_pre_gpumd_v331),
+    ('thermo_tri_v3.2.out', triclinic_pre_gpumd_v331),
+    ('thermo_ortho_v3.9.out', orthorombic_post_gpumd_v331),
+    ('thermo_tri_v3.9.out', triclinic_post_gpumd_v331)
+])
+def test_read_thermo_file_types(file, columns):
+    """Reads a thermo.out file with orthorombic and triclinic structures"""
+    thermo = read_thermo(f'tests/example_files/{file}')
+    columns_check = thermo.columns == columns
     assert columns_check.all()
 
 
 @pytest.mark.parametrize(
-    'test_input',
+    'thermo_test_input',
     [
-        # 9 columns --> orthorhombic cell pre GPUMD v3.3.1
-        (
-            [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'cell_xx',
-                'cell_yy',
-                'cell_zz',
-            ]
-        ),
-        # 15 columns --> triclinc cell pre GPUMD v3.3.1
-        (
-            [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'cell_xx',
-                'cell_xy',
-                'cell_xz',
-                'cell_yx',
-                'cell_yy',
-                'cell_yz',
-                'cell_zx',
-                'cell_zy',
-                'cell_zz',
-            ]
-        ),
-        # 12 columns --> orthorhombic cell GPUMD v3.3.1 forward
-        (
-            [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'stress_yz',
-                'stress_xz',
-                'stress_xy',
-                'cell_xx',
-                'cell_yy',
-                'cell_zz',
-            ]
-        ),
-        # 18 columns --> triclinic cell GPUMD v3.3.1 forward
-        (
-            [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'stress_yz',
-                'stress_xz',
-                'stress_xy',
-                'cell_xx',
-                'cell_xy',
-                'cell_xz',
-                'cell_yx',
-                'cell_yy',
-                'cell_yz',
-                'cell_zx',
-                'cell_zy',
-                'cell_zz',
-            ]
-        ),
+        (orthorombic_pre_gpumd_v331),
+        (triclinic_pre_gpumd_v331),
+        (orthorombic_post_gpumd_v331),
+        (triclinic_post_gpumd_v331)
     ],
 )
-def test_read_thermo_pass(test_input):
+def test_read_thermo_pass(thermo_test_input):
     """Reads dummy thermo.out files and checks that the correct columns are being returned"""
-    s = ' '.join(map(str, range(len(test_input)))) + '\n'
+    s = ' '.join(map(str, range(len(thermo_test_input)))) + '\n'
     tmpfile = tempfile.NamedTemporaryFile()
     with open(tmpfile.name, 'w') as f:
         for _ in range(10):
@@ -308,7 +283,7 @@ def test_read_thermo_pass(test_input):
     with open(tmpfile.name, 'r') as f:
         thermo = read_thermo(f.name)
     tmpfile.close()
-    columns_check = thermo.columns == test_input
+    columns_check = thermo.columns == thermo_test_input
     assert columns_check.all()
 
 
@@ -513,3 +488,93 @@ def test_read_runfile_malformed(tmpdir):
     with pytest.raises(ValueError) as e:
         read_runfile(str(run))
     assert 'Line 0 contains only one field:' in str(e)
+
+
+# --- Test read_thermodynamic_data ---
+@pytest.mark.parametrize('file,columns', [
+    ('thermo_ortho_v3.2.out', orthorombic_pre_gpumd_v331),
+    ('thermo_tri_v3.2.out', triclinic_pre_gpumd_v331),
+    ('thermo_ortho_v3.9.out', orthorombic_post_gpumd_v331),
+    ('thermo_tri_v3.9.out', triclinic_post_gpumd_v331)
+])
+def test_read_thermodynamic_data(tmpdir, file, columns):
+    thermo = tmpdir.join('thermo.out')
+    with open(f'tests/example_files/{file}', 'r') as r:
+        with open(thermo, 'w') as w:
+            lines = r.readlines()
+            w.writelines(lines)
+    # Write runfile
+    run = tmpdir.join('run.in')
+    keywords = [
+        ('time_step', 1.3),
+        ('velocity', 1.5),
+        ('dump_thermo', 2),
+        ('dump_position', 3),
+        ('run', 4),
+        ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
+        (
+            'fix_velocity',
+            '10',
+        ),  # Some keywords are not manually typecast; the fallback is string.
+        ('plumed', ('plumed.dat', '1000', '0')),
+    ]
+    write_runfile(str(run), keywords)
+
+    # Read
+    df = read_thermodynamic_data(str(tmpdir))
+    extra_columns = ['time', 'pressure', 'alat', 'blat', 'clat', 'volume']
+    columns.extend(extra_columns)
+    columns_check = df.columns == columns
+    assert columns_check.all()
+
+
+@pytest.mark.parametrize('keywords,message', [
+    ([('dump_thermo', 1)], 'Could not extract value of `time_step` keyword from `run.in` file.'),
+    ([('time_step', 1)], 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
+    ([
+        ('time_step', 1),
+        ('time_step', 2)
+     ], 'There should only be a single occurrence of the `time_step` keyword in `run.in`.'),
+    ([
+        ('dump_thermo', 1),
+        ('dump_thermo', 2)
+    ], 'This function can only handle runs with a single occurrence'
+        ' of the `dump_thermo` keyword in `dump.in`.')
+])
+def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, message):
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), keywords)
+
+    # Read
+    with pytest.raises(ValueError) as e:
+        read_thermodynamic_data(str(tmpdir))
+    assert message in str(e)
+
+
+def test_read_thermodynamic_data_no_run_in(tmpdir):
+    """Error out in case run.in or thermo.out is not defined"""
+    with pytest.raises(FileNotFoundError) as e:
+        read_thermodynamic_data(str(tmpdir))
+    assert 'No `run.in` file found in' in str(e)
+
+
+def test_read_thermodynamic_data_no_thermo_out(tmpdir):
+    """Error out in case thermo.out is undefined"""
+    run = tmpdir.join('run.in')
+    keywords = [
+        ('time_step', 1.3),
+        ('velocity', 1.5),
+        ('dump_thermo', 2),
+        ('dump_position', 3),
+        ('run', 4),
+        ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
+        (
+            'fix_velocity',
+            '10',
+        ),  # Some keywords are not manually typecast; the fallback is string.
+        ('plumed', ('plumed.dat', '1000', '0')),
+    ]
+    write_runfile(str(run), keywords)
+    with pytest.raises(FileNotFoundError) as e:
+        read_thermodynamic_data(str(tmpdir))
+    assert 'No `thermo.out` file found in' in str(e)
