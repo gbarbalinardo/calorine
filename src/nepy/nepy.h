@@ -23,6 +23,7 @@ public:
   std::vector<double> getDipoleGradient(double displacement, int method,
                                         double charge);
   std::vector<double> getPolarizability();
+  std::vector<double> getPolarizabilityGradient(double displacement, std::vector<int> components);
   std::vector<double> getLatentSpace();
   std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>
   getPotentialForcesAndVirials();

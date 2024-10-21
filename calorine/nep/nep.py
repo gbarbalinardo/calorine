@@ -245,7 +245,7 @@ def get_latent_space(
     Activation with shape `(natoms, N_neurons)`
     """
     if model_filename is None:
-        raise ValueError('Model must be defined!')
+        raise ValueError('Model is undefined')
     local_structure = structure.copy()
     natoms = len(local_structure)
     cell, symbols, positions, masses = _get_atomic_properties(local_structure)
@@ -281,7 +281,7 @@ def get_potential_forces_and_virials(
     virials with shape `(natoms, 9)`
     """
     if model_filename is None:
-        raise ValueError('Model must be defined!')
+        raise ValueError('Model is undefined')
 
     model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'potential':
@@ -326,7 +326,7 @@ def get_polarizability(
     polarizability with shape ``(3, 3)``
     """
     if model_filename is None:
-        raise ValueError('Model must be defined!')
+        raise ValueError('Model is undefined')
 
     model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'polarizability':
@@ -374,7 +374,7 @@ def get_dipole(
     dipole with shape ``(3,)``
     """
     if model_filename is None:
-        raise ValueError('Model must be defined!')
+        raise ValueError('Model is undefined')
 
     model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'dipole':
@@ -436,7 +436,7 @@ def get_dipole_gradient(
         dipole gradient with shape ``(N, 3, 3)``
     """
     if model_filename is None:
-        raise ValueError('Model must be defined!')
+        raise ValueError('Model is undefined')
 
     model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type != 'dipole':
@@ -859,3 +859,151 @@ def _predict_dipole_batch(
         if len(dipoles.shape) == 1:
             dipoles = dipoles.reshape(1, -1)
         return dipoles[:, :3]
+
+
+def _check_components_polarizability_gradient(component: Union[str, List[str]]) -> List[int]:
+    """
+    Verifies that the selected components are ok.
+    """
+    allowed_components = {
+            'x': 0,
+            'y': 1,
+            'z': 2,
+    }
+
+    # Check if chosen components are ok
+    if component == 'full':
+        components_to_compute = [0, 1, 2]
+    else:
+        components_list = [component] if isinstance(component, str) else component
+        components_to_compute = []
+        for c in components_list:
+            if c in allowed_components.keys():
+                components_to_compute.append(allowed_components[c])
+            elif c == 'full':
+                raise ValueError('Write ``component="full"`` to get all components.')
+            else:
+                raise ValueError(f'Invalid component {c}')
+        assert len(components_list) == len(components_to_compute), \
+            'Number of components to compute does not match.'
+    return components_to_compute
+
+
+def get_polarizability_gradient(
+    structure: Atoms,
+    model_filename: Optional[str] = None,
+    displacement: float = 0.01,
+    component: Union[str, List[str]] = 'full',
+    debug: bool = False,
+) -> np.ndarray:
+    """Calculates the dipole gradient for a given structure using finite differences.
+    A NEP model defined by a ``nep.txt`` file needs to be provided.
+    This function computes the derivatives using the second-order central difference
+    method with a C++ backend.
+
+    Parameters
+    ----------
+    structure
+        Input structure.
+    model_filename
+        Path to NEP model in ``nep.txt`` format. Defaults to ``None``.
+    displacement
+        Displacement in Å to use for finite differences. Defaults to ``0.01``.
+    component
+        Component or components of the polarizability tensor that the gradient
+        should be computed for.
+        The following components are available: ``x`, ``y``, ``z``, ``full``.
+        Option ``full`` computes the derivative whilst moving the atoms in each Cartesian
+        direction, which yields a tensor of shape ``(N, 3, 6)``.
+        Multiple components may be specified.
+        Defaults to ``full``.
+    debug
+        Flag to toggle debug mode. Prints GPUMD output (if applicable). Defaults to ``False``.
+
+
+    Returns
+    -------
+        polarizability gradient with shape ``(N, C, 6)`` where ``C``
+        is the number of components chosen.
+    """
+    if model_filename is None:
+        raise ValueError('Model is undefined')
+
+    model_type = _get_nep_contents(model_filename)[0]['model_type']
+    if model_type != 'polarizability':
+        raise ValueError('A NEP model trained for predicting polarizability must be used.')
+
+    components_to_compute = _check_components_polarizability_gradient(component)
+
+    local_structure = structure.copy()
+    polarizability_gradient = _polarizability_gradient_cpp(
+        local_structure,
+        model_filename,
+        displacement=displacement,
+        components=components_to_compute,
+        debug=debug,
+    )
+    return polarizability_gradient
+
+
+def _polarizability_gradient_to_3x3(natoms, pg):
+    """
+    Converts a polarizability gradient tensor with
+    shape (Natoms, 3, 6) to (Natoms, 3, 3, 3).
+    The 6 items in the polarizability gradient have
+    the following order from GPUMD: xx, yy, zz, xy, yz, zx.
+    """
+    gpumd_to_3x3_indices = np.array([
+        [0, 3, 5],
+        [3, 1, 4],
+        [5, 4, 2]
+    ])
+    polgrad_3x3 = np.zeros((natoms, 3, 3, 3))
+    for i in range(3):
+        for j in range(3):
+            index = gpumd_to_3x3_indices[i, j]
+            polgrad_3x3[:, :, i, j] = pg[:, :, index]
+    return polgrad_3x3
+
+
+def _polarizability_gradient_cpp(
+    structure: Atoms,
+    model_filename: str,
+    displacement: float,
+    components: List[int],
+    debug: bool = False,
+) -> np.ndarray:
+    """Calculates the polarizability gradient with finite differences, using NEP_CPU.
+
+    Parameters
+    ----------
+    structure
+        Input structure.
+    model_filename
+        Path to NEP model in ``nep.txt`` format.
+    displacement
+        Displacement in Å to use for finite differences. Defaults to ``0.01``.
+    components
+        List of components to compute. Integer values from 0 to 2 that corresponds
+        to indices in the ordered list [x, y, z]. Index 1 corresponds to the
+        derivative with regards to only the y positions of the atoms, and so forth.
+
+    Returns
+    -------
+        dipole gradient with shape ``(N, len(components), 3, 3)``
+    """
+    if displacement <= 0:
+        raise ValueError('Displacement must be > 0 Å')
+    # TODO possibly use components later to only move atoms in one cartesian direction
+    local_structure = structure.copy()
+    natoms = len(local_structure)
+    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
+    nepy = _setup_nepy(
+        model_filename, natoms, cell, symbols, positions, masses, debug
+    )
+    pg = np.array(
+        nepy.get_polarizability_gradient(displacement, components)
+        ).reshape(natoms, 3, 6)
+    # Convert to 3x3
+    polarizability_gradient = _polarizability_gradient_to_3x3(natoms, pg)
+    return polarizability_gradient[:, components, :, :]  # Only return the relevant components
