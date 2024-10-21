@@ -49,6 +49,11 @@ RUN \
     sphinxcontrib-bibtex \
     nbsphinx
 
+# Add hiphive
+RUN \
+  pip3 install \
+    hiphive
+
 # Install GPUMD
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
