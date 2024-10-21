@@ -10,7 +10,7 @@ from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
 
 from calorine.calculators import CPUNEP, GPUNEP
-from calorine.nep import get_dipole_gradient
+from calorine.nep import get_dipole_gradient, get_polarizability_gradient
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
@@ -70,6 +70,38 @@ def DipoleFile():
 @pytest.fixture
 def DipoleCPUNEP(DipoleFile):
     calc = CPUNEP(DipoleFile, debug=True)
+    return calc
+
+
+@pytest.fixture
+def BaZrO3():
+    return read('tests/example_files/polarizability/BaZrO3.xyz')
+
+
+@pytest.fixture
+def H2O():
+    return read('tests/example_files/polarizability/H2O.xyz')
+
+
+@pytest.fixture
+def PolarizabilityFileNEP3():
+    return 'tests/nep_models/nep3_polarizability_BaZrO3.txt'
+
+
+@pytest.fixture
+def PolarizabilityFileNEP4():
+    return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
+
+
+@pytest.fixture
+def PolarizabilityNEP3CPUNEP(PolarizabilityFileNEP3):
+    calc = CPUNEP(PolarizabilityFileNEP3, debug=True)
+    return calc
+
+
+@pytest.fixture
+def PolarizabilityNEP4CPUNEP(PolarizabilityFileNEP4):
+    calc = CPUNEP(PolarizabilityFileNEP4, debug=True)
     return calc
 
 
@@ -697,6 +729,142 @@ def test_get_dipole_gradient_invalid_potential(NEP3CPUNEP, PbTe):
         NEP3CPUNEP.atoms = PbTe
         NEP3CPUNEP.get_dipole_gradient()
     assert 'Dipole gradients are only defined for dipole NEP models.' in str(e)
+
+
+# --- get_polarizability ---
+def test_get_polarizability_NEP3(PolarizabilityNEP3CPUNEP, BaZrO3):
+    """
+    Case: NEP3 model supplied. Compares results to output from DFT.
+    """
+    PolarizabilityNEP3CPUNEP.atoms = BaZrO3
+    pol = PolarizabilityNEP3CPUNEP.get_polarizability()
+    dft_pol = BaZrO3.info['pol'].reshape(3, 3)
+    delta = pol - dft_pol
+
+    assert pol.shape == (3, 3)
+    assert np.allclose(delta.mean(), 0.0323862, atol=1e-12, rtol=1e-5)
+
+
+def test_get_polarizability_NEP4(PolarizabilityNEP4CPUNEP, H2O):
+    """
+    Case: NEP4 model supplied. Compares to hardcoded value.
+    """
+    PolarizabilityNEP4CPUNEP.atoms = H2O
+    pol = PolarizabilityNEP4CPUNEP.get_polarizability()
+    target = [
+        [2.04535449e0, 0.00000000e0, 0.0000000e0],
+        [0.00000000e0, 1.59665294e0, -1.25247035e-15],
+        [0.00000000e0, -1.25247035e-15, 1.67547474e0]
+    ]
+
+    assert pol.shape == (3, 3)
+    assert np.allclose(pol, target, atol=1e-12, rtol=1e-5)
+
+
+def test_get_polarizability_nepy_is_not_none(PolarizabilityNEP4CPUNEP, H2O):
+    """
+    Test functionality when nepy object has already been configured.
+    """
+    PolarizabilityNEP4CPUNEP.atoms = H2O
+    PolarizabilityNEP4CPUNEP._setup_nepy()
+
+    pol = PolarizabilityNEP4CPUNEP.get_polarizability()
+    assert pol.shape == (3, 3)
+
+
+def test_get_polarizability_invalid_potential(NEP3CPUNEP, PbTe):
+    """Tries to get dipole gradient with a non-polarizability model"""
+    with pytest.raises(ValueError) as e:
+        NEP3CPUNEP.atoms = PbTe
+        NEP3CPUNEP.get_polarizability()
+    assert 'Polarizability is only defined for polarizability NEP models.' in str(e)
+
+
+def test_get_polarizability_invalid_properties(PolarizabilityNEP4CPUNEP, H2O):
+    """Tries to get dipole gradient with a non-polarizability model"""
+    with pytest.raises(ValueError) as e:
+        PolarizabilityNEP4CPUNEP.atoms = H2O
+        PolarizabilityNEP4CPUNEP.get_polarizability(properties=['dipole'])
+    assert 'Polarizability is only defined for polarizability NEP models.' in str(e)
+
+
+# --- get_polarizability_gradient ---
+@pytest.mark.parametrize(
+        'component,tensor_size', [
+            ('x', 1),
+            ('y', 1),
+            ('z', 1),
+            (['x', 'y'], 2),
+            (['x', 'y', 'z'], 3),
+            ('full', 3)
+        ])
+@pytest.mark.parametrize('model_fixture,file_fixture,structure_fixture', [
+    ('PolarizabilityNEP3CPUNEP', 'PolarizabilityFileNEP3', 'BaZrO3'),
+    ('PolarizabilityNEP4CPUNEP', 'PolarizabilityFileNEP4', 'H2O')
+])
+def test_get_polarizability_gradient(request,
+                                     model_fixture,
+                                     file_fixture,
+                                     structure_fixture,
+                                     component,
+                                     tensor_size):
+    """
+    Polarizability gradients are computed using finite differences.
+    For computational efficiency we allow for only computing certain
+    components, which we test here.
+    """
+    # Ugly hacky workaround, but it's the only way
+    # to use fixtures in mark.parametrize:
+    # https://engineeringfordatascience.com/posts/pytest_fixtures_with_parameterize/
+    model = request.getfixturevalue(model_fixture)
+    file = request.getfixturevalue(file_fixture)
+    structure = request.getfixturevalue(structure_fixture)
+
+    N = len(structure)
+    displacement = 1e-2
+    # Test python implementation
+    gradient_python = get_polarizability_gradient(
+        structure,
+        model_filename=file,
+        displacement=displacement,
+        component=component
+    )
+    # Get CPUNEP implementation
+    model.atoms = structure
+    gradient = model.get_polarizability_gradient(
+            displacement=displacement,
+            component=component
+    )
+    assert gradient.shape == (N, tensor_size, 3, 3)
+    assert not np.allclose(gradient, 0, atol=1e-12, rtol=1e-6)
+    assert np.allclose(gradient, gradient_python, atol=1e-12, rtol=1e-6)
+
+
+def test_get_polarizability_gradient_nepy_is_not_none(PolarizabilityNEP4CPUNEP, H2O):
+    """
+    Test functionality when nepy object has already been set.
+    """
+    PolarizabilityNEP4CPUNEP.atoms = H2O
+    PolarizabilityNEP4CPUNEP._setup_nepy()
+
+    pol = PolarizabilityNEP4CPUNEP.get_polarizability_gradient()
+    assert pol.shape == (3, 3, 3, 3)
+
+
+def test_get_polarizability_gradient_invalid_potential(NEP3CPUNEP, PbTe):
+    """Tries to get polarizability gradient with a non-polarizability model"""
+    with pytest.raises(ValueError) as e:
+        NEP3CPUNEP.atoms = PbTe
+        NEP3CPUNEP.get_polarizability_gradient()
+    assert 'Polarizability gradients are only defined for polarizability NEP models.' in str(e)
+
+
+def test_get_polarizability_gradient_invalid_displacement(PolarizabilityNEP3CPUNEP, PbTe):
+    """Tries to get polarizability gradient with an invalid displacement"""
+    with pytest.raises(ValueError) as e:
+        PolarizabilityNEP3CPUNEP.atoms = PbTe
+        PolarizabilityNEP3CPUNEP.get_polarizability_gradient(displacement=-0.01)
+    assert 'displacement must be > 0 Å' in str(e)
 
 
 # --- meta data ---

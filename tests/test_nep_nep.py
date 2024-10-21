@@ -11,8 +11,9 @@ from calorine.nep.nep import (
     get_descriptors,
     get_dipole,
     get_dipole_gradient,
-    get_latent_space,
     get_polarizability,
+    get_polarizability_gradient,
+    get_latent_space,
     get_potential_forces_and_virials,
 )
 
@@ -47,6 +48,16 @@ def CON():
 
 
 @pytest.fixture
+def BaZrO3():
+    return read('tests/example_files/polarizability/BaZrO3.xyz')
+
+
+@pytest.fixture
+def H2O():
+    return read('tests/example_files/polarizability/H2O.xyz')
+
+
+@pytest.fixture
 def nep3_dipole():
     return 'tests/nep_models/nep4_dipole_Christian.txt'
 
@@ -54,6 +65,11 @@ def nep3_dipole():
 @pytest.fixture
 def nep3_pol():
     return 'tests/nep_models/nep3_polarizability_BaZrO3.txt'
+
+
+@pytest.fixture
+def nep4_pol():
+    return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
 
 
 def get_expected(path):
@@ -320,7 +336,7 @@ def test_get_potential_forces_and_virials_no_potential(PbTe):
     """Tries to get potentials, forces and virials without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_potential_forces_and_virials(PbTe)
-    assert 'Model must be defined!' in str(e)
+    assert 'Model is undefined' in str(e)
 
 
 def test_get_potential_forces_and_virials_invalid_potential(PbTe):
@@ -370,7 +386,7 @@ def test_get_dipole_no_potential(PbTe):
     """Tries to get dipole without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_dipole(PbTe)
-    assert 'Model must be defined!' in str(e)
+    assert 'Model is undefined' in str(e)
 
 
 def test_get_dipole_invalid_potential(PbTe):
@@ -705,7 +721,7 @@ def test_get_dipole_gradient_no_potential(PbTe):
             method='lmao',
             backend='c#',
         )
-    assert 'Model must be defined!' in str(e)
+    assert 'Model is undefined' in str(e)
 
 
 def test_get_dipole_gradient_invalid_backend(PbTe):
@@ -749,28 +765,12 @@ def test_get_dipole_gradient_invalid_displacement(backend, PbTe):
     assert 'Displacement must be > 0 Å' in str(e)
 
 
-def latent_space_reference(structure: Atoms, model_filename: str) -> np.ndarray:
-    """Reference function for computing the latent space representation of a structure"""
-    potential = read_model(model_filename)
-    # Network parameters
-    w0 = potential.ann_parameters['all_species']['w0']
-    b0 = potential.ann_parameters['all_species']['b0']
-    w1 = potential.ann_parameters['all_species']['w1']
-    d = get_descriptors(structure, model_filename=model_filename)
-    z0 = w0 @ d.T
-    a0 = np.tanh(z0 - b0)
-    z1 = a0.T * w1
-
-    return z1
-
-
 # --- get_polarizability ---
-def test_get_polarizability_NEP3(nep3_pol):
+def test_get_polarizability_NEP3(nep3_pol, BaZrO3):
     """Case: NEP3 model supplied. Compares results to output from DFT."""
-    structure = read('tests/example_files/polarizability/BaZrO3.xyz')
 
-    pol = get_polarizability(structure, model_filename=nep3_pol)
-    dft_pol = structure.info['pol'].reshape(3, 3)
+    pol = get_polarizability(BaZrO3, model_filename=nep3_pol)
+    dft_pol = BaZrO3.info['pol'].reshape(3, 3)
     delta = pol - dft_pol
 
     assert pol.shape == (3, 3)
@@ -781,7 +781,7 @@ def test_get_polarizability_no_potential(PbTe):
     """Tries to get dipole without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_polarizability(PbTe)
-    assert 'Model must be defined!' in str(e)
+    assert 'Model is undefined' in str(e)
 
 
 def test_get_polarizability_invalid_potential(PbTe):
@@ -789,6 +789,203 @@ def test_get_polarizability_invalid_potential(PbTe):
     with pytest.raises(ValueError) as e:
         get_polarizability(PbTe, model_filename='tests/nep_models/nep4_PbTe.txt')
     assert 'A NEP model trained for predicting polarizability must be used.' in str(e)
+
+
+# --- get_polarizability_gradient ---
+@pytest.mark.parametrize(
+        'component,tensor_size', [
+            ('x', 1),
+            ('y', 1),
+            ('z', 1),
+            (['x', 'y'], 2),
+            (['x', 'y', 'z'], 3),
+            ('full', 3)
+        ])
+@pytest.mark.parametrize('model_fixture,structure_fixture', [
+    ('nep3_pol', 'BaZrO3'),
+    ('nep4_pol', 'H2O')
+])
+def test_get_polarizability_gradient(request,
+                                     model_fixture,
+                                     structure_fixture,
+                                     component,
+                                     tensor_size):
+    """
+    Polarizability gradients are computed using finite differences.
+    For computational efficiency we allow for only computing certain
+    components, which we test here.
+    """
+    # Ugly hacky workaround, but it's the only way
+    # to use fixtures in mark.parametrize:
+    # https://engineeringfordatascience.com/posts/pytest_fixtures_with_parameterize/
+    model = request.getfixturevalue(model_fixture)
+    structure = request.getfixturevalue(structure_fixture)
+
+    N = len(structure)
+    # Test python implementation
+    gradient = get_polarizability_gradient(
+        structure,
+        model_filename=model,
+        displacement=1e-2,
+        component=component
+    )
+
+    assert gradient.shape == (N, tensor_size, 3, 3)
+    assert not np.allclose(gradient, 0, atol=1e-12, rtol=1e-6)
+    # Check symmetry
+    for atom_grad in gradient:
+        assert atom_grad.shape == (tensor_size, 3, 3)
+        for cartesian in atom_grad:
+            assert cartesian.shape == (3, 3)
+            assert np.allclose(cartesian, cartesian.T, atol=1e-12, rtol=1e-6)
+
+
+@pytest.mark.parametrize('component,message',
+                         [('ax', 'Invalid component ax'),
+                          ('hej', 'Invalid component hej'),
+                          ('u wot', 'Invalid component u wot'),
+                          (['lmao', 'invalid'], 'Invalid component lmao'),
+                          (['full'], 'Write ``component="full"`` to get all components')]
+                         )
+def test_get_polarizability_gradient_invalid_components(nep3_pol, BaZrO3, component, message):
+    with pytest.raises(ValueError) as e:
+        get_polarizability_gradient(
+            BaZrO3,
+            model_filename=nep3_pol,
+            displacement=1e-2,
+            component=component
+        )
+    assert message in str(e)
+
+
+def _get_shifted_polarizability(model, structure, d, atom=0, cartesian=0):
+    """
+    Utility function for computing shifted polarizabilities.
+    By default shift the first atom in the x direction by d.
+    """
+    copy = structure.copy()
+    positions = copy.get_positions()
+    positions[atom, cartesian] += d  # move in x direction
+    copy.set_positions(positions)
+    shifted_pol = (
+        get_polarizability(copy, model_filename=model)
+    )
+    return shifted_pol
+
+
+@pytest.mark.parametrize(
+        'component,index', [
+            ('x', [0]),
+            ('y', [1]),
+            ('z', [2]),
+            (['x', 'y'], [0, 1]),
+            (['x', 'y', 'z'], [0, 1, 2]),
+            (['x', 'x', 'x'], [0, 0, 0]),
+            ('full', [0, 1, 2])
+        ])
+def test_get_polarizability_gradient_numeric(nep4_pol, component, index):
+    """Compare gradient to manually computed, for a two atom system"""
+    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]])
+    # Calculate expected polarizability gradient
+    displacement = 0.01
+    expected_full = []
+    for i in range(len(structure)):
+        for j in range(3):
+            pol_forward = _get_shifted_polarizability(
+                    nep4_pol,
+                    structure,
+                    displacement,
+                    atom=i,
+                    cartesian=j
+            )
+            pol_backward = _get_shifted_polarizability(
+                    nep4_pol,
+                    structure,
+                    -displacement,
+                    atom=i,
+                    cartesian=j
+            )
+            expected_atom_i_cart_j = (pol_forward - pol_backward) / (2*displacement)
+            expected_full.append(expected_atom_i_cart_j)
+    expected_full = np.array(expected_full).reshape(2, 3, 3, 3)
+    expected = expected_full[:, index, :]
+    gradient = get_polarizability_gradient(
+        structure,
+        model_filename=nep4_pol,
+        displacement=displacement,
+        component=component
+    )
+    # Really small values are possible off relatively (so a bit high rtol),
+    # but the absolute errors should be really small.
+    # C++ uses second order central differences whilst this Python script
+    # only uses first order, leading to a slight systematic discrepancy.
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=5e-3)
+
+
+def test_get_polarizability_gradient_numeric_hardcoded(nep4_pol):
+    """Compare gradient to manually computed, for a two atom system"""
+    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]])
+
+    # Coompute numerical value
+    # pol = (
+    #     get_polarizability(structure, model_filename=nep4_pol)
+    # )
+
+    # displacement = 0.01
+    # pol_forward = _get_shifted_polarizability(displacement)
+    # pol_backward = _get_shifted_polarizability(-displacement)
+    # expected_full = (pol_forward - pol_backward) / (2*displacement)
+
+    expected = [
+        [-3.33066907e-14,  0.0000000000e0, 5.75558865e-1],
+        [0.0000000000e0, -2.22044605e-14, 0.000000000e0],
+        [5.75558865e-01,  0.0000000000e0, 0.000000000e0]
+    ]
+    gradient_cpp = get_polarizability_gradient(
+        structure,
+        model_filename=nep4_pol,
+        displacement=0.01,
+        component='full'
+    )
+    gradient = gradient_cpp[0, 0, :, :]
+    # Really small values are possible off relatively (so a bit high rtol),
+    # but the absolute errors should be really small.
+    # C++ uses second order central differences whilst this Python script
+    # only uses first order, leading to a slight systematic discrepancy.
+    assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-4)
+
+
+def test_get_polarizability_gradient_invalid_potential(PbTe):
+    """Tries to get polarizability gradient with a non-dipole potential"""
+    with pytest.raises(ValueError) as e:
+        get_polarizability_gradient(
+            PbTe,
+            model_filename='tests/nep_models/nep4_PbTe.txt',
+            displacement=0.01,
+        )
+    assert 'A NEP model trained for predicting polarizability must be used.' in str(e)
+
+
+def test_get_polarizability_gradient_no_potential(PbTe):
+    """Tries to get polarizability gradient without a potential"""
+    with pytest.raises(ValueError) as e:
+        get_polarizability_gradient(
+            PbTe,
+            model_filename=None,
+            displacement=0.01
+        )
+    assert 'Model is undefined' in str(e)
+
+
+def test_get_polarizability_gradient_invalid_displacement(PbTe, nep4_pol):
+    """Tries to get dipole gradient with an invalid displacement"""
+    with pytest.raises(ValueError) as e:
+        get_polarizability_gradient(
+            PbTe,
+            model_filename=nep4_pol,
+            displacement=0,
+        )
+    assert 'Displacement must be > 0 Å' in str(e)
 
 
 # --- get_latent_space ---
@@ -805,7 +1002,22 @@ def test_get_latent_space_no_potential(PbTe):
     """Tries to get latent space without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_latent_space(PbTe)
-    assert 'Model must be defined!' in str(e)
+    assert 'Model is undefined' in str(e)
+
+
+def latent_space_reference(structure: Atoms, model_filename: str) -> np.ndarray:
+    """Reference function for computing the latent space representation of a structure"""
+    potential = read_model(model_filename)
+    # Network parameters
+    w0 = potential.ann_parameters['all_species']['w0']
+    b0 = potential.ann_parameters['all_species']['b0']
+    w1 = potential.ann_parameters['all_species']['w1']
+    d = get_descriptors(structure, model_filename=model_filename)
+    z0 = w0 @ d.T
+    a0 = np.tanh(z0 - b0)
+    z1 = a0.T * w1
+
+    return z1
 
 
 # --- error handling in nepy ---

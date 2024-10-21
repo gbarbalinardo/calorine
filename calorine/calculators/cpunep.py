@@ -3,7 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 from tempfile import TemporaryFile
-from typing import List
+from typing import List, Union
 
 import numpy as np
 from ase import Atoms
@@ -12,6 +12,8 @@ from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
 from calorine.nep.model import _get_nep_contents
+from calorine.nep.nep import _check_components_polarizability_gradient, \
+        _polarizability_gradient_to_3x3
 
 
 class CPUNEP(Calculator):
@@ -74,6 +76,9 @@ class CPUNEP(Calculator):
         if self.model_type == 'dipole':
             # Only available for dipole models
             self.implemented_properties = ['dipole']
+        elif self.model_type == 'polarizability':
+            # Only available for polarizability models
+            self.implemented_properties = ['polarizability']
 
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
         if atoms is not None:
@@ -210,6 +215,14 @@ class CPUNEP(Calculator):
         if 'dipole' in self.implemented_properties:
             dipole = np.array(self.nepy.get_dipole())
             self.results['dipole'] = dipole
+        elif 'polarizability' in self.implemented_properties:
+            pol = np.array(self.nepy.get_polarizability())
+            polarizability = np.array([
+                    [pol[0], pol[3], pol[5]],
+                    [pol[3], pol[1], pol[4]],
+                    [pol[5], pol[4], pol[2]]
+                ])
+            self.results['polarizability'] = polarizability
         else:
             energies, forces, virials = self.nepy.get_potential_forces_and_virials()
             energies_per_atom = np.array(energies)
@@ -233,16 +246,12 @@ class CPUNEP(Calculator):
 
         Parameters
         ----------
-        structure
-            Input structure
-        model_filename
-            Path to NEP model. Defaults to ``None``.
+        displacement
+            Displacement in Å to use for finite differences. Defaults to 0.01 Å.
         method
             Method for computing gradient with finite differences.
             One of 'forward difference' and 'central difference'.
             Defaults to 'central difference'
-        displacement
-            Displacement in Å to use for finite differences. Defaults to 0.01 Å.
         charge
             System charge in units of the elemental charge.
             Used for correcting the dipoles before computing the gradient.
@@ -276,3 +285,83 @@ class CPUNEP(Calculator):
             )
         ).reshape(self.natoms, 3, 3)
         return dipole_gradient
+
+    def get_polarizability(
+        self,
+        atoms: Atoms = None,
+        properties: List[str] = None,
+        system_changes: List[str] = all_changes,
+    ) -> np.ndarray:
+        """Calculates the polarizability tensor for the current structure.
+        The model must have been trained to predict the polarizability.
+        This is a wrapper function for :func:`calculate`.
+
+        Parameters
+        ----------
+        atoms : Atoms, optional
+            System for which to calculate properties, by default None
+        properties : List[str], optional
+            Properties to calculate, by default None
+        system_changes : List[str], optional
+            Changes to the system since last call, by default all_changes
+
+        Returns
+        -------
+        polarizability with shape ``(3, 3)``
+        """
+        if properties is None:
+            properties = self.implemented_properties
+
+        if 'polarizability' not in properties:
+            raise ValueError('Polarizability is only defined for polarizability NEP models.')
+        self.calculate(atoms, properties, system_changes)
+        return self.results['polarizability']
+
+    def get_polarizability_gradient(
+        self,
+        displacement: float = 0.01,
+        component: Union[str, List[str]] = 'full',
+    ) -> np.ndarray:
+        """Calculates the dipole gradient for a given structure using finite differences.
+        This function computes the derivatives using the second-order central difference
+        method with a C++ backend.
+
+        Parameters
+        ----------
+        displacement
+            Displacement in Å to use for finite differences. Defaults to ``0.01``.
+        component
+            Component or components of the polarizability tensor that the gradient
+            should be computed for. The following components are available:
+                ``x`, ``y``, ``z``, ``full``
+            Option ``full`` computes the derivative whilst moving the atoms in each Cartesian
+            direction, which yields a tensor of shape (N, 3, 3, 3).
+            Multiple components may be specified.
+            Defaults to ``full``.
+
+
+        Returns
+        -------
+            polarizability gradient with shape ``(N, C, 3, 3)`` where ``C``
+            are the number of components chosen.
+        """
+        if 'polarizability' not in self.implemented_properties:
+            raise ValueError('Polarizability gradients are only defined'
+                             ' for polarizability NEP models.')
+
+        if displacement <= 0:
+            raise ValueError('displacement must be > 0 Å')
+
+        if self.nepy is None:
+            # Create new NEPY interface
+            self._setup_nepy()
+
+        component_array = _check_components_polarizability_gradient(component)
+
+        pg = np.array(
+            self.nepy.get_polarizability_gradient(
+                displacement, component_array
+            )
+        ).reshape(self.natoms, 3, 6)
+        polarizability_gradient = _polarizability_gradient_to_3x3(self.natoms, pg)
+        return polarizability_gradient[:, component_array, :, :]
