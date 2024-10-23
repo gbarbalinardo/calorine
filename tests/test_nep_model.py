@@ -11,18 +11,18 @@ from calorine.nep import get_dipole, get_polarizability, read_model
 
 def test_read_potential_case1():
     """Reads a NEP3 nep.txt file"""
-    potential = read_model('tests/example_files/nep.txt')
+    potential = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
     assert potential.zbl == (1, 2)
     assert potential.radial_cutoff == 8
     assert potential.angular_cutoff == 4
-    assert potential.n_max_radial == 4
-    assert potential.n_max_angular == 4
+    assert potential.n_max_radial == 8
+    assert potential.n_max_angular == 6
     assert potential.l_max_3b == 4
     assert potential.l_max_4b == 2
     assert potential.l_max_5b == 0
-    assert potential.n_basis_radial == 8
-    assert potential.n_basis_angular == 8
-    assert potential.n_neuron == 30
+    assert potential.n_basis_radial == 12
+    assert potential.n_basis_angular == 12
+    assert potential.n_neuron == 50
 
 
 def test_read_potential_case2():
@@ -60,14 +60,43 @@ def test_read_potential_case3():
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/example_files/nep.txt', 'tests/nep_models/nep4_PbTe.txt']
+    'nep_file,expected', [('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
+                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', [1.1, 0.9]),
+                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+                           [1.1, 0.9, 0.2])]
+                          )
+def test_read_potential_typewise_cutoffs(nep_file, expected):
+    """
+    Reads NEP models with and without typewise cutoffs, both regular and zbl.
+    """
+    potential = read_model(nep_file)
+    if expected is None:
+        assert potential.radial_typewise_cutoff_factor is None
+        assert potential.angular_typewise_cutoff_factor is None
+        assert potential.zbl_typewise_cutoff_factor is None
+    else:
+        if len(expected) == 2:
+            assert potential.radial_typewise_cutoff_factor == expected[0]
+            assert potential.angular_typewise_cutoff_factor == expected[1]
+        if len(expected) == 3:
+            assert potential.radial_typewise_cutoff_factor == expected[0]
+            assert potential.angular_typewise_cutoff_factor == expected[1]
+            assert potential.zbl_typewise_cutoff_factor == expected[2]
+
+
+@pytest.mark.parametrize(
+    'nep_file', ['tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+                 'tests/nep_models/nep4_PbTe.txt',
+                 'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+                 'tests/nep_models/nep5_PbTe.txt',
+                 'tests/nep_models/nep3_v3.8_CH_zbl.txt']
 )
 def test_potential_read_and_write_case1(nep_file):
     """
     Reads and rewrites a NEP nep.txt file, and verifies that
     the energies are consistent.
 
-    Test is performed both with a NEP3 and a NEP4 potential.
+    Test is performed both with NEP3, NEP4 and NEP5 potentials.
     """
 
     def get_energies(confs, fname):
@@ -77,14 +106,16 @@ def test_potential_read_and_write_case1(nep_file):
             energies.append(conf.get_potential_energy())
         return np.array(energies)
 
-    confs = []
-    confs.append(bulk('Pb', crystalstructure='fcc', a=4))
-    confs.append(bulk('Te', crystalstructure='fcc', a=4))
-
     fname = nep_file
+    potential = read_model(fname)
+    types = potential.types
+
+    confs = []
+    for s in types:
+        confs.append(bulk(s, crystalstructure='fcc', a=4))
+    print(types)
     ref_data = get_energies(confs, fname)
 
-    potential = read_model(fname)
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)
         new_data = get_energies(confs, tmp.name)
@@ -92,7 +123,7 @@ def test_potential_read_and_write_case1(nep_file):
 
     # Reorder species, check if predictions are invariant
     potential = read_model(fname)
-    potential.types = ['Te', 'Pb']
+    potential.types = np.flip(types)
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)
         new_data = get_energies(confs, tmp.name)
@@ -100,14 +131,17 @@ def test_potential_read_and_write_case1(nep_file):
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/example_files/nep.txt', 'tests/nep_models/nep4_PbTe.txt']
+    'nep_file', ['tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+                 'tests/nep_models/nep4_PbTe.txt',
+                 'tests/nep_models/nep5_PbTe.txt'
+                 ]
 )
 def test_potential_read_and_write_zero_parameters(nep_file):
     """
     Reads a NEP.txt file and sets all parameters to zero.
     Verifies that the prediction is exactly zero.
 
-    Test is performed both with a NEP3 and a NEP4 potential.
+    Test is performed with a NEP3, a NEP4 and a NEP5 potential.
     """
 
     def get_energies(confs, fname):
@@ -128,7 +162,11 @@ def test_potential_read_and_write_zero_parameters(nep_file):
     for key, params in model.ann_parameters.items():
         if isinstance(params, dict):
             for label, w in params.items():
-                model.ann_parameters[key][label] = np.zeros(w.shape)
+                if 'b1' in label:
+                    zeroed = 0.0
+                else:
+                    zeroed = np.zeros(w.shape)
+                model.ann_parameters[key][label] = zeroed
         else:
             model.ann_parameters[key] = np.zeros(np.array(params).shape)
 
@@ -280,7 +318,9 @@ def test_potential_str():
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/nep_models/CsPbI3-SCAN.txt', 'tests/nep_models/nep4_PbTe.txt']
+    'nep_file', ['tests/nep_models/CsPbI3-SCAN.txt',
+                 'tests/nep_models/nep4_PbTe.txt',
+                 'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt']
 )
 def test_potential_repr_html_(nep_file):
     fname = nep_file
@@ -308,6 +348,24 @@ def test_read_malformed_potential(tmp_path):
     with pytest.raises(IOError) as e:
         read_model(p)
     assert 'Failed to parse line 7 from' in str(e)
+
+
+def test_read_invalid_nep_version(tmp_path):
+    """Should fail, raising an ValueError."""
+    p = tmp_path / 'nep.txt'
+    rows = ['nep1337 2 C H',
+            'cutoff 8 4 12 12',
+            'n_max 8 6',
+            'basis_size 12 12',
+            'l_max 4 2 0',
+            'ANN 50 0'
+            '100']
+    rows.append('1.0')
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(AssertionError) as e:
+        read_model(p)
+    assert 'Invalid model file; only NEP versions 3, 4 and 5 are currently supported' in str(e)
 
 
 def test_read_invalid_keyword(tmp_path):
