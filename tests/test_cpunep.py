@@ -221,88 +221,6 @@ def test_get_tress_non_voigt_NEP3(PbTe):
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_dummy_NEP2(CO):
-    """Dummy NEP2 model supplied. Compares results to output from `nep_cpu` for another system"""
-    nep2 = 'tests/nep_models/CO_NEP2_dummy.txt'
-    calc = CPUNEP(nep2)
-    CO.calc = calc
-    energy = CO.get_potential_energy()
-    forces = CO.get_forces()
-    stress = CO.get_stress()
-
-    expected_forces = get_expected_forces(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out'
-    )
-    expected_stress = get_expected_stress(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out'
-    )
-
-    assert energy.shape == ()
-    assert forces.shape == (2, 3)
-    assert stress.shape == (6,)
-    assert np.allclose(forces[0, :], -forces[1, :], atol=1e-12, rtol=0)  # Newton III
-    assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
-    assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
-
-
-def test_get_potential_forces_and_stress_several_different_species(CON):
-    """Check that forces and stress are correct for a CON system.
-    Note that these forces/stress should be exactly zero for this system
-    since the NEP2 dummy potential treats all atom species as identical atm."""
-    nep2 = 'tests/nep_models/CON_NEP2_dummy.txt'
-    calc = CPUNEP(nep2)
-    CON.calc = calc
-    energy = CON.get_potential_energy()
-    forces = CON.get_forces()
-    stress = CON.get_stress()
-
-    expected_forces = get_expected_forces(
-        'tests/example_output/CON_NEP2_dummy_CON_3atom_force.out'
-    )
-    expected_stress = get_expected_stress(
-        'tests/example_output/CON_NEP2_dummy_CON_3atom_virial.out'
-    )
-
-    assert energy.shape == ()
-    assert forces.shape == (3, 3)
-    assert stress.shape == (6,)
-    assert np.allclose(forces[0, :], -forces[1, :], atol=1e-12, rtol=0)  # Newton III
-    assert np.allclose(forces, expected_forces, atol=1e-12, rtol=0)
-    assert np.allclose(forces, np.zeros((3, 3)), atol=1e-12, rtol=0)
-    assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
-    assert np.allclose(stress, np.zeros((6,)), atol=1e-12, rtol=0)
-
-
-def test_get_potential_forces_and_stress_dummy_NEP2_independent_of_species(PbTe, CO):
-    """Dummy NEP2 energies, forces and stress should be independent of atom species"""
-    nep2 = 'tests/nep_models/PbTe_NEP2_dummy.txt'
-    calc = CPUNEP(nep2)
-    PbTe.calc = calc
-    PbTe_energy = PbTe.get_potential_energy()
-    PbTe_forces = PbTe.get_forces()
-    PbTe_stress = PbTe.get_stress()
-
-    nep2 = 'tests/nep_models/CO_NEP2_dummy.txt'
-    calc = CPUNEP(nep2)
-    CO.calc = calc
-    CO_energy = CO.get_potential_energy()
-    CO_forces = CO.get_forces()
-    CO_stress = CO.get_stress()
-
-    expected_forces_CO = get_expected_forces(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_force.out'
-    )
-    expected_stress_CO = get_expected_stress(
-        'tests/example_output/CO_NEP2_dummy_CO_2atom_virial.out'
-    )
-
-    assert np.allclose(PbTe_energy, CO_energy, atol=1e-12, rtol=0)
-    assert np.allclose(PbTe_forces, CO_forces, atol=1e-12, rtol=0)
-    assert np.allclose(PbTe_stress, CO_stress, atol=1e-12, rtol=0)
-    assert np.allclose(CO_forces, expected_forces_CO, atol=1e-12, rtol=0)
-    assert np.allclose(CO_stress, expected_stress_CO, atol=1e-12, rtol=0)
-
-
 def test_get_potential_forces_and_stress_update_positions(PbTe):
     """Update the positions and make sure that the energies, forces and stress are also updated"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
@@ -871,8 +789,7 @@ def test_get_polarizability_gradient_invalid_displacement(PolarizabilityNEP3CPUN
 @pytest.mark.parametrize(
     'nep_file,version,species',
     [
-        ('./tests/nep_models/C_NEP2_dummy.txt', 2, ['C']),
-        ('./tests/nep_models/nep3_v3.2_PbTe_Fan22.txt', 3, ['Pb', 'Te']),
+        ('./tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 3, ['Pb', 'Te']),
         ('./tests/nep_models/nep4_dipole_Christian.txt', 4, ['F', 'Si', 'C', 'H']),
     ],
 )
@@ -886,10 +803,8 @@ def test_model_type_version_and_species(nep_file, version, species):
 @pytest.mark.parametrize(
     'nep_file,atoms,raises',
     [
-        ('./tests/nep_models/C_NEP2_dummy.txt', 'PbTe', True),
-        ('./tests/nep_models/nep3_v3.2_PbTe_Fan22.txt', 'C', True),
-        ('./tests/nep_models/C_NEP2_dummy.txt', 'CO', True),
-        ('./tests/nep_models/CO_NEP2_dummy.txt', 'C', False),
+        ('./tests/nep_models/nep3_v3.8_CH_zbl.txt', 'PbTe', True),
+        ('./tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 'C', True),
     ],
 )
 def test_CPUNEP_invalid_species(request, nep_file, atoms, raises):

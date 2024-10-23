@@ -1,7 +1,5 @@
 import contextlib
 import os
-import shutil
-import tempfile
 import warnings
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
@@ -11,71 +9,6 @@ from ase import Atoms
 
 import _nepy
 from calorine.nep.model import _get_nep_contents
-
-
-def _create_dummy_nep2(model_filename: str, symbols: List[str]) -> None:
-    """Create a dummy NEP2 model, i.e., a model for which there are no descriptor parameters.
-    This is to be used when one wants descriptors not pertaining to a specific NEP3 model.
-
-    Parameters
-    ----------
-    model_filename
-        Path to which the NEP2 model will be saved.
-    symbols
-        Atomic elements in the configuration for which to compute descriptors.
-    """
-    unique_symbols = []
-    for sym in symbols:
-        if sym not in unique_symbols:
-            unique_symbols.append(sym)
-    with open(model_filename, 'w') as f:
-        f.write(f'nep {len(unique_symbols)} ')
-        for symbol in unique_symbols:
-            f.write(f'{symbol} ')
-        f.write('\n')
-        # Write rest of header
-        f.write('cutoff 6 4\nn_max 15 8\nl_max 4\nANN 30 0\n')
-        # Write dummy parameters
-        # The number of parameters in the network is:
-        # N_par = (N_des+2)N_neu + 1 + N_typ**2 (n_max^R + n_max^A + 2)
-        # Default settings: 1621 + N_typ**2 * 25
-        # The last 52 1:s are the normalization parameters for the descriptors.
-        for _ in range(1621 + len(unique_symbols) ** 2 * 25 + 52):
-            f.write(f'  {1e0:e}\n')
-
-
-def _create_tmp_dir(debug: bool) -> str:
-    """Create temporary directory.
-
-    Parameters
-    ----------
-    debug
-        Flag that indicates if debugging. Use a hardcoded path when debugging.
-
-    Returns
-    -------
-    str
-         Path to temporary directory
-    """
-    if debug:
-        tmp_dir = './tmp_nepy/'
-        try:
-            os.mkdir(tmp_dir)
-            return tmp_dir
-        except FileExistsError:
-            raise FileExistsError('Please delete or move the conflicting directory.')
-    return tempfile.mkdtemp()
-
-
-def _clean_tmp_dir(directory: str) -> None:
-    """Remove temporary directory.
-
-    Parameters
-    ----------
-    directory
-        Path to temporary directory
-    """
-    shutil.rmtree(directory)
 
 
 def _get_atomic_properties(
@@ -183,8 +116,7 @@ def get_descriptors(
     structure: Atoms, model_filename: Optional[str] = None, debug: bool = False
 ) -> np.ndarray:
     """Calculates the NEP descriptors for a given structure. A NEP model defined by a nep.txt
-    can additionally be provided to get the NEP3 model specific descriptors. If no model is
-    provided, a dummy NEP2 model suitable for the provided structure will be created and used.
+    can additionally be provided to get the NEP3 model specific descriptors.
 
     Parameters
     ----------
@@ -204,24 +136,11 @@ def get_descriptors(
     natoms = len(local_structure)
     cell, symbols, positions, masses = _get_atomic_properties(local_structure)
 
-    use_dummy_nep2_potential = model_filename is None
-    if use_dummy_nep2_potential:
-        tmp_dir = _create_tmp_dir(debug)
-        model_filename = f'{tmp_dir}/nep.txt'
-        _create_dummy_nep2(model_filename, symbols)
-    else:
-        tmp_dir = None
-
     nepy = _setup_nepy(
         model_filename, natoms, cell, symbols, positions, masses, debug
     )
     all_descriptors = nepy.get_descriptors()
     descriptors_per_atom = np.array(all_descriptors).reshape(-1, natoms).T
-
-    if use_dummy_nep2_potential and tmp_dir and not debug:
-        _clean_tmp_dir(tmp_dir)
-    if use_dummy_nep2_potential and tmp_dir and debug:
-        print(f'DEBUG - Directory containing dummy nep.in: {tmp_dir}')
     return descriptors_per_atom
 
 

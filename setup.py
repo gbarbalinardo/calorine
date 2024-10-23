@@ -127,7 +127,7 @@ if __name__ == '__main__':
         ext_modules=[nepy_cpp_module],
         install_requires=['ase<=3.22.1',
                           'matplotlib',
-                          'numpy',
+                          'numpy<=1.26.4',
                           'scikit-learn',
                           'pandas>=0.23'],
         packages=find_packages(),

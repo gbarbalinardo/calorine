@@ -8,8 +8,8 @@ from ase.build import bulk
 from calorine.calculators import GPUNEP
 
 
-nep2_fname = 'tests/nep_models/PbTe_NEP2_dummy.txt'
 nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
 
 
 @pytest.fixture
@@ -44,13 +44,12 @@ def calculator(request, tmpdir) -> GPUNEP:
     nep_version, specified_dir = request.param
     if nep_version == 3:
         fname = nep3_fname
-    elif nep_version == 2:
-        fname = nep2_fname
+    elif nep_version == 4:
+        fname = nep4_fname
     else:
-        raise NotImplementedError('Only NEP2 and NEP3 are currently tested.')
+        raise NotImplementedError('Only NEP3 and NEP4 are currently tested.')
     if specified_dir:
-        return GPUNEP(fname,
-                      directory=tmpdir)
+        return GPUNEP(fname, directory=tmpdir)
     else:
         return GPUNEP(fname)
 
@@ -106,7 +105,7 @@ def runfile_matches_parameters(fname, parameters, model_filename):
 
 @pytest.mark.parametrize('fname, species',
                          [(nep3_fname, ('Te', 'Pb')),
-                          (nep2_fname, ('Te', 'Pb'))])
+                          (nep4_fname, ('Te', 'Pb'))])
 def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
@@ -120,7 +119,7 @@ def test_init(fname, species):
 @pytest.mark.parametrize('fname, directory, label, command',
                          [(nep3_fname, 'tmp',
                            'custom_label', 'custom_command'),
-                          (nep2_fname, 'tmp',
+                          (nep4_fname, 'tmp',
                            'custom_label', 'custom_command'),
                           (nep3_fname, 'tmp',
                            'custom_label', 'custom_command > out')])
@@ -148,7 +147,7 @@ def test_init_with_nonexistent_model():
 
 @pytest.mark.parametrize('calculator',
                          [(3, True),
-                          (2, True),
+                          (4, True),
                           (3, False)], indirect=['calculator'],
                          )
 def test_run_custom_md(PbTe, calculator, custom_parameters):
@@ -241,7 +240,7 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
 @pytest.mark.parametrize('calculator',
                          [(3, True),
                           (3, False),
-                          (2, False)], indirect=['calculator'],
+                          (4, False)], indirect=['calculator'],
                          )
 def test_write_runfile(calculator, custom_parameters):
     """Tests that single point parameters input file is properly written."""
@@ -264,9 +263,9 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
 
 
 @pytest.mark.parametrize('calculator, target_energy, target_stress',
-                         [((3, True), -4.8747868538,
-                           [-1.75264518e-01, -1.74415774e-01, -1.73915106e-01,
-                            -8.22096822e-08, -6.34192454e-08, -5.78386724e-03])],
+                         [((3, True), -4.9024500847,
+                           [-0.19135258, -0.19175288, -0.19367293,
+                            0.01169401, -0.00807756, 0.00527862])],
                          indirect=['calculator'],
                          )
 def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, calculator,
@@ -294,8 +293,8 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
 
 
 @pytest.mark.parametrize('calculator, target_forces',
-                         [((3, True), [[3.97592e-01, 2.74049e-01, 6.09441e-06],
-                                       [-3.97592e-01, -2.74049e-01, -6.09441e-06]])],
+                         [((3, True),  [[0.26666242, -0.37902399,  0.55214001],
+                                        [-0.26666242,  0.37902399, -0.55214001]])],
                          indirect=['calculator'],
                          )
 def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces):
@@ -309,7 +308,7 @@ def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces
 @pytest.mark.parametrize('calculator, expected_energy',
                          [((3, True), -4.8564407825),
                           ((3, False), -4.8564407825),
-                          ((2, False), 58.0)],
+                          ((4, False), -5.5740909576)],
                          indirect=['calculator'],
                          )
 def test_get_potential_energy(PbTe, calculator, expected_energy):
@@ -324,7 +323,8 @@ def test_get_potential_energy(PbTe, calculator, expected_energy):
                                        [-1.61652e-01, -1.08260e-01, -1.67526e-06]]),
                           ((3, False), [[1.61652e-01, 1.08260e-01, 1.67526e-06],
                                         [-1.61652e-01, -1.08260e-01, -1.67526e-06]]),
-                          ((2, False), [[0, 0, 0], [0, 0, 0]])],
+                          ((4, False), [[-2.68338771e-01, -1.78738842e-01, 1.48049088e-06],
+                                        [2.68338771e-01, 1.78738842e-01, -1.48049088e-06]])],
                          indirect=['calculator'],
                          )
 def test_get_forces(PbTe, calculator, expected_forces):
@@ -339,7 +339,8 @@ def test_get_forces(PbTe, calculator, expected_forces):
                                        -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
                           ((3, False), [-0.15837644, -0.15825044, -0.15815363,
                                         -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
-                          ((2, False), [0, 0, 0, 0, 0, 0])],
+                          ((4, False), [-1.37133437e-01, -1.36906274e-01, -1.36726348e-01,
+                                        -2.94310701e-08, 3.33591309e-08, 5.93805205e-04])],
                          indirect=['calculator'],
                          )
 def test_get_stress(PbTe, calculator, expected_stress):
@@ -421,7 +422,7 @@ def test_set_directory(calculator, tmpdir):
 @pytest.mark.parametrize('calculator, expected_energy',
                          [((3, True), -4.8564407825),
                           ((3, False), -4.8564407825),
-                          ((2, False), 58)],
+                          ((4, False), -5.5740909576)],
                          indirect=['calculator'],
                          )
 def test_calculator_reuse(PbTe, calculator, expected_energy):

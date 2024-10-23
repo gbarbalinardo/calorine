@@ -1,5 +1,5 @@
 # Base image
-FROM nvidia/cuda:11.7.1-devel-ubuntu20.04
+FROM nvidia/cuda:12.2.0-devel-ubuntu22.04
 
 # Base packages
 ARG DEBIAN_FRONTEND=noninteractive
@@ -58,7 +58,8 @@ RUN \
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v3.9.1 && \
+  # v3.9.5 commit with NEP5 as well as higher l_max
+  git checkout e3e23a298 && \
   cd src && \
   make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \

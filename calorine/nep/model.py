@@ -63,11 +63,7 @@ def _get_nep_contents(filename: str) -> Tuple[Dict, List]:
             data[flds[0]] = tuple(map(int, flds[1:]))
         elif flds[0].startswith('nep'):
             version = flds[0].replace('nep', '').split('_')[0]
-            if version == '':
-                # Case for NEP2
-                version = 2
-            else:
-                version = int(version)
+            version = int(version)
             data['version'] = version
             data['types'] = flds[2:]
             data['model_type'] = _get_model_type(flds)
@@ -85,61 +81,67 @@ class Model:
     Attributes
     ----------
     version : int
-        NEP version
+        NEP version.
     model_type: str
         One of ``potential``, ``dipole`` or ``polarizability``.
     types : Tuple[str, ...]
-        chemical species that this model represents
+        Chemical species that this model represents.
     radial_cutoff : float
-        the radial cutoff parameter in Å
+        The radial cutoff parameter in Å.
     angular_cutoff : float
-        the angular cutoff parameter in Å
+        The angular cutoff parameter in Å.
     max_neighbors_radial : int
-        maximum number of neighbors in neighbor list for radial terms
+        Maximum number of neighbors in neighbor list for radial terms.
     max_neighbors_angular : int
-        maximum number of neighbors in neighbor list for angular terms
+        Maximum number of neighbors in neighbor list for angular terms.
+    radial_typewise_cutoff_factor : float
+        The radial cutoff factor if use_typewise_cutoff is used.
+    angular_typewise_cutoff_factor : float
+        The angular cutoff factor if use_typewise_cutoff is used.
     zbl : Tuple[float, float]
-        inner and outer cutoff for transition to ZBL potential
+        Inner and outer cutoff for transition to ZBL potential.
+    zbl_typewise_cutoff_factor : float
+        Typewise cutoff when use_typewise_cutoff_zbl is used.
     n_basis_radial : int
-        number of radial basis functions :math:`n_\mathrm{basis}^\mathrm{R}`
+        Number of radial basis functions :math:`n_\mathrm{basis}^\mathrm{R}`.
     n_basis_angular : int
-        number of angular basis functions :math:`n_\mathrm{basis}^\mathrm{A}`
+        Number of angular basis functions :math:`n_\mathrm{basis}^\mathrm{A}`.
     n_max_radial : int
-        maximum order of Chebyshev polymonials included in
-        radial expansion :math:`n_\mathrm{max}^\mathrm{R}`
+        Maximum order of Chebyshev polymonials included in
+        radial expansion :math:`n_\mathrm{max}^\mathrm{R}`.
     n_max_angular : int
-        maximum order of Chebyshev polymonials included in
-        angular expansion :math:`n_\mathrm{max}^\mathrm{A}`
+        Maximum order of Chebyshev polymonials included in
+        angular expansion :math:`n_\mathrm{max}^\mathrm{A}`.
     l_max_3b : int
-        maximum expansion order for three-body terms :math:`l_\mathrm{max}^\mathrm{3b}`
+        Maximum expansion order for three-body terms :math:`l_\mathrm{max}^\mathrm{3b}`.
     l_max_4b : int
-        maximum expansion order for four-body terms :math:`l_\mathrm{max}^\mathrm{4b}`
+        Maximum expansion order for four-body terms :math:`l_\mathrm{max}^\mathrm{4b}`.
     l_max_5b : int
-        maximum expansion order for five-body terms :math:`l_\mathrm{max}^\mathrm{5b}`
+        Maximum expansion order for five-body terms :math:`l_\mathrm{max}^\mathrm{5b}`.
     n_descriptor_radial : int
-        dimension of radial part of descriptor
+        Dimension of radial part of descriptor.
     n_descriptor_angular : int
-        dimension of angular part of descriptor
+        Dimension of angular part of descriptor.
     n_neuron : int
-        number of neurons in hidden layer
+        Number of neurons in hidden layer.
     n_parameters : int
-        total number of parameters including scalers (which are not fit parameters)
+        Total number of parameters including scalers (which are not fit parameters).
     n_descriptor_parameters : int
-        number of parameters in descriptor
+        Number of parameters in descriptor.
     n_ann_parameters : int
-        number of neural network weights
+        Number of neural network weights.
     ann_parameters : Dict[Tuple[str, Dict[str, np.darray]]]
-        neural network weights
+        Neural network weights.
     q_scaler : List[float]
-        scaling parameters
+        Scaling parameters.
     radial_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
-        radial descriptor weights by combination of species; the array for each combination
+        Radial descriptor weights by combination of species; the array for each combination
         has dimensions of
-        :math:`(n_\mathrm{max}^\mathrm{R}+1) \times (n_\mathrm{basis}^\mathrm{R}+1)`
+        :math:`(n_\mathrm{max}^\mathrm{R}+1) \times (n_\mathrm{basis}^\mathrm{R}+1)`.
     angular_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
-        angular descriptor weights by combination of species; the array for each combination
+        Angular descriptor weights by combination of species; the array for each combination
         has dimensions of
-        :math:`(n_\mathrm{max}^\mathrm{A}+1) \times (n_\mathrm{basis}^\mathrm{A}+1)`
+        :math:`(n_\mathrm{max}^\mathrm{A}+1) \times (n_\mathrm{basis}^\mathrm{A}+1)`.
     """
 
     version: int
@@ -169,8 +171,11 @@ class Model:
     angular_descriptor_weights: Dict[Tuple[str, str], np.ndarray]
 
     zbl: Tuple[float, float] = None
+    zbl_typewise_cutoff_factor: float = None
     max_neighbors_radial: int = None
     max_neighbors_angular: int = None
+    radial_typewise_cutoff_factor: float = None
+    angular_typewise_cutoff_factor: float = None
 
     _special_fields = [
         'ann_parameters',
@@ -227,11 +232,15 @@ class Model:
             if self.zbl is not None:
                 f.write(f'zbl {" ".join(map(str, self.zbl))}\n')
             f.write(f'cutoff {self.radial_cutoff} {self.angular_cutoff}')
+            f.write(f' {self.max_neighbors_radial} {self.max_neighbors_angular}')
             if (
-                self.max_neighbors_radial is not None
-                and self.max_neighbors_angular is not None
+                self.radial_typewise_cutoff_factor is not None
+                and self.angular_typewise_cutoff_factor is not None
             ):
-                f.write(f' {self.max_neighbors_radial} {self.max_neighbors_angular}')
+                f.write(f' {self.radial_typewise_cutoff_factor}'
+                        f' {self.angular_typewise_cutoff_factor}')
+            if self.zbl_typewise_cutoff_factor:
+                f.write(f' {self.zbl_typewise_cutoff_factor}')
             f.write('\n')
             f.write(f'n_max {self.n_max_radial} {self.n_max_angular}\n')
             f.write(f'basis_size {self.n_basis_radial} {self.n_basis_angular}\n')
@@ -239,11 +248,11 @@ class Model:
             f.write(f'ANN {self.n_neuron} 0\n')
 
             # neural network weights
-            keys = self.types if self.version == 4 else ['all_species']
+            keys = self.types if self.version in (4, 5) else ['all_species']
             suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
             for suffix in suffixes:
                 for s in keys:
-                    # Order: w0, b0, w1
+                    # Order: w0, b0, w1 (, b1 if NEP5)
                     # w0 indexed as: n*N_descriptor + nu
                     w0 = self.ann_parameters[s][f'w0{suffix}']
                     b0 = self.ann_parameters[s][f'b0{suffix}']
@@ -257,6 +266,9 @@ class Model:
                         f.write(f'{b:15.7e}\n')
                     for v in w1[0, :]:
                         f.write(f'{v:15.7e}\n')
+                    if self.version == 5:
+                        b1 = self.ann_parameters[s][f'b1{suffix}']
+                        f.write(f'{b1:15.7e}\n')
                 b1 = self.ann_parameters[f'b1{suffix}']
                 f.write(f'{b1:15.7e}\n')
 
@@ -289,7 +301,7 @@ def read_model(filename: str) -> Model:
     Parameters
     ----------
     filename
-        input file name
+        Input file name.
     """
     data, parameters = _get_nep_contents(filename)
 
@@ -299,15 +311,20 @@ def read_model(filename: str) -> Model:
     assert data['version'] in [
         3,
         4,
-    ], 'Invalid model files; only NEP versions 3 and 4 are currently supported'
+        5,
+    ], 'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
 
     # split up cutoff tuple
-    assert len(data['cutoff']) in [2, 4]
+    assert len(data['cutoff']) in [4, 6, 7]
     data['radial_cutoff'] = data['cutoff'][0]
     data['angular_cutoff'] = data['cutoff'][1]
-    if len(data['cutoff']) == 4:
-        data['max_neighbors_radial'] = int(data['cutoff'][2])
-        data['max_neighbors_angular'] = int(data['cutoff'][3])
+    data['max_neighbors_radial'] = int(data['cutoff'][2])
+    data['max_neighbors_angular'] = int(data['cutoff'][3])
+    if len(data['cutoff']) >= 6:
+        data['radial_typewise_cutoff_factor'] = data['cutoff'][4]
+        data['angular_typewise_cutoff_factor'] = data['cutoff'][5]
+    if len(data['cutoff']) == 7:
+        data['zbl_typewise_cutoff_factor'] = data['cutoff'][6]
     del data['cutoff']
 
     # split up basis_size tuple
@@ -342,14 +359,23 @@ def read_model(filename: str) -> Model:
     n_types = len(data['types'])
     if data['version'] == 3:
         n = 1
-    else:  # version 4
+        n_bias = 1
+    elif data['version'] == 4:
         # one hidden layer per atomic species
         n = n_types
+        n_bias = 1
+    else:  # NEP5
+        # like nep4, but additionally has an
+        # individual bias term in the output
+        # layer for each species.
+        n = n_types
+        n_bias = 1 + n_types  # one global bias + one per species
+
     n_ann_input_weights = (n_descriptor + 1) * data['n_neuron']  # weights + bias
     n_ann_output_weights = data['n_neuron']  # only weights
     n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
-    ) * n + 1  # + single output bias
+    ) * n + n_bias
 
     n_descriptor_weights = n_types**2 * (
         (data['n_max_radial'] + 1) * (data['n_basis_radial'] + 1)
@@ -385,7 +411,7 @@ def read_model(filename: str) -> Model:
     n1 = 0
     n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias
     n_neuron = data['n_neuron']
-    keys = data['types'] if data['version'] == 4 else ['all_species']
+    keys = data['types'] if data['version'] in (4, 5) else ['all_species']
 
     n_count = 2 if is_polarizability_model else 1
     for count in range(n_count):
@@ -436,12 +462,21 @@ def read_model(filename: str) -> Model:
                 pars[s] = dict(w0=w0, b0=b0, w1=w1)
             else:
                 pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
+            # Jump to bias
             n1 += n_network_params
+            if n_bias > 1:
+                # For NEP5 models we additionally have one bias term per species.
+                # Currently NEP5 only exists for potential models, but we'll
+                # keep it here in case it gets added down the line.
+                bias_label = 'b1' if count == 0 else 'b1_polar'
+                pars[s][bias_label] = data['ann_parameters'][n1]
+                n1 += 1
+        # For NEP3 and NEP4 we only have one bias.
+        # For NEP5 we have one bias per species, and one global.
         if count == 0:
             pars['b1'] = data['ann_parameters'][n1]
         else:
             pars['b1_polar'] = data['ann_parameters'][n1]
-
     sum = 0
     for s in pars.keys():
         if s.startswith('b1'):
