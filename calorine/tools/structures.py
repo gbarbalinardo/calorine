@@ -1,5 +1,5 @@
 from ase import Atoms
-from ase.constraints import ExpCellFilter
+from ase.filters import FrechetCellFilter
 from ase.optimize import BFGS, LBFGS, FIRE, GPMin
 from ase.optimize.sciopt import SciPyFminBFGS
 
@@ -36,7 +36,7 @@ def relax_structure(structure: Atoms,
     if constant_cell:
         ucf = structure
     else:
-        ucf = ExpCellFilter(structure, constant_volume=constant_volume)
+        ucf = FrechetCellFilter(structure, constant_volume=constant_volume)
     kwargs['logfile'] = kwargs.get('logfile', None)
     if minimizer == 'bfgs':
         dyn = BFGS(ucf, **kwargs)
