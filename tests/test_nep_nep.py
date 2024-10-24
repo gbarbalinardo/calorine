@@ -220,9 +220,8 @@ def test_get_potential_forces_and_virials_malformed_potential(tmp_path, PbTe):
 def test_get_dipole_NEP3(nep3_dipole):
     """Case: NEP3 model supplied. Compares results to output from DFT."""
     structure = read('tests/example_files/dipole/test.xyz')
-
+    dft_dipole = structure.get_dipole_moment()
     dipole = get_dipole(structure, model_filename=nep3_dipole)
-    dft_dipole = structure.info['dipole']
     delta = dipole - dft_dipole
     assert dipole.shape == (3,)
     assert np.allclose(

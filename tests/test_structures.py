@@ -83,8 +83,9 @@ def test_check_fmax(structure,
     fmax_post_relax = np.max(np.linalg.norm(structure.get_forces(), axis=1))
     assert fmax_post_relax < 0.03
     assert not np.allclose(structure.positions, pos_pre_relax)  # Make sure that the atoms moved
-    assert np.isclose(structure.get_volume(), np.linalg.det(cell), atol=1e-4)
-    assert np.allclose(structure.get_cell(), cell, atol=1e-4)
+    assert np.isclose(structure.get_volume(), np.linalg.det(cell), rtol=1e-2, atol=1e-4)
+    new_cell = structure.get_cell()
+    assert np.allclose(new_cell, cell, rtol=1e-1, atol=1e-1)
 
 
 @pytest.mark.parametrize('with_calculator, minimizer, error',

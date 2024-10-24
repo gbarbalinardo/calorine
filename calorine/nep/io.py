@@ -65,17 +65,14 @@ def _write_structure_in_nep_format(structure: Atoms, f: TextIO) -> None:
     #       pos:R:3                          (mandatory)
     #       force:R:3 or forces:R:3          (mandatory)
     try:
-        energy = structure.get_potential_energy()
+        structure.get_potential_energy()
         structure.get_forces()  # calculate forces to have them on the Atoms object
-        structure.info['energy'] = energy
     except RuntimeError:
         raise RuntimeError('Failed to retrieve energy and/or forces for structure')
     if np.isclose(structure.get_volume(), 0):
         raise ValueError('Structure cell must have a non-zero volume!')
     try:
-        stress = structure.get_stress(voigt=False).flatten()
-        stress = ' '.join([f'{s:.6f}' for s in stress])
-        structure.info['stress'] = f'"{stress}"'
+        structure.get_stress()
     except RuntimeError:
         warn('Failed to retrieve stresses for structure')
     write(filename=f, images=structure, write_info=True, format='extxyz')
