@@ -440,7 +440,7 @@ def test_ase_correctly_parses_dump_forces_and_velocities(tmpdir):
         snapshots[-1].get_array('vel')[-1] == [-0.00033243, 0.00061451, 0.00044743]
     )
     assert all(
-        snapshots[-1].get_array('forces')[-1] == [-0.96089202, -0.01649800, -0.11494368]
+        snapshots[-1].get_forces()[-1] == [-0.96089202, -0.01649800, -0.11494368]
     )
 
 

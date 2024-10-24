@@ -1,14 +1,13 @@
 import os
 import tempfile
 import shutil
-import subprocess
 import warnings
 from collections.abc import Iterable
 from typing import Any, List, Tuple
 
 import numpy as np
 from ase import Atoms
-from ase.calculators.calculator import FileIOCalculator
+from ase.calculators.calculator import FileIOCalculator, OldShellProfile
 from ase.io import read as ase_read
 from ase.units import GPa
 from ..gpumd import write_xyz
@@ -93,8 +92,15 @@ class GPUNEP(FileIOCalculator):
             self._potential_path = os.path.relpath(
                 os.path.abspath(self.model_filename), self._directory)
 
-        FileIOCalculator.__init__(self, directory=self._directory, label=label,
-                                  atoms=atoms)
+        # Override the profile in ~/.config/ase/config.ini.
+        # See https://wiki.fysik.dtu.dk/ase/ase/
+        #            calculators/calculators.html#calculator-configuration
+        profile = OldShellProfile(command)
+        FileIOCalculator.__init__(self,
+                                  directory=self._directory,
+                                  label=label,
+                                  atoms=atoms,
+                                  profile=profile)
 
         # If the model file is missing we should abort immediately
         # such that we can provide a more clear error message
@@ -163,19 +169,7 @@ class GPUNEP(FileIOCalculator):
             return None
 
         # Execute the calculation.
-        # Once a new release of ASE is made
-        # (>3.22.1), the below lines can be replaced with
-        # self.execute()
-        command = self.command
-        proc = subprocess.Popen(command, shell=True, cwd=self.directory)
-
-        errorcode = proc.wait()
-        if errorcode:
-            path = os.path.abspath(self.directory)
-            msg = ('Calculator "{}" failed with command "{}" failed in '
-                   '{} with error code {}'.format(self.name, command,
-                                                  path, errorcode))
-            raise RuntimeError(msg)
+        self.execute()
 
         # Extract last snapshot if needed
         if return_last_atoms:

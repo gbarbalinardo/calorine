@@ -377,7 +377,7 @@ def test_get_potential_and_forces_no_potential():
 
 def test_get_potential_and_forces_no_atoms():
     """Tries to get potential and forces without specifying atoms"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep3 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     calc = CPUNEP(nep3)
     with pytest.raises(ValueError) as e:
         calc.calculate()
@@ -405,7 +405,7 @@ def test_CPU_GPU_equivalent(PbTe):
 
 def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep3 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     print(PbTeBulk.get_volume())
     # CPU
     PbTeBulk.calc = CPUNEP(nep3)
@@ -459,10 +459,9 @@ def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
 def test_get_dipole(DipoleCPUNEP):
     """Compares results to output from DFT."""
     structure = read('tests/example_files/dipole/test.xyz')
+    dft_dipole = structure.get_dipole_moment()
     structure.calc = DipoleCPUNEP
-
     dipole = structure.get_dipole_moment()
-    dft_dipole = structure.info['dipole']
     delta = dipole - dft_dipole
 
     assert dipole.shape == (3,)
