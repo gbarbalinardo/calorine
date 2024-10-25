@@ -1,16 +1,44 @@
 import os
-import tempfile
 import shutil
 import warnings
+import tempfile
 from collections.abc import Iterable
-from typing import Any, List, Tuple
+from typing import Any, List, Tuple, Union
 
 import numpy as np
 from ase import Atoms
 from ase.calculators.calculator import FileIOCalculator, OldShellProfile
 from ase.io import read as ase_read
 from ase.units import GPa
+
 from ..gpumd import write_xyz
+
+
+class GPUMDShellProfile(OldShellProfile):
+    """This class provides an ASE calculator for NEP calculations with
+    GPUMD.
+
+    Parameters
+    ----------
+    command : str
+        Command to run GPUMD with.
+        Default: ``gpumd``
+    gpu_identifier_index : int, None
+        Index that identifies the GPU that GPUNEP should be run with.
+        Typically, NVIDIA GPUs are enumerated with integer indices.
+        See https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#env-vars.
+        Set to None in order to use all available GPUs. Note that GPUMD exit with an error
+        when running with more than one GPU if your system is not large enough.
+        Default: 1
+    """
+    def __init__(self, command : str, gpu_identifier_index: Union[int, None]):
+        if gpu_identifier_index is not None:
+            # Do not set a specific device to use = use all available GPUs
+            self.cuda_environment_variables = f'CUDA_VISIBLE_DEVICES={gpu_identifier_index}'
+            command_with_gpus = f'export {self.cuda_environment_variables} && ' + command
+        else:
+            command_with_gpus = command
+        super().__init__(command_with_gpus)
 
 
 class GPUNEP(FileIOCalculator):
@@ -38,9 +66,14 @@ class GPUNEP(FileIOCalculator):
     command : str
         Command to run GPUMD with.
         Default: ``gpumd``
-    prefix : str
-        Filename (excluding file ending) for run script.
-        Default: ``to_run``
+    gpu_identifier_index : int
+        Index that identifies the GPU that GPUNEP should be run with.
+        Typically, NVIDIA GPUs are enumerated with integer indices.
+        See https://docs.nvidia.com/cuda/cuda-c-programming-guide/index.html#env-vars.
+        Set to None in order to use all available GPUs. Note that GPUMD exit with an error
+        when running with more than one GPU if your system is not large enough.
+        Default: 1
+
 
     Example
     -------
@@ -70,7 +103,9 @@ class GPUNEP(FileIOCalculator):
                  directory: str = None,
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
-                 command: str = command):
+                 command: str = command,
+                 gpu_identifier_index: Union[int, None] = 0
+                 ):
 
         # Determine run command
         # Determine whether to save stdout or not
@@ -80,7 +115,6 @@ class GPUNEP(FileIOCalculator):
         elif '>' not in command:
             command += ' > stdout'
         self.command = command
-
         self.model_filename = model_filename
 
         # Determine directory to run in
@@ -95,7 +129,7 @@ class GPUNEP(FileIOCalculator):
         # Override the profile in ~/.config/ase/config.ini.
         # See https://wiki.fysik.dtu.dk/ase/ase/
         #            calculators/calculators.html#calculator-configuration
-        profile = OldShellProfile(command)
+        profile = GPUMDShellProfile(command, gpu_identifier_index)
         FileIOCalculator.__init__(self,
                                   directory=self._directory,
                                   label=label,
