@@ -10,6 +10,25 @@
 
 :program:`calorine` is a Python library for constructing and sampling neuroevolution potential (NEP) models via the `GPUMD <https://gpumd.org/>`_ package.
 It provides ASE calculators, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows inspection of NEP models.
+Tutorials with common usage examples can be found under :ref:`Tutorials <tutorials>`, and a detailed function reference can be found under :ref:`Function reference <reference>`.
+
+The following snippet illustrates how a :doc:`CPUNEP calculator <calculators>` instance can be created given a NEP potential file, and how it can be used to predict the potential energy, forces, and stress for a structure. ::
+
+    from ase.io import read
+    from ase.build import bulk
+    from calorine.calculators import CPUNEP
+    
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.7)
+    calc = CPUNEP('nep-PbTe.txt')
+    structure.calc = calc
+
+    print('Energy (eV):', structure.get_potential_energy())
+    print('Forces (eV/Å):\n', structure.get_forces())
+    print('Stress (GPa):\n', structure.get_stress())
+
+If you use :program:`calorine` in any of your publications, please follow the :doc:`citation instructions <credits>` for how to properly cite this work.
+
+:program:`calorine` and its development are hosted on `gitlab <https://gitlab.com/materials-modeling/calorine>`_.
 
 .. toctree::
    :maxdepth: 2
@@ -19,6 +38,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    credits
 
 .. toctree::
+   :name: tutorials
    :maxdepth: 2
    :caption: Tutorials
 
@@ -34,6 +54,7 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    tutorials/thermal_conductivity_from_bte
 
 .. toctree::
+   :name: reference
    :maxdepth: 2
    :caption: Function reference
 
