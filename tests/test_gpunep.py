@@ -5,8 +5,9 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase.build import bulk
-from calorine.calculators import GPUNEP
+from ase.calculators.calculator import CalculationFailed
 
+from calorine.calculators import GPUNEP
 
 nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
 nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
@@ -118,7 +119,7 @@ def test_init(fname, species):
 
 @pytest.mark.parametrize('fname, directory, label, command',
                          [(nep3_fname, 'tmp',
-                           'custom_label', 'custom_command'),
+                           'custom_label', 'export CUDA_VISIBLE_DEVICES=1 && custom_command'),
                           (nep4_fname, 'tmp',
                            'custom_label', 'custom_command'),
                           (nep3_fname, 'tmp',
@@ -290,6 +291,56 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
     with pytest.raises(ValueError) as e:
         calculator.get_potential_energy_and_stresses_from_file()
     assert 'Failed to extract energy and/or stresses:' in str(e)
+
+
+@pytest.mark.parametrize('expected_energy',
+                         [(-4.8564407825)]
+                         )
+def test_get_potential_energy_with_changed_environment_variable(PbTe, expected_energy):
+    """Make sure setting the GPU identifier index explicitly does not change things"""
+    calculator = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    PbTe.calc = calculator
+    e = PbTe.get_potential_energy()
+    assert abs(e - expected_energy) < 1e-5
+
+
+def test_run_custom_md_with_changed_environment_variable(PbTe, custom_parameters):
+    """Make sure changing the number of GPUs does not change things"""
+    calculator = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    PbTe.calc = calculator
+    PbTe.calc = calculator
+    atoms = calculator.run_custom_md(custom_parameters, return_last_atoms=True)
+    assert isinstance(atoms, Atoms)
+    assert not np.allclose(atoms.get_positions(), PbTe.get_positions())
+
+
+def test_assert_gpu_identifier_does_not_change_system_env(PbTe):
+    """
+    Assert that setting the GPU identifier in GPUMD does not
+    change the system environment variable
+    """
+    device_before = os.environ.get('CUDA_VISIBLE_DEVICES', None)
+    calc = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    PbTe.calc = calc
+    PbTe.get_potential_energy()
+    device_after = os.environ.get('CUDA_VISIBLE_DEVICES', None)
+    assert device_after == device_before
+
+
+def test_succeed_to_set_gpu_identifier_to_None(PbTe):
+    """Setting GPU identifier to None should not crash"""
+    calc = GPUNEP(nep3_fname, gpu_identifier_index=None)
+    PbTe.calc = calc
+    PbTe.get_potential_energy()
+
+
+def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
+    """Tests failure when reading potential energy and stresses."""
+    calc = GPUNEP(nep3_fname, gpu_identifier_index=1337)
+    PbTe.calc = calc
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    assert 'with error code 1' in str(e)
 
 
 @pytest.mark.parametrize('calculator, target_forces',
