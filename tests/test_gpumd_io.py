@@ -86,17 +86,30 @@ def test_read_kappa_malformed_file(tmpdir):
 
 
 # --- read_hac ---
-def test_read_hac():
+@pytest.mark.parametrize('columns,exclude_currents,exclude_in_out', [
+    (['time', 'kz_tot', 'kx_tot', 'ky_tot'], True, True),
+    (['time', 'kx_in', 'kx_out', 'ky_in', 'ky_out', 'kz_tot', 'kx_tot', 'ky_tot'], True, False),
+    (['time',
+      'jin_jtot_x',
+      'jout_jtot_x',
+      'jin_jtot_y',
+      'jout_jtot_y',
+      'kx_in',
+      'kx_out',
+      'ky_in',
+      'ky_out',
+      'kz_tot',
+      'kx_tot',
+      'ky_tot',
+      'jjx_tot',
+      'jjy_tot',
+      'jjz_tot'], False, False)
+    ])
+def test_read_hac(columns, exclude_currents, exclude_in_out):
     """Reads a hac.out file"""
-    hac = read_hac('tests/example_files/hac.out')
-    columns_check = hac.columns == [
-        'time',
-        'kx_out',
-        'ky_out',
-        'kz_tot',
-        'kx_tot',
-        'ky_tot',
-    ]
+    hac = read_hac('tests/example_files/hac.out', exclude_currents, exclude_in_out)
+    print(hac.columns)
+    columns_check = hac.columns == columns
     assert columns_check.all()
     assert isinstance(hac.index[0], int)
     assert isinstance(hac['time'][0], np.float64)
@@ -110,8 +123,6 @@ def test_read_hac_single_row(tmpdir):
     hac = read_hac(str(p))
     columns_check = hac.columns == [
         'time',
-        'kx_out',
-        'ky_out',
         'kz_tot',
         'kx_tot',
         'ky_tot',
@@ -127,8 +138,6 @@ def test_read_hac_nan():
     hac = read_hac('tests/example_files/hac_nan.out')
     columns_check = hac.columns == [
         'time',
-        'kx_out',
-        'ky_out',
         'kz_tot',
         'kx_tot',
         'ky_tot',
@@ -510,7 +519,7 @@ def test_read_thermodynamic_data(tmpdir, file, columns):
         ('velocity', 1.5),
         ('dump_thermo', 2),
         ('dump_position', 3),
-        ('run', 4),
+        ('run', 100),
         ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
         (
             'fix_velocity',
@@ -528,27 +537,120 @@ def test_read_thermodynamic_data(tmpdir, file, columns):
     assert columns_check.all()
 
 
-@pytest.mark.parametrize('keywords,message', [
-    ([('dump_thermo', 1)], 'Could not extract value of `time_step` keyword from `run.in` file.'),
-    ([('time_step', 1)], 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
+@pytest.mark.parametrize('keywords,rows_in_thermo,max_time', [
     ([
         ('time_step', 1),
-        ('time_step', 2)
-     ], 'There should only be a single occurrence of the `time_step` keyword in `run.in`.'),
+        ('dump_thermo', 1),
+        ('run', 100),
+        ('dump_thermo', 1),
+        ('run', 100)
+    ], 200, 0.2),  # Time step propagates
+    ([
+        ('time_step', 1),
+        ('dump_thermo', 1),
+        ('run', 100),
+        ('time_step', 0.2),
+        ('dump_thermo', 5),
+        ('run', 100)
+    ], 120, 0.12),
+    ([
+        ('time_step', 1),
+        ('dump_thermo', 1),
+        ('run', 100),
+        ('time_step', 0.2),
+        ('dump_thermo', 5),
+        ('run', 100),
+        ('time_step', 0.4),
+        ('dump_thermo', 20),
+        ('run', 100)
+    ], 125, 0.16),
+    ([
+        ('time_step', 1),
+        ('dump_thermo', 1),
+        ('run', 100),
+        ('time_step', 0.2),  # remove the run with dump thermo
+        ('run', 100),
+        ('time_step', 0.4),
+        ('dump_thermo', 20),
+        ('run', 100)
+    ], 105, 0.14),
+])
+def test_read_thermodynamic_data_multiple_run_blocks(tmpdir, keywords, rows_in_thermo, max_time):
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), keywords)
+    thermo = tmpdir.join('thermo.out')
+    with open(thermo, 'w') as w:
+        for i in range(rows_in_thermo):
+            # Generate random thermo data in the style
+            # of GPUMDv3.9+
+            data = np.random.uniform(size=12)
+            row = ' '.join([str(d) for d in data]) + '\n'
+            w.write(row)
+
+    df = read_thermodynamic_data(str(tmpdir))
+    assert len(df) == rows_in_thermo
+    assert np.isclose(df.time.iloc[-1], max_time)
+
+
+@pytest.mark.parametrize('keywords,message', [
+    ([('time_step', 1),
+      ('run', 1)
+      ], 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
     ([
         ('dump_thermo', 1),
-        ('dump_thermo', 2)
-    ], 'This function can only handle runs with a single occurrence'
-        ' of the `dump_thermo` keyword in `dump.in`.')
+        ('run', 1)
+    ], 'Too many rows in `thermo.out` file (12) compared to'
+        ' expectation based on `run.in` file (1).'),
 ])
 def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, message):
     run = tmpdir.join('run.in')
     write_runfile(str(run), keywords)
 
+    # Create a thermo.out file with two rows.
+    thermo = tmpdir.join('thermo.out')
+    file = 'thermo_ortho_v3.9.out'
+    with open(f'tests/example_files/{file}', 'r') as r:
+        with open(thermo, 'w') as w:
+            lines = r.readlines()
+            w.writelines(lines)
+
     # Read
     with pytest.raises(ValueError) as e:
         read_thermodynamic_data(str(tmpdir))
     assert message in str(e)
+
+
+@pytest.mark.parametrize('keywords,message', [
+    ([
+        ('dump_thermo', 1),
+        ('run', 100)
+    ], 'Number of rows in `thermo.out` file (12) does not match'
+        ' expectation based on `run.in` file (100).'),
+    ([
+        ('dump_thermo', 1),
+        ('run', 6),
+        ('dump_thermo', 3),
+        ('run', 100),
+    ], 'Number of rows in `thermo.out` file (12) does not match'
+        ' expectation based on `run.in` file (39).')
+])
+def test_read_thermodynamic_data_run_in_warnings(tmpdir, keywords, message):
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), keywords)
+
+    # Create a thermo.out file with two rows.
+    thermo = tmpdir.join('thermo.out')
+    file = 'thermo_ortho_v3.9.out'
+    with open(f'tests/example_files/{file}', 'r') as r:
+        with open(thermo, 'w') as w:
+            lines = r.readlines()
+            w.writelines(lines)
+
+    # Read
+    with pytest.warns(UserWarning) as record:
+        read_thermodynamic_data(str(tmpdir))
+    assert len(record) == 1
+    assert message == record[0].message.args[0]
 
 
 def test_read_thermodynamic_data_no_run_in(tmpdir):
