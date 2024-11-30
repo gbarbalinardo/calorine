@@ -36,7 +36,9 @@ def read_kappa(filename: str) -> DataFrame:
     return df
 
 
-def read_hac(filename: str) -> DataFrame:
+def read_hac(filename: str,
+             exclude_currents: bool = True,
+             exclude_in_out: bool = True) -> DataFrame:
     """Parses a file in ``hac.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
     content and units can be found `here
@@ -46,6 +48,10 @@ def read_hac(filename: str) -> DataFrame:
     ----------
     filename
         Input file name.
+    exclude_currents
+        Do not include currents in output to save memory.
+    exclude_in_out
+        Do not include `in` and `out` parts of conductivity in output to save memory.
     """
     data = np.loadtxt(filename)
     if isinstance(data[0], np.float64):
@@ -63,10 +69,20 @@ def read_hac(filename: str) -> DataFrame:
     df = DataFrame(data=data, columns=tags)
     df['kx_tot'] = df.kx_in + df.kx_out
     df['ky_tot'] = df.ky_in + df.ky_out
-    # remove columns with less relevant data to save space
-    for col in df:
-        if 'jtot' in col or '_in' in col:
-            del df[col]
+    df['jjx_tot'] = df.jin_jtot_x + df.jout_jtot_x
+    df['jjy_tot'] = df.jin_jtot_y + df.jout_jtot_y
+    df['jjz_tot'] = df.jtot_jtot_z
+    del df['jtot_jtot_z']
+    if exclude_in_out:
+        # remove columns with in/out data to save space
+        for col in df:
+            if 'in' in col or 'out' in col:
+                del df[col]
+    if exclude_currents:
+        # remove columns with currents to save space
+        for col in df:
+            if col.startswith('j'):
+                del df[col]
     return df
 
 
@@ -384,45 +400,74 @@ def read_thermodynamic_data(directory_name: str) -> DataFrame:
     except FileNotFoundError:
         raise FileNotFoundError(f'No `run.in` file found in {directory_name}')
 
-    time_step, dump_thermo = None, None
+    blocks = []
+    time_step = 1.0  # GPUMD default
+    dump_thermo = None
     for p, v in params:
         if p == 'time_step':
-            if time_step is not None:
-                raise ValueError('There should only be a single occurrence'
-                                 ' of the `time_step` keyword in `run.in`.')
             time_step = v
         elif p == 'dump_thermo':
-            if dump_thermo is not None:
-                raise ValueError('This function can only handle runs with a single'
-                                 ' occurrence of the `dump_thermo` keyword in `dump.in`.')
             dump_thermo = v
-    if time_step is None:
-        raise ValueError('Could not extract value of `time_step` keyword from `run.in` file.')
-    if dump_thermo is None:
-        raise ValueError('Could not extract value of `dump_thermo` keyword from `run.in` file.')
+        elif p == 'run':
+            if dump_thermo is None:
+                raise ValueError(
+                    'Could not extract value of `dump_thermo` keyword from `run.in` file.')
+            # We do not require dump_thermo to exist for subsequent
+            # runs if it has been used for atleast one before.
+            # But if there has been no new dump_thermo, we
+            # should not create a block.
+            if (dump_thermo != 'DEFINEDONCE'):
+                blocks.append(dict(
+                    nsteps=v,
+                    time_step=time_step,
+                    dump_thermo=dump_thermo,
+                ))
+                dump_thermo = 'DEFINEDONCE'
 
     try:
         df = read_thermo(f'{directory_name}/thermo.out')
     except FileNotFoundError:
         raise FileNotFoundError(f'No `thermo.out` file found in {directory_name}')
+
+    expected_rows = sum([int(round(b['nsteps'] / b['dump_thermo'], 0))
+                         for b in blocks if b['dump_thermo'] is not None])
+    if len(df) != expected_rows:
+        warn(f'Number of rows in `thermo.out` file ({len(df)}) does not match'
+             f' expectation based on `run.in` file ({expected_rows}).')
+    if len(df) > expected_rows:
+        raise ValueError(f'Too many rows in `thermo.out` file ({len(df)}) compared to'
+                         f' expectation based on `run.in` file ({expected_rows}).')
+
+    # Fewer rows than expected should be ok, since the run may have crashed/not completed yet.
+    times = []
+    offset = 0.0
+    for b in blocks:
+        if b['dump_thermo'] is None:
+            continue
+        ns = int(round(b['nsteps'] / b['dump_thermo'], 0))
+        block_times = np.array(range(1, 1 + ns)) \
+            * b['dump_thermo'] * b['time_step'] * 1e-3   # in ps
+        block_times += offset
+        times.extend(block_times)
+        offset = times[-1]
+    df['time'] = times[:len(df)]
+
+    df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
+    if 'cell_xy' in df:
+        df['alat'] = np.sqrt(df.cell_xx ** 2 + df.cell_xy ** 2 + df.cell_xz ** 2)
+        df['blat'] = np.sqrt(df.cell_yx ** 2 + df.cell_yy ** 2 + df.cell_yz ** 2)
+        df['clat'] = np.sqrt(df.cell_zx ** 2 + df.cell_zy ** 2 + df.cell_zz ** 2)
+        volume = (df.cell_xx * df.cell_yy * df.cell_zz +
+                  df.cell_xy * df.cell_yz * df.cell_xz +
+                  df.cell_xz * df.cell_yx * df.cell_zy -
+                  df.cell_xx * df.cell_yz * df.cell_zy -
+                  df.cell_xy * df.cell_yx * df.cell_zz -
+                  df.cell_xz * df.cell_yy * df.cell_zx)
     else:
-        df['time'] = df.index * dump_thermo * time_step * 1e-3   # in ps
-        df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
-        if 'cell_xy' in df:
-            df['alat'] = np.sqrt(df.cell_xx ** 2 + df.cell_xy ** 2 + df.cell_xz ** 2)
-            df['blat'] = np.sqrt(df.cell_yx ** 2 + df.cell_yy ** 2 + df.cell_yz ** 2)
-            df['clat'] = np.sqrt(df.cell_zx ** 2 + df.cell_zy ** 2 + df.cell_zz ** 2)
-            volume = (df.cell_xx * df.cell_yy * df.cell_zz +
-                      df.cell_xy * df.cell_yz * df.cell_xz +
-                      df.cell_xz * df.cell_yx * df.cell_zy -
-                      df.cell_xx * df.cell_yz * df.cell_zy -
-                      df.cell_xy * df.cell_yx * df.cell_zz -
-                      df.cell_xz * df.cell_yy * df.cell_zx)
-        else:
-            df['alat'] = df.cell_xx
-            df['blat'] = df.cell_yy
-            df['clat'] = df.cell_zz
-            volume = (df.cell_xx * df.cell_yy * df.cell_zz)
-        df['volume'] = volume
+        df['alat'] = df.cell_xx
+        df['blat'] = df.cell_yy
+        df['clat'] = df.cell_zz
+        volume = (df.cell_xx * df.cell_yy * df.cell_zz)
+    df['volume'] = volume
 
     return df
