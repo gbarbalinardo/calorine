@@ -130,7 +130,7 @@ def get_descriptors(
 
     Returns
     -------
-    Descriptors for the supplied structure, with shape (natoms, descriptor components)
+    Descriptors for the supplied structure, with shape (number_of_atoms, descriptor components)
     """
     local_structure = structure.copy()
     natoms = len(local_structure)

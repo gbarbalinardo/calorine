@@ -15,7 +15,7 @@ CPU calculator
 --------------
 
 .. autoclass:: CPUNEP
-   :members: set_atoms
+   :members: set_atoms, get_descriptors, get_dipole_gradient, get_polarizability, get_polarizability_gradient
 
 
 GPU calculator
