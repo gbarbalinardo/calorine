@@ -10,7 +10,7 @@ from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
 
 from calorine.calculators import CPUNEP, GPUNEP
-from calorine.nep import get_dipole_gradient, get_polarizability_gradient
+from calorine.nep import get_dipole_gradient, get_polarizability_gradient, get_descriptors
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
@@ -381,7 +381,7 @@ def test_get_potential_and_forces_no_atoms():
     calc = CPUNEP(nep3)
     with pytest.raises(ValueError) as e:
         calc.calculate()
-    assert 'Atoms must be defined to get energies and forces.' in str(e)
+    assert 'Atoms must be defined when calculating properties.' in str(e)
 
 
 def test_CPU_GPU_equivalent(PbTe):
@@ -782,6 +782,50 @@ def test_get_polarizability_gradient_invalid_displacement(PolarizabilityNEP3CPUN
         PolarizabilityNEP3CPUNEP.atoms = PbTe
         PolarizabilityNEP3CPUNEP.get_polarizability_gradient(displacement=-0.01)
     assert 'displacement must be > 0 Å' in str(e)
+
+
+# --- get_descriptors ---
+@pytest.mark.parametrize('file_fixture,structure_fixture', [
+    ('PolarizabilityFileNEP3', 'BaZrO3'),
+    ('PolarizabilityFileNEP4', 'H2O'),
+    ('NEP3File', 'PbTe')
+])
+def test_get_descriptors_consistent(request,
+                                    file_fixture,
+                                    structure_fixture):
+    """Ensure that predictions from CPUNEP are consistent with get_descriptors()."""
+    # Ugly hacky workaround, but it's the only way
+    # to use fixtures in mark.parametrize:
+    # https://engineeringfordatascience.com/posts/pytest_fixtures_with_parameterize/
+    file = request.getfixturevalue(file_fixture)
+    structure = request.getfixturevalue(structure_fixture)
+    calc = CPUNEP(file)
+    structure.calc = calc
+
+    cpunep_descriptors = calc.get_descriptors()
+    ref_descriptors = get_descriptors(structure, file)
+    assert len(cpunep_descriptors) == len(structure)
+    assert np.allclose(cpunep_descriptors, ref_descriptors)
+
+
+def test_get_descriptors_move_atoms(PbTe, NEP3File):
+    calc = CPUNEP(NEP3File)
+    PbTe.calc = calc
+
+    # move one of the atoms
+    before = calc.get_descriptors()
+    r = PbTe.positions
+    r[0] += 0.2
+    PbTe.positions = r
+    after = calc.get_descriptors()
+    assert not np.allclose(before, after)
+
+
+def test_get_descriptors_no_atoms(PbTe, NEP3File):
+    calc = CPUNEP(NEP3File)
+    with pytest.raises(ValueError) as e:
+        calc.get_descriptors()
+    assert 'Atoms must be defined when calculating properties.' in str(e)
 
 
 # --- meta data ---

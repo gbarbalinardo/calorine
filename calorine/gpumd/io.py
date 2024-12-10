@@ -442,8 +442,6 @@ def read_thermodynamic_data(directory_name: str) -> DataFrame:
     times = []
     offset = 0.0
     for b in blocks:
-        if b['dump_thermo'] is None:
-            continue
         ns = int(round(b['nsteps'] / b['dump_thermo'], 0))
         block_times = np.array(range(1, 1 + ns)) \
             * b['dump_thermo'] * b['time_step'] * 1e-3   # in ps

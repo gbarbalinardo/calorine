@@ -108,7 +108,7 @@ class CPUNEP(Calculator):
         The output from `nep.cpp` is only written to STDOUT if debug == True
         """
         if self.atoms is None:
-            raise ValueError('Atoms must be defined to get energies and forces.')
+            raise ValueError('Atoms must be defined when calculating properties.')
         if self.atoms.cell.rank == 0:
             raise ValueError('Atoms must have a defined cell.')
 
@@ -212,10 +212,10 @@ class CPUNEP(Calculator):
             elif change == 'cell':
                 self._update_cell()
 
-        if 'dipole' in self.implemented_properties:
+        if 'dipole' in properties:
             dipole = np.array(self.nepy.get_dipole())
             self.results['dipole'] = dipole
-        elif 'polarizability' in self.implemented_properties:
+        elif 'polarizability' in properties:
             pol = np.array(self.nepy.get_polarizability())
             polarizability = np.array([
                     [pol[0], pol[3], pol[5]],
@@ -223,6 +223,10 @@ class CPUNEP(Calculator):
                     [pol[5], pol[4], pol[2]]
                 ])
             self.results['polarizability'] = polarizability
+        elif 'descriptors' in properties:
+            descriptors = np.array(self.nepy.get_descriptors())
+            descriptors_per_atom = descriptors.reshape(-1, self.natoms).T
+            self.results['descriptors'] = descriptors_per_atom
         else:
             energies, forces, virials = self.nepy.get_potential_forces_and_virials()
             energies_per_atom = np.array(energies)
@@ -258,7 +262,8 @@ class CPUNEP(Calculator):
             Defaults to 1.0.
 
         Returns
-        ------- dipole gradient with shape `(N, 3, 3)`
+        -------
+        dipole gradient with shape `(N, 3, 3)` where ``N`` are the number of atoms.
         """
         if 'dipole' not in self.implemented_properties:
             raise ValueError('Dipole gradients are only defined for dipole NEP models.')
@@ -332,18 +337,17 @@ class CPUNEP(Calculator):
             Displacement in Å to use for finite differences. Defaults to ``0.01``.
         component
             Component or components of the polarizability tensor that the gradient
-            should be computed for. The following components are available:
-                ``x`, ``y``, ``z``, ``full``
+            should be computed for.
+            The following components are available: `x`, `y`, `z`, `full`
             Option ``full`` computes the derivative whilst moving the atoms in each Cartesian
-            direction, which yields a tensor of shape (N, 3, 3, 3).
+            direction, which yields a tensor of shape ``(N, 3, 3, 3)``,
+            where ``N`` is the number of atoms.
             Multiple components may be specified.
             Defaults to ``full``.
 
-
         Returns
         -------
-            polarizability gradient with shape ``(N, C, 3, 3)`` where ``C``
-            are the number of components chosen.
+        polarizability gradient with shape ``(N, C, 3, 3)`` with ``C`` components chosen.
         """
         if 'polarizability' not in self.implemented_properties:
             raise ValueError('Polarizability gradients are only defined'
@@ -365,3 +369,28 @@ class CPUNEP(Calculator):
         ).reshape(self.natoms, 3, 6)
         polarizability_gradient = _polarizability_gradient_to_3x3(self.natoms, pg)
         return polarizability_gradient[:, component_array, :, :]
+
+    def get_descriptors(
+        self,
+        atoms: Atoms = None,
+        properties: List[str] = None,
+        system_changes: List[str] = all_changes,
+    ) -> np.ndarray:
+        """Calculates the descriptor tensor for the current structure.
+        This is a wrapper function for :func:`calculate`.
+
+        Parameters
+        ----------
+        atoms : Atoms, optional
+            System for which to calculate properties, by default None
+        properties : List[str], optional
+            Properties to calculate, by default None
+        system_changes : List[str], optional
+            Changes to the system since last call, by default all_changes
+
+        Returns
+        -------
+        descriptors with shape ``(number_of_atoms, descriptor_components)``
+        """
+        self.calculate(atoms, ['descriptors'], system_changes)
+        return self.results['descriptors']
