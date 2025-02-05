@@ -9,6 +9,7 @@ from ase.io import read, write
 from calorine.gpumd import (
     read_hac,
     read_kappa,
+    read_msd,
     read_mcmd,
     read_runfile,
     read_thermo,
@@ -83,6 +84,72 @@ def test_read_kappa_malformed_file(tmpdir):
     with pytest.raises(ValueError) as e:
         read_kappa(str(p))
     assert 'Input file contains 10 data columns. Expected 5 columns.' in str(e)
+
+
+# --- read_msd ---
+def test_read_msd():
+    """Reads a msd.out file"""
+    msd = read_msd('tests/example_files/msd.out')
+    columns_check = msd.columns == [
+        'time',
+        'msd_x',
+        'msd_y',
+        'msd_z',
+        'sdc_x',
+        'sdc_y',
+        'sdc_z',
+    ]
+    assert columns_check.all()
+    assert isinstance(msd.index[0], int)
+    assert isinstance(msd['msd_x'][0], np.float64)
+    assert msd.index[0] == 0
+
+
+def test_read_msd_single_row(tmpdir):
+    """Reads a single row msd.out file"""
+    p = tmpdir.join('msd.out')
+    p.write('0 1 2 3 4 5 6\n')
+    msd = read_msd(str(p))
+    columns_check = msd.columns == [
+        'time',
+        'msd_x',
+        'msd_y',
+        'msd_z',
+        'sdc_x',
+        'sdc_y',
+        'sdc_z',
+    ]
+    assert columns_check.all()
+    assert isinstance(msd.index[0], int)
+    assert isinstance(msd['msd_x'][0], np.float64)
+    assert msd.index[0] == 0
+
+
+def test_read_msd_nan():
+    """Reads a msd.out file filed with nans. Should this raise a warning?"""
+    msd = read_msd('tests/example_files/msd_nan.out')
+    columns_check = msd.columns == [
+        'time',
+        'msd_x',
+        'msd_y',
+        'msd_z',
+        'sdc_x',
+        'sdc_y',
+        'sdc_z',
+    ]
+    assert columns_check.all()
+    assert isinstance(msd.index[0], int)
+    assert isinstance(msd['msd_x'][0], np.float64)
+    assert msd.index[0] == 0
+
+
+def test_read_msd_malformed_file(tmpdir):
+    """Tries to read a malformed msd.out file"""
+    p = tmpdir.join('msd_invalid.out')
+    p.write('0 0 0 0 0 0 0 0 0 0 \n')
+    with pytest.raises(ValueError) as e:
+        read_msd(str(p))
+    assert 'Input file contains 10 data columns. Expected 7 columns.' in str(e)
 
 
 # --- read_hac ---
