@@ -36,6 +36,31 @@ def read_kappa(filename: str) -> DataFrame:
     return df
 
 
+def read_msd(filename: str) -> DataFrame:
+    """Parses a file in ``msd.out`` format from GPUMD and returns the
+    content as a data frame. More information concerning file format,
+    content and units can be found `here
+    <https://gpumd.org/gpumd/output_files/msd_out.html>`__.
+
+    Parameters
+    ----------
+    filename
+        Input file name.
+    """
+    data = np.loadtxt(filename)
+    if isinstance(data[0], np.float64):
+        # If only a single row in msd.out, append a dimension
+        data = data.reshape(1, -1)
+    tags = 'time msd_x msd_y msd_z sdc_x sdc_y sdc_z'.split()
+    if len(data[0]) != len(tags):
+        raise ValueError(
+            f'Input file contains {len(data[0])} data columns.'
+            f' Expected {len(tags)} columns.'
+        )
+    df = DataFrame(data=data, columns=tags)
+    return df
+
+
 def read_hac(filename: str,
              exclude_currents: bool = True,
              exclude_in_out: bool = True) -> DataFrame:
