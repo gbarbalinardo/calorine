@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import os
-import re
-import sys
-
-sys.path.insert(0, os.path.abspath('../../'))
+import importlib
+import importlib.metadata
 
 extensions = [
     'sphinx.ext.autodoc',
@@ -32,15 +29,12 @@ pygments_style = 'sphinx'
 todo_include_todos = True
 
 # Collect basic information from main module
-with open('../calorine/__init__.py') as fd:
-    lines = '\n'.join(fd.readlines())
-version = ''
-if len(version) == 0:
-    version = re.search("__version__ = '(.*)'", lines).group(1)
+metadata = importlib.metadata.metadata('calorine')
+version = metadata['version']
 release = ''
-copyright = re.search("__copyright__ = '(.*)'", lines).group(1)
-project = re.search("__project__ = '(.*)'", lines).group(1)
-author = re.search("__maintainer__ = '(.*)'", lines).group(1)
+copyright = '2025'
+project = metadata['name']
+author = metadata['maintainer']
 
 site_url = 'https://calorine.materialsmodeling.org/'
 html_css_files = ['custom.css']
