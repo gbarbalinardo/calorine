@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import re
 import sys
 
 import setuptools
 from pybind11.setup_helpers import Pybind11Extension
-from setuptools import find_packages, setup
+from setuptools import setup
 from setuptools.command.build_ext import build_ext
 
 nepy_cpp_module = Pybind11Extension(
@@ -80,61 +79,9 @@ class BuildExt(build_ext):
         build_ext.build_extensions(self)
 
 
-if sys.version_info < (3, 8, 0, 'final', 0):
-    raise SystemExit('Python 3.8 or later is required!')
-
-with open('README.rst', encoding='utf-8') as fd:
-    long_description = fd.read()
-
-with open('calorine/__init__.py', encoding='utf-8') as fd:
-    try:
-        lines = ''
-        for item in fd.readlines():
-            item = item
-            lines += item + '\n'
-    except Exception as exc:
-        raise Exception('Caught exception {}'.format(exc))
-
-
-version = re.search("__version__ = '(.*)'", lines).group(1)
-maintainer = re.search("__maintainer__ = '(.*)'", lines).group(1)
-description = re.search("__description__ = '(.*)'", lines).group(1)
-url = re.search("__url__ = '(.*)'", lines).group(1)
-license = re.search("__license__ = '(.*)'", lines).group(1)
-
-classifiers = [
-    'Development Status :: 5 - Production/Stable',
-    'Operating System :: OS Independent',
-    'Programming Language :: Python :: 3 :: Only',
-    'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.8',
-    'Programming Language :: Python :: 3.9',
-    'Programming Language :: Python :: 3.10',
-    'Programming Language :: Python :: 3.11',
-    'Intended Audience :: Science/Research',
-    'License :: OSI Approved :: {}'.format(license),
-    'Topic :: Scientific/Engineering :: Physics']
-
-
 if __name__ == '__main__':
 
     setup(
-        name='calorine',
-        version=version,
-        author='calorine developer group',
-        description=description,
-        long_description=long_description,
         ext_modules=[nepy_cpp_module],
-        install_requires=['ase>=3.23.0',
-                          'matplotlib',
-                          'numpy',
-                          'scikit-learn',
-                          'pandas>=0.23'],
-        packages=find_packages(),
-        python_requires='>=3.8',
         cmdclass={'build_ext': BuildExt},
-        zip_safe=False,
-        classifiers=classifiers,
-        license=license,
-        url=url,
     )
