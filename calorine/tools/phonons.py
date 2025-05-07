@@ -7,11 +7,10 @@ from ase.calculators.singlepoint import SinglePointCalculator
 try:
     from phonopy import Phonopy
     from phonopy.structure.atoms import PhonopyAtoms
+    phonopy_exists = True
 except ModuleNotFoundError:  # pragma: no cover
-    raise ModuleNotFoundError('phonopy (https://pypi.org/project/phonopy/) is '
-                              'required in order to use the functionality '
-                              'in the phonons module.'
-                              )  # pragma: no cover
+    phonopy_exists = False
+    Phonopy = None
 
 
 def get_force_constants(structure: Atoms,
@@ -49,6 +48,10 @@ def get_force_constants(structure: Atoms,
         this includes in particular the `distance` keyword, which specifies the
         magnitude of the atomic displacement imposed when calculating the force constant matrix
     """
+    if not phonopy_exists:
+        raise ModuleNotFoundError('phonopy (https://pypi.org/project/phonopy/) is '
+                                  'required in order to use the functionality '
+                                  'in the phonons module.')  # pragma: no cover
 
     # prepare primitive unit cell for phonopy
     structure_ph = PhonopyAtoms(symbols=structure.symbols,
