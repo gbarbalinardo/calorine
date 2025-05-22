@@ -1,8 +1,9 @@
 import numpy as np
 import pytest
-from ase.build import bulk
+from ase.build import bulk, nanotube
 from ase.calculators.emt import EMT
-from calorine.tools import relax_structure
+from calorine.tools import relax_structure, get_spacegroup, \
+        get_primitive_structure, get_wyckoff_sites
 
 
 @pytest.fixture
@@ -183,3 +184,99 @@ def test_no_calculator(structure, with_calculator, minimizer, error):
     with pytest.raises(ValueError) as e:
         relax_structure(structure, minimizer=minimizer)
     assert error in str(e)
+
+
+@pytest.mark.parametrize('style,expected,error', [
+    ('international', 'Pm (6)', False),
+    ('Schoenflies', 'Cs^1 (6)', False),
+    ('dummy', None, True)
+    ])
+def test_get_spacegroup(structure, style, expected, error):
+    if error:
+        with pytest.raises(ValueError, match='Unknown value for style: dummy'):
+            get_spacegroup(structure, style=style)
+    else:
+        spacegroup = get_spacegroup(structure, style=style)
+        assert spacegroup == expected
+
+
+@pytest.mark.parametrize('no_idealize, to_primitive, symprec, conventional, expected, error', [
+    (True,
+     True,
+     1e-5,
+     bulk('Cu', 'fcc', a=3.6, cubic=True),
+     bulk('Cu', 'fcc', a=3.6),
+     False),
+    (False,
+     False,  # do not convert to primitive => input = output
+     1e-5,
+     bulk('Cu', 'fcc', a=3.6, cubic=True),
+     bulk('Cu', 'fcc', a=3.6, cubic=True),
+     False),
+    (True,
+     True,
+     1e-3,
+     nanotube(6, 0, length=4, symbol='Cu'),
+     bulk('Cu', 'fcc', a=3.6),
+     True),
+    ])
+def test_get_primitive_structure(no_idealize, to_primitive, symprec, conventional, expected, error):
+    if error:
+        with pytest.raises(ValueError, match='spglib failed to find the primitive cell'):
+            get_primitive_structure(conventional,
+                                    no_idealize=no_idealize,
+                                    to_primitive=to_primitive,
+                                    symprec=symprec)
+    else:
+        primitive = get_primitive_structure(conventional,
+                                            no_idealize=no_idealize,
+                                            to_primitive=to_primitive,
+                                            symprec=symprec)
+        assert np.allclose(primitive.cell, expected.cell)
+        assert np.allclose(primitive.positions, expected.positions)
+
+
+def GaAlAsAlloy():
+    structure = bulk('GaAs', crystalstructure='zincblende', a=3.0).repeat(2)
+    print(structure.symbols)
+    structure.symbols[0] = 'Al'
+    return structure
+
+
+@pytest.mark.parametrize('structure,map_occupations,symprec,representation,expected', [
+    (bulk('Ti'),
+     None,
+     1e-5,
+     False,
+     ['2d', '2d']),
+    (bulk('Ti'),
+     None,
+     1e-5,
+     True,
+     ['2d-0', '2d-0']),
+    (bulk('GaAs', crystalstructure='zincblende', a=3.0).repeat(2),
+     None,
+     1e-5,
+     False,
+     ['4a', '4c', '4a', '4c', '4a', '4c', '4a', '4c',
+      '4a', '4c', '4a', '4c', '4a', '4c', '4a', '4c']),
+    (GaAlAsAlloy(),
+     [['Ga', 'Al'], ['As']],
+     1e-5,
+     False,
+     ['4a', '4c', '4a', '4c', '4a', '4c', '4a', '4c',
+      '4a', '4c', '4a', '4c', '4a', '4c', '4a', '4c']),
+    (bulk('GaAs', crystalstructure='zincblende', a=3.0).repeat(2),
+     [],
+     1e-5,
+     False,
+     ['8a', '8a', '8a', '8a', '8a', '8a', '8a', '8a',
+      '8a', '8a', '8a', '8a', '8a', '8a', '8a', '8a']),
+])
+def test_get_wyckoff_sites(structure, map_occupations, symprec, representation, expected):
+    wyckoff_sites = get_wyckoff_sites(structure,
+                                      map_occupations,
+                                      symprec,
+                                      include_representative_atom_index=representation)
+    for w, e in zip(wyckoff_sites, expected):
+        assert w == e

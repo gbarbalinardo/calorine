@@ -402,18 +402,24 @@ def read_mcmd(filename: str, accumulate: bool = True) -> DataFrame:
     return df
 
 
-def read_thermodynamic_data(directory_name: str) -> DataFrame:
+def read_thermodynamic_data(
+    directory_name: str,
+    normalize: bool = False,
+) -> DataFrame:
     """Parses the data in a GPUMD output directory
     and returns the content in the form of a :class:`DataFrame`.
-    This function reads the ``thermo.out`` and ``run.in`` files,
-    and returns the thermodynamic data including the time (in ps),
-    the pressure (in GPa), the side lengths of the simulation cell
-    (in Å), and the volume (in Å:sup:`3`).
+    This function reads the ``thermo.out``, ``run.in``, and ``model.xyz``
+    (optionally) files, and returns the thermodynamic data including the
+    time (in ps), the pressure (in GPa), the side lengths of the simulation
+    cell (in Å), and the volume (in Å:sup:`3` or Å:sup:`3`/atom).
 
     Parameters
     ----------
     directory_name
         Path to directory to be parsed.
+    normalize
+        Normalize thermodynamic quantities per atom.
+        This requires the ``model.xyz`` file to be present.
 
     Returns
     -------
@@ -424,6 +430,15 @@ def read_thermodynamic_data(directory_name: str) -> DataFrame:
         params = read_runfile(f'{directory_name}/run.in')
     except FileNotFoundError:
         raise FileNotFoundError(f'No `run.in` file found in {directory_name}')
+
+    if normalize:
+        try:
+            structure = read(f'{directory_name}/model.xyz')
+        except FileNotFoundError:
+            raise FileNotFoundError(f'No `model.xyz` file found in {directory_name}')
+        natoms = len(structure)
+    else:
+        natoms = 1
 
     blocks = []
     time_step = 1.0  # GPUMD default
@@ -450,7 +465,7 @@ def read_thermodynamic_data(directory_name: str) -> DataFrame:
                 dump_thermo = 'DEFINEDONCE'
 
     try:
-        df = read_thermo(f'{directory_name}/thermo.out')
+        df = read_thermo(f'{directory_name}/thermo.out', natoms=natoms)
     except FileNotFoundError:
         raise FileNotFoundError(f'No `thermo.out` file found in {directory_name}')
 
@@ -492,5 +507,7 @@ def read_thermodynamic_data(directory_name: str) -> DataFrame:
         df['clat'] = df.cell_zz
         volume = (df.cell_xx * df.cell_yy * df.cell_zz)
     df['volume'] = volume
+    if normalize:
+        df.volume /= natoms
 
     return df

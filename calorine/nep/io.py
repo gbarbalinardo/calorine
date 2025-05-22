@@ -124,10 +124,10 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
     settings = {}
     with open(filename) as f:
         for line in f.readlines():
-            flds = line.split()
+            # remove comments - throw away everything after a '#'
+            cleaned = line.split('#', 1)[0].strip()
+            flds = cleaned.split()
             if len(flds) == 0:
-                continue
-            if flds[0].startswith('#'):
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
     for key, val in settings.items():
