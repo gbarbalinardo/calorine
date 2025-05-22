@@ -659,17 +659,53 @@ def test_read_thermodynamic_data_multiple_run_blocks(tmpdir, keywords, rows_in_t
     assert np.isclose(df.time.iloc[-1], max_time)
 
 
-@pytest.mark.parametrize('keywords,message', [
+@pytest.mark.parametrize('keywords, rows_in_thermo', [
+    ([
+        ('time_step', 1),
+        ('dump_thermo', 1),
+        ('run', 100),
+    ], 100)
+])
+def test_read_thermodynamic_data_normalize_per_atom(tmpdir, keywords, rows_in_thermo):
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), keywords)
+    thermo = tmpdir.join('thermo.out')
+    with open(thermo, 'w') as w:
+        for i in range(rows_in_thermo):
+            # Generate random thermo data in the style
+            # of GPUMDv3.9+
+            data = np.random.uniform(size=12)
+            row = ' '.join([str(d) for d in data]) + '\n'
+            w.write(row)
+
+    # Write model.xyz file
+    structure = bulk('C').repeat(3)
+    Natoms = len(structure)
+    model = tmpdir.join('model.xyz')
+    write(str(model), structure)
+
+    df_normalized = read_thermodynamic_data(str(tmpdir), normalize=True)
+    df_non_normalized = read_thermodynamic_data(str(tmpdir), normalize=False)
+    for col in ['volume', 'kinetic_energy', 'potential_energy']:
+        ratio = df_non_normalized[col] / df_normalized[col]
+        assert np.allclose(ratio, Natoms, atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize('keywords,normalize,error,message', [
     ([('time_step', 1),
       ('run', 1)
-      ], 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
+      ], False, ValueError, 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
     ([
         ('dump_thermo', 1),
         ('run', 1)
-    ], 'Too many rows in `thermo.out` file (12) compared to'
+    ], False, ValueError, 'Too many rows in `thermo.out` file (12) compared to'
         ' expectation based on `run.in` file (1).'),
+    ([
+        ('dump_thermo', 1),
+        ('run', 1)
+    ], True, FileNotFoundError, 'No `model.xyz` file found in '),
 ])
-def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, message):
+def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, normalize, error, message):
     run = tmpdir.join('run.in')
     write_runfile(str(run), keywords)
 
@@ -682,8 +718,8 @@ def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, message):
             w.writelines(lines)
 
     # Read
-    with pytest.raises(ValueError) as e:
-        read_thermodynamic_data(str(tmpdir))
+    with pytest.raises(error) as e:
+        read_thermodynamic_data(str(tmpdir), normalize=normalize)
     assert message in str(e)
 
 

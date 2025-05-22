@@ -55,7 +55,7 @@ def sel2idx(select: str) -> int:
 
 # --- read_nepfile ---
 def test_read_nepfile_unknown_setting(tmpdir):
-    """Reads a nep.in file with a comment"""
+    """Reads a nep.in file with an unkwown setting"""
     p = tmpdir.join('nep.in')
     p.write('test 1\n')
     settings = read_nepfile(str(p))
@@ -66,8 +66,22 @@ def test_read_nepfile_run_comment(tmpdir):
     """Reads a nep.in file with a comment"""
     p = tmpdir.join('nep.in')
     p.write('#basis_size 10 6\n')
+    p.write('# basis_size 10 6\n')
     settings = read_nepfile(str(p))
     assert settings == {}
+
+
+@pytest.mark.parametrize('value, expected', [
+    ('test 1 # this is a comment\n', {'test': '1'}),
+    ('neuron 12 # this is a comment\n', {'neuron': 12}),
+])
+def test_read_nepfile_inline_comment(tmpdir, value, expected):
+    """Reads a nep.in file with inline comments"""
+    p = tmpdir.join('nep.in')
+    p.write(value)
+    settings = read_nepfile(str(p))
+    for key, val in expected.items():
+        assert settings[key] == val
 
 
 def test_read_nepfile_nep():
