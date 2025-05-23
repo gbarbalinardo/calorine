@@ -25,7 +25,7 @@ RUN \
     nbmake \
     pytest \
     setuptools_scm \
-    twine \
+    twine==6.0.1 \
     xdoctest
 
 # Packages needed for calorine (compare setup.py)
