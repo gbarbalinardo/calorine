@@ -24,6 +24,7 @@ RUN \
     flake8-quotes \
     nbmake \
     pytest \
+    setuptools \
     setuptools_scm \
     twine==6.0.1 \
     xdoctest
@@ -36,6 +37,7 @@ RUN \
     numpy \
     pandas \
     phonopy \
+    pybind11 \
     scikit-learn \
     seekpath
 
