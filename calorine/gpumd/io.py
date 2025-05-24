@@ -232,8 +232,8 @@ def write_runfile(
     file
         Path to file to be written.
 
-    parameters : dict
-        Defines all key-value pairs used in run.in file
+    parameters
+        Defines all command-parameter(s) pairs used in run.in file
         (see GPUMD documentation for a complete list).
         Values can be either floats, integers, or lists/tuples.
     """
