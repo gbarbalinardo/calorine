@@ -52,6 +52,7 @@ If you use :program:`calorine` in any of your publications, please follow the :d
    tutorials/elastic_stiffness_tensor
    tutorials/free_energy_tutorial
    tutorials/thermal_conductivity_from_bte
+   tutorials/simulating_ins
 
 .. toctree::
    :name: reference
