@@ -37,7 +37,10 @@ project = metadata['name']
 author = metadata['maintainer']
 
 site_url = 'https://calorine.materialsmodeling.org/'
-html_css_files = ['custom.css']
+html_js_files = ['delete_empty_code_blocks.js',
+                 'hidden_cells.js']
+html_css_files = ['custom.css',
+                  'hidden_cells.css']
 html_logo = '_static/logo.png'
 html_favicon = '_static/logo.ico'
 html_theme = 'sphinx_rtd_theme'
