@@ -173,6 +173,7 @@ def test_potential_read_and_write_zero_parameters(nep_file):
     with tempfile.NamedTemporaryFile() as tmp:
         model.write(tmp.name)
         new_data = get_energies(confs, tmp.name)
+        read_model(tmp.name)  # Read the model again to ensure it is still properly formatted.
     assert np.allclose(new_data, np.zeros(ref_data.shape))
 
 

@@ -482,7 +482,7 @@ def read_model(filename: str) -> Model:
         if s.startswith('b1'):
             sum += 1
         else:
-            sum += np.sum([np.count_nonzero(p) for p in pars[s].values()])
+            sum += np.sum([np.array(p).size for p in pars[s].values()])
     assert sum == n_ann_parameters * n_count, (
         'Inconsistent number of parameters accounted for; please submit a bug report\n'
         f'{sum} != {n_ann_parameters}'
