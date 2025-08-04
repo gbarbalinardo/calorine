@@ -5,6 +5,7 @@ from ase.calculators.emt import EMT
 
 from calorine.calculators import CPUNEP
 from calorine.tools import get_force_constants
+from calorine.tools.phonons import ase_to_phonopy, phonopy_to_ase
 
 
 @pytest.fixture
@@ -117,3 +118,17 @@ def test_get_force_constants_with_custom_masses(material):
     assert np.allclose(band['distances'], qpt_lin, atol=1e-6)
     # Masses are doubled so frequencies are multipled by 1/sqrt(2)
     assert np.allclose(band['frequencies'][0], frequencies * 1 / np.sqrt(2) , atol=1e-4)
+
+
+def test_phonopy_to_ase_tools():
+
+    ase_atoms = bulk('Al', 'fcc').repeat((3, 2, 1))
+    phonopy_atoms = ase_to_phonopy(ase_atoms)
+    ase_atoms2 = phonopy_to_ase(phonopy_atoms)
+
+    assert np.allclose(ase_atoms.positions, phonopy_atoms.positions)
+    assert np.allclose(ase_atoms.cell, phonopy_atoms.cell)
+    assert np.allclose(ase_atoms.numbers, phonopy_atoms.numbers)
+    assert np.allclose(ase_atoms.positions, ase_atoms2.positions)
+    assert np.allclose(ase_atoms.cell, ase_atoms2.cell)
+    assert np.allclose(ase_atoms.numbers, ase_atoms2.numbers)
