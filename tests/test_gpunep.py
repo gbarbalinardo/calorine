@@ -265,8 +265,8 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
 
 @pytest.mark.parametrize('calculator, target_energy, target_stress',
                          [((3, True), -4.9024500847,
-                           [-0.19135258, -0.19175288, -0.19367293,
-                            0.01169401, -0.00807756, 0.00527862])],
+                           [-0.18859043, -0.19407948, -0.19942592,
+                            0.01876059, -0.01013095, 0.00689368])],
                          indirect=['calculator'],
                          )
 def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, calculator,

@@ -243,7 +243,7 @@ def test_potential_read_and_write_polarizability_model(
     assert isinstance(potential.ann_parameters['b1_polar'], float)
 
 
-@pytest.mark.parametrize('nep_file', ['tests/nep_models/nep4_dipole_Christian.txt'])
+@pytest.mark.parametrize('nep_file', ['tests/nep_models/nep4_dipole_water.txt'])
 def test_potential_read_and_write_dipole_model(nep_file):
     """
     Reads and rewrites a NEP4 nep.txt file, and verifies that
@@ -262,7 +262,7 @@ def test_potential_read_and_write_dipole_model(nep_file):
 
     # Reorder species, check if predictions are invariant
     potential = read_model(fname)
-    potential.types = ['H', 'C', 'F', 'Si']
+    potential.types = ['H', 'O']
     assert potential.model_type == 'dipole'
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)

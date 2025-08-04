@@ -64,7 +64,7 @@ def NEP3CPUNEP(NEP3File):
 
 @pytest.fixture
 def DipoleFile():
-    return 'tests/nep_models/nep4_dipole_Christian.txt'
+    return 'tests/nep_models/nep4_dipole_water.txt'
 
 
 @pytest.fixture
@@ -466,7 +466,7 @@ def test_get_dipole(DipoleCPUNEP):
 
     assert dipole.shape == (3,)
     assert np.allclose(
-        [-0.07468218, -0.03891397, -0.11160894], delta, atol=1e-12, rtol=1e-5
+        [0.06062515,  0.01333972, -0.00899516], delta, atol=1e-12, rtol=1e-5
     )
 
 
@@ -577,10 +577,13 @@ def test_get_dipole_gradient_defaults(DipoleCPUNEP, DipoleFile):
 
 
 def test_get_dipole_gradient_numeric(DipoleCPUNEP, DipoleFile):
-    """Compare gradient to manually computed, for a two atom system"""
+    """Compare gradient to manually computed, for a two atom system.
+       See test_nep_nep.py > test_get_dipole_gradient_numeric
+       for the manual calculation of the target values.
+    """
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
-    expected = [733.95084217, 4.56472784, 16.75684465]
+    expected = [1.31183167, -0.04502248, -0.03081582]
     gradient_python = get_dipole_gradient(
         structure,
         model_filename=DipoleFile,
@@ -601,10 +604,13 @@ def test_get_dipole_gradient_numeric(DipoleCPUNEP, DipoleFile):
 
 
 def test_get_dipole_gradient_numeric_without_correction(DipoleCPUNEP, DipoleFile):
-    """Compare gradient to manually computed, for a two atom system"""
+    """Compare gradient to manually computed, for a two atom system
+       See test_nep_nep.py > test_get_dipole_gradient_numeric_wihtout_correction.
+       for the manual calculation of the target values
+    """
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
-    expected = [733.14383155, 4.56472784, 16.75684465]
+    expected = [-0.5696289, -0.04502248, -0.03081582]
     gradient_python = get_dipole_gradient(
         structure,
         model_filename=DipoleFile,
