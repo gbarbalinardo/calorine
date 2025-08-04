@@ -54,10 +54,7 @@ def get_force_constants(structure: Atoms,
                                   'in the phonons module.')  # pragma: no cover
 
     # prepare primitive unit cell for phonopy
-    structure_ph = PhonopyAtoms(symbols=structure.symbols,
-                                cell=structure.cell,
-                                scaled_positions=structure.get_scaled_positions(),
-                                pbc=structure.pbc)
+    structure_ph = ase_to_phonopy(structure)
 
     # make sure we are using the masses intended by the user
     structure_ph.masses = structure.get_masses()
@@ -69,10 +66,7 @@ def get_force_constants(structure: Atoms,
     # compute force constant matrix
     forces = []
     for structure_ph in phonon.supercells_with_displacements:
-        structure_ase = Atoms(symbols=structure_ph.symbols,
-                              cell=structure_ph.cell,
-                              scaled_positions=structure_ph.scaled_positions,
-                              pbc=structure.pbc)
+        structure_ase = phonopy_to_ase(structure_ph)
         structure_ase.calc = calculator
         forces.append(structure_ase.get_forces().copy())
 
@@ -80,3 +74,13 @@ def get_force_constants(structure: Atoms,
     phonon.produce_force_constants()
 
     return phonon
+
+
+def ase_to_phonopy(atoms, **kwargs):
+    return PhonopyAtoms(numbers=atoms.numbers, cell=atoms.cell, positions=atoms.positions,
+                        **kwargs)
+
+
+def phonopy_to_ase(atoms, **kwargs):
+    return Atoms(cell=atoms.cell, numbers=atoms.numbers, positions=atoms.positions, pbc=True,
+                 **kwargs)
