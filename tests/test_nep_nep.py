@@ -65,8 +65,8 @@ def H2O():
 
 
 @pytest.fixture
-def nep3_dipole():
-    return 'tests/nep_models/nep4_dipole_Christian.txt'
+def nep4_dipole():
+    return 'tests/nep_models/nep4_dipole_water.txt'
 
 
 @pytest.fixture
@@ -217,15 +217,15 @@ def test_get_potential_forces_and_virials_malformed_potential(tmp_path, PbTe):
 
 
 # --- get_dipole ---
-def test_get_dipole_NEP3(nep3_dipole):
-    """Case: NEP3 model supplied. Compares results to output from DFT."""
+def test_get_dipole_NEP4(nep4_dipole):
+    """Case: NEP4 model supplied. Compares results to output from DFT."""
     structure = read('tests/example_files/dipole/test.xyz')
     dft_dipole = structure.get_dipole_moment()
-    dipole = get_dipole(structure, model_filename=nep3_dipole)
+    dipole = get_dipole(structure, model_filename=nep4_dipole)
     delta = dipole - dft_dipole
     assert dipole.shape == (3,)
     assert np.allclose(
-        [-0.07468218, -0.03891397, -0.11160894], delta, atol=1e-12, rtol=1e-5
+        [0.06062515,  0.01333972, -0.00899515], delta, atol=1e-12, rtol=1e-5
     )
 
 
@@ -243,7 +243,7 @@ def test_get_dipole_invalid_potential(PbTe):
     assert 'A NEP model trained for predicting dipoles must be used.' in str(e)
 
 
-def test_dipole_consistent_CPU_GPU(nep3_dipole):
+def test_dipole_consistent_CPU_GPU(nep4_dipole):
     """
     Make sure that the NEP_CPU implementation yields the same results as
     predicting with the NEP executable
@@ -251,28 +251,28 @@ def test_dipole_consistent_CPU_GPU(nep3_dipole):
     structure = read('tests/example_files/dipole/test.xyz')
     structure = _set_dummy_energy_forces(structure)
 
-    dipole = get_dipole(structure, model_filename=nep3_dipole)
+    dipole = get_dipole(structure, model_filename=nep4_dipole)
     nep_dipole = _predict_dipole_batch(
         structures=[structure],
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         nep_command='nep',
     ) * len(structure)
     delta = dipole - nep_dipole
     assert nep_dipole.shape == (1, 3)
     assert np.allclose(
-        [7.88235307e-05, 5.73983347e-05, -5.04966092e-06], delta, atol=1e-12, rtol=1e-5
+        [-7.44566751e-06,  4.20174688e-07,  3.78457163e-05], delta, atol=1e-12, rtol=1e-5
     )
 
 
 # --- get_dipole_gradient ---
-def test_get_dipole_gradient(nep3_dipole):
+def test_get_dipole_gradient(nep4_dipole):
     """Dipole gradients are computed using finite differences"""
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
     # Test python implementation
     gradient_forward_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='python',
         method='forward difference',
@@ -281,7 +281,7 @@ def test_get_dipole_gradient(nep3_dipole):
 
     gradient_central_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='python',
         method='central difference',
@@ -298,7 +298,7 @@ def test_get_dipole_gradient(nep3_dipole):
     # Test nep implementation
     gradient_forward_nep = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,  # Results seems to become unstable below 1e-2; rounding errors?
         backend='nep',
         method='forward difference',
@@ -308,7 +308,7 @@ def test_get_dipole_gradient(nep3_dipole):
 
     gradient_central_nep = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='nep',
         method='central difference',
@@ -328,7 +328,7 @@ def test_get_dipole_gradient(nep3_dipole):
     # Test CPU implementation
     gradient_forward_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='c++',
         method='forward difference',
@@ -337,7 +337,7 @@ def test_get_dipole_gradient(nep3_dipole):
 
     gradient_central_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='c++',
         method='central difference',
@@ -354,14 +354,14 @@ def test_get_dipole_gradient(nep3_dipole):
     )
 
 
-def test_get_dipole_gradient_second_order(nep3_dipole):
+def test_get_dipole_gradient_second_order(nep4_dipole):
     """Compare second order central difference to first order"""
     structure = read('tests/example_files/dipole/test.xyz')
     N = len(structure)
 
     gradient_first_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='python',
         method='central difference',
@@ -369,7 +369,7 @@ def test_get_dipole_gradient_second_order(nep3_dipole):
     )
     gradient_second_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='python',
         method='second order central difference',
@@ -385,7 +385,7 @@ def test_get_dipole_gradient_second_order(nep3_dipole):
 
     gradient_first_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='c++',
         method='central difference',
@@ -394,7 +394,7 @@ def test_get_dipole_gradient_second_order(nep3_dipole):
 
     gradient_second_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=1e-2,
         backend='c++',
         method='second order central difference',
@@ -413,7 +413,7 @@ def test_get_dipole_gradient_second_order(nep3_dipole):
     )
 
 
-def test_get_dipole_gradient_numeric(nep3_dipole):
+def test_get_dipole_gradient_numeric(nep4_dipole):
     """Compare gradient to manually computed, for a two atom system"""
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
@@ -422,7 +422,7 @@ def test_get_dipole_gradient_numeric(nep3_dipole):
     # charge = 2.0
     # copy = structure.copy()
     # dipole = (
-    #     get_dipole(copy, model_filename=nep3_dipole) + charge * copy.get_center_of_mass()
+    #     get_dipole(copy, model_filename=nep4_dipole) + charge * copy.get_center_of_mass()
     # )
 
     # displacement = 0.01
@@ -430,15 +430,15 @@ def test_get_dipole_gradient_numeric(nep3_dipole):
     # positions[0, 0] += displacement  # move in x direction
     # copy.set_positions(positions)
     # dipole_forward = (
-    #     get_dipole(copy, model_filename=nep3_dipole) + charge * copy.get_center_of_mass()
+    #     get_dipole(copy, model_filename=nep4_dipole) + charge * copy.get_center_of_mass()
     # )
 
     # expected = (dipole_forward - dipole) / displacement
     # print(expected)
-    expected = [733.95084217, 4.56472784, 16.75684465]
+    expected = [1.31183167, -0.04502248, -0.03081582]
     gradient_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -449,7 +449,7 @@ def test_get_dipole_gradient_numeric(nep3_dipole):
 
     gradient_nep = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='nep',
         method='forward difference',
@@ -461,7 +461,7 @@ def test_get_dipole_gradient_numeric(nep3_dipole):
 
     gradient_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='c++',
         method='forward difference',
@@ -471,24 +471,24 @@ def test_get_dipole_gradient_numeric(nep3_dipole):
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_numeric_without_correction(nep3_dipole):
+def test_get_dipole_gradient_numeric_without_correction(nep4_dipole):
     """Compare gradient to manually computed, for a two atom system"""
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
     # Calculate expected dipole gradient
     # copy = structure.copy()
-    # dipole = get_dipole(copy, model_filename=nep3_dipole)
+    # dipole = get_dipole(copy, model_filename=nep4_dipole)
     # displacement = 0.01
     # positions = copy.get_positions()
     # positions[0, 0] += displacement  # move in x direction
     # copy.set_positions(positions)
-    # dipole_forward = get_dipole(copy, model_filename=nep3_dipole)
+    # dipole_forward = get_dipole(copy, model_filename=nep4_dipole)
     # expected = (dipole_forward - dipole) / displacement
     # print(expected)
-    expected = [733.14383155, 4.56472784, 16.75684465]
+    expected = [-0.5696289, -0.04502248, -0.03081582]
     gradient_python = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='python',
         method='forward difference',
@@ -499,7 +499,7 @@ def test_get_dipole_gradient_numeric_without_correction(nep3_dipole):
 
     gradient_nep = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='nep',
         method='forward difference',
@@ -511,7 +511,7 @@ def test_get_dipole_gradient_numeric_without_correction(nep3_dipole):
 
     gradient_cpp = get_dipole_gradient(
         structure,
-        model_filename=nep3_dipole,
+        model_filename=nep4_dipole,
         displacement=0.01,
         backend='c++',
         method='forward difference',
@@ -521,7 +521,7 @@ def test_get_dipole_gradient_numeric_without_correction(nep3_dipole):
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
-def test_get_dipole_gradient_nep_too_small_displacement(nep3_dipole):
+def test_get_dipole_gradient_nep_too_small_displacement(nep4_dipole):
     """
     NEP implementation seems susceptible to small displacements,
     probably because of rounding errors.
@@ -532,7 +532,7 @@ def test_get_dipole_gradient_nep_too_small_displacement(nep3_dipole):
     with pytest.warns(UserWarning) as record:
         gradient_nep = get_dipole_gradient(
             structure,
-            model_filename=nep3_dipole,
+            model_filename=nep4_dipole,
             displacement=1e-6,
             backend='nep',
             method='forward difference',
