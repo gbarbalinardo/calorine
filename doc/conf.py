@@ -2,23 +2,24 @@
 # -*- coding: utf-8 -*-
 
 import importlib
-import importlib.metadata
 
 extensions = [
     'sphinx.ext.autodoc',
-    'sphinx.ext.doctest',
-    'sphinx.ext.todo',
+    'sphinx.ext.autosummary',
     'sphinx.ext.coverage',
-    'sphinx.ext.mathjax',
+    'sphinx.ext.doctest',
+    'sphinx.ext.graphviz',
     'sphinx.ext.ifconfig',
     'sphinx.ext.intersphinx',
-    'sphinx.ext.viewcode',
-    'sphinx.ext.autosummary',
+    'sphinx.ext.mathjax',
     'sphinx.ext.napoleon',
-    'sphinx.ext.graphviz',
+    'sphinx.ext.todo',
+    'sphinx.ext.viewcode',
     'sphinx_autodoc_typehints',
     'sphinx_sitemap',
-    'nbsphinx']
+    'sphinx_design',
+    'nbsphinx',
+]
 
 graphviz_output_format = 'svg'
 templates_path = ['_templates']
@@ -26,15 +27,13 @@ default_role = 'code'
 source_suffix = '.rst'
 master_doc = 'index'
 pygments_style = 'sphinx'
-todo_include_todos = True
+todo_include_todos = False
 
 # Collect basic information from main module
 metadata = importlib.metadata.metadata('calorine')
-version = metadata['version']
-release = ''
-copyright = '2025'
-project = metadata['name']
-author = metadata['maintainer']
+version = metadata.get('Version', 'n/a')
+project = metadata.get('Name', 'n/a')
+author = metadata.get('Author', 'n/a')
 
 site_url = 'https://calorine.materialsmodeling.org/'
 html_js_files = ['delete_empty_code_blocks.js',
@@ -43,22 +42,31 @@ html_css_files = ['custom.css',
                   'hidden_cells.css']
 html_logo = '_static/logo.png'
 html_favicon = '_static/logo.ico'
-html_theme = 'sphinx_rtd_theme'
 html_static_path = ['_static']
-html_context = {
-    'current_version': version,
-    'versions':
-        [('latest stable release',
-          '{}'.format(site_url)),
-         ('development version',
-          '{}/dev'.format(site_url))]}
 htmlhelp_basename = 'calorinedoc'
-intersphinx_mapping = \
-    {'ase':     ('https://wiki.fysik.dtu.dk/ase', None),
-     'numpy':   ('https://numpy.org/doc/stable/', None),
-     'h5py':    ('http://docs.h5py.org/en/latest/', None),
-     'scipy':   ('https://scipy.github.io/devdocs/', None),
-     'sklearn': ('https://scikit-learn.org/stable', None)}
+intersphinx_mapping = {
+    'ase':     ('https://wiki.fysik.dtu.dk/ase', None),
+    'numpy':   ('https://numpy.org/doc/stable/', None),
+    'h5py':    ('http://docs.h5py.org/en/latest/', None),
+    'scipy':   ('https://scipy.github.io/devdocs/', None),
+    'sklearn': ('https://scikit-learn.org/stable', None),
+}
+
+# sphinx theme configuration
+html_theme = 'pydata_sphinx_theme'
+html_theme_options = {
+    'secondary_sidebar_items': ['page-toc'],
+    'switcher': {
+        'json_url': 'https://calorine.materialsmodeling.org/_static/switcher.json',
+        'version_match': version,
+    },
+    'navbar_start': ['navbar-logo', 'version-switcher'],
+}
+html_sidebars = {
+    'get_started': [],
+    'credits': [],
+    'genindex': [],
+}
 
 # Settings for nbsphinx
 nbsphinx_execute = 'never'

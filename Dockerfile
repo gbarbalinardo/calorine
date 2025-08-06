@@ -19,6 +19,7 @@ RUN \
     pip \
   && \
   pip3 install --upgrade \
+    build \
     coverage \
     flake8 \
     flake8-quotes \
@@ -26,10 +27,10 @@ RUN \
     pytest \
     setuptools \
     setuptools_scm \
-    twine==6.0.1 \
+    twine \
     xdoctest
 
-# Packages needed for calorine (compare setup.py)
+# Packages needed for calorine including examples
 RUN \
   pip3 install \
     ase \
@@ -47,8 +48,10 @@ RUN \
     sphinx \
     sphinx_autodoc_typehints \
     sphinx-rtd-theme \
+    pydata-sphinx-theme \
     sphinx_sitemap \
     sphinxcontrib-bibtex \
+    sphinx-design \
     nbsphinx
 
 # Add hiphive
@@ -60,8 +63,7 @@ RUN \
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  # v3.9.5 commit with NEP5 as well as higher l_max
-  git checkout e3e23a298 && \
+  git checkout v4.2 && \
   cd src && \
   make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \

@@ -1,57 +1,32 @@
 @import url("css/theme.css");
 
-.toggle .header {
-    display: block;
-    clear: both;
-    padding-top: -10px;
-    padding-bottom: 20px;
+html[data-theme="light"] {
+    --pst-color-primary: #5d7980;     /* dark grey */
+    --pst-color-secondary: #e86B35;   /* dark version of calorine orange */
+    --pst-color-background: #fcfcfc;  /* off-white */
+    --pst-color-accent: #3bdaff;      /* light blue */
+    --pst-color-info: #ff763b;        /* calorine orange */
+    --pst-color-info-bg: #ffede6;     /* calorine orange */
 }
 
-.toggle .header:after {
-    content: " ▼";
+html[data-theme="dark"] {
+    --pst-color-primary: #ff9466;        /* orange */
+    --pst-color-secondary: #ffb190;      /* light orange */
+    --pst-color-background: #14181e;     /* dark gray */
+    --pst-color-accent: #ff763b;         /* calorine orange */
+    --pst-color-info: #ff9466;           /* same as primary */
+    --pst-color-info-bg: #612916;        /* dark orange */
+    --pst-color-inline-code-links: #ff9466;
 }
 
-.toggle .header.open:after {
-    content: " ▲";
-}
-
-/* Custom colors */
-
-.wy-side-nav-search,
-.wy-nav-top {
-    /* above navigation, behind logo */
-    background: #ffebdb;
-}
-
-.icon.icon-home {
-    /* link above logo */
-    color: #ff763b;
-}
-
-.version {
-    /* version spec under logo */
-    color: #ff763b !important;
-}
-
-.highlight {
-    /* code blocks */
-    background: #ffeee0;
-}
-
-.admonition-title {
-    /* notes, title */
-    background: #ff763b !important;
-}
-
-.admonition {
-    /* notes */
-    background: #ffeee0 !important;
-}
-
-html.writer-html5 .rst-content dl[class]:not(.option-list):not(.field-list):not(.footnote):not(.glossary):not(.simple)>dt {
-    /* Class definitions */
-    border-top: solid 3px #955e47;
-    border-left: none;
-    background: #ffeee0;
-    color: black;
+/* Add FA external link icon after all external links */
+a.reference.external::after {
+  font-family: "Font Awesome 6 Free";
+  font-weight: 900;
+  content: "\f35d";
+  margin-left: 0.3em;
+  font-size: 0.85em;
+  vertical-align: middle;
+  color: #999;
+  opacity: 0.7;
 }
