@@ -24,7 +24,6 @@ maintainers = [
   {name = "The calorine developers team"}
 ]
 readme = "README.rst"
-license = "MPL-2.0"
 keywords = ["chemistry", "physics", "scientific"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
@@ -38,6 +37,9 @@ classifiers = [
   "Intended Audience :: Science/Research",
   "Topic :: Scientific/Engineering :: Physics"
 ]
+
+[project.license]
+file = "LICENSE"
 
 [project.urls]
 Documentation = "https://calorine.materialsmodeling.org"

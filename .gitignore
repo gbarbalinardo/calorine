@@ -3,7 +3,7 @@
 local/
 tmp*
 html/
-public*/
+public*
 my_*/
 report.xml
 .pytest_cache
