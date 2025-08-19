@@ -1,15 +1,20 @@
-image: registry.gitlab.com/materials-modeling/calorine/cicd
+stages:
+  - build
+  - test
+  - deploy
+  - scheduled
 
 variables:
   INSTDIR_LINUX: "local_installation_linux"
+  STABLE_IMAGE: "registry.gitlab.com/materials-modeling/calorine/cicd"
+  SCHEDULED_IMAGE: "registry.gitlab.com/materials-modeling/calorine/scheduled"
 
 before_script:
   - export PYTHONPATH=$PWD/$INSTDIR_LINUX:${PYTHONPATH}
 
 #------------------- build stage -------------------
 
-build:linux:
-  stage: build
+.build:
   script:
     - pip3 install --target=$INSTDIR_LINUX .
   artifacts:
@@ -19,10 +24,16 @@ build:linux:
   tags:
     - linux
 
+build:linux:
+  stage: build
+  extends: .build
+  image: $STABLE_IMAGE
+
 #------------------- test stage -------------------
 
 style_check:
   stage: test
+  image: $STABLE_IMAGE
   tags:
     - linux
   script:
@@ -38,6 +49,7 @@ style_check:
     - coverage html
 
 basic_tests:linux:
+  image: $STABLE_IMAGE
   extends: .basic_tests
   needs:
     - build:linux
@@ -52,6 +64,7 @@ basic_tests:linux:
       junit: report.xml
 
 .test_tutorials:
+  image: $STABLE_IMAGE
   stage: test
   tags:
     - linux
@@ -63,6 +76,7 @@ basic_tests:linux:
     - pytest --nbmake --nbmake-timeout=3600 $(find . -name '*.ipynb' | grep -v thermal_conductivity_from_bte)
 
 test_tutorials:manual:
+  image: $STABLE_IMAGE
   extends: .test_tutorials
   when: manual
 
@@ -72,6 +86,7 @@ test_tutorials:schedules:
    - schedules
 
 test_documentation:
+  image: $STABLE_IMAGE
   stage: test
   tags:
     - linux
@@ -92,6 +107,7 @@ test_documentation:
 #------------------- deploy stage -------------------
 
 pages:
+  image: $STABLE_IMAGE
   stage: deploy
   tags:
     - linux
@@ -132,6 +148,7 @@ pages:
     - tags
 
 pypi:
+  image: $STABLE_IMAGE
   stage: deploy
   tags:
     - linux
@@ -152,3 +169,68 @@ pypi:
     - ls -l dist/
     - twine check dist/*
     - twine upload dist/* -u __token__ -p "$PYPI_TOKEN"
+
+
+
+#------------------- scheduled jobs -------------------
+
+.scheduled-job:
+  image: $SCHEDULED_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: always
+    - when: manual
+
+scheduled:build-gpumd:
+  stage: scheduled
+  image: docker:24.0.2
+  variables:
+    DOCKER_DRIVER: overlay2
+    # Create the certificates inside this directory for both the server
+    # and client. The certificates used by the client will be created in
+    # /certs/client so we only need to share this directory with the
+    # volume mount in `config.toml`.
+    # Note that this job needs to be run on the shared gitlab runners,
+    # as our local gitlab runners are not privileged.
+    DOCKER_TLS_CERTDIR: "/certs"
+  services:
+    - docker:24.0.2-dind
+  tags:
+    # 2 vCPUs, 8GB RAM, 30GB storage
+    - saas-linux-small-amd64
+  extends: 
+    - .scheduled-job
+  script:
+    - echo "Logging in to GitLab Container Registry..."
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+    
+    - echo "Building Docker image with latest packages..."
+    - docker build --pull -t "$SCHEDULED_IMAGE:latest" -f Dockerfile.scheduled .
+    
+    - echo "Pushing image to registry..."
+    - docker push "$SCHEDULED_IMAGE:latest"
+
+scheduled:build: 
+  stage: scheduled
+  needs:
+    - scheduled:build-gpumd
+  extends: 
+    - .scheduled-job
+    - .build
+
+scheduled:basic_tests:linux:
+  stage: scheduled
+  extends: 
+    - .scheduled-job
+    - .basic_tests
+  needs:
+    - scheduled:build
+  tags:
+    - linux
+    - GPU
+  artifacts:
+    expire_in: 2 days
+    paths:
+      - htmlcov/
+    reports:
+      junit: report.xml
