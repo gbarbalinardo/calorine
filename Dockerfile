@@ -1,24 +1,27 @@
 # Base image
-FROM nvidia/cuda:12.2.0-devel-ubuntu22.04
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04
 
 # Base packages
-ARG DEBIAN_FRONTEND=noninteractive
-ENV TZ=Europe/Gothenburg
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    UV_SYSTEM_PYTHON=1 \
+    TZ=Europe/Gothenburg
+
+# OS deps (graphviz+pandoc). Use --no-install-recommends and clean the lists.
+RUN echo python3 --version
 RUN \
-  apt-get update -qy && \
-  apt-get upgrade -qy && \
-  apt-get install -qy \
+  apt-get update && \
+  apt-get install -y --no-install-recommends \
     git \
     graphviz \
     pandoc \
     python3-pip \
-    zip
+    python3-dev \
+    zip && \
+  rm -rf /var/lib/apt/lists/*
 
-RUN \
-  pip3 install --upgrade \
-    pip \
-  && \
-  pip3 install --upgrade \
+# One layer, no cache kept
+RUN pip3 install --no-cache-dir --break-system-packages \
     build \
     coverage \
     flake8 \
@@ -28,11 +31,7 @@ RUN \
     setuptools \
     setuptools_scm \
     twine \
-    xdoctest
-
-# Packages needed for calorine including examples
-RUN \
-  pip3 install \
+    xdoctest \
     ase \
     matplotlib \
     numpy \
@@ -40,11 +39,7 @@ RUN \
     phonopy \
     pybind11 \
     scikit-learn \
-    seekpath
-
-# Packages for building documentation
-RUN \
-  pip3 install --upgrade \
+    seekpath \
     sphinx \
     sphinx_autodoc_typehints \
     sphinx-rtd-theme \
@@ -52,11 +47,7 @@ RUN \
     sphinx_sitemap \
     sphinxcontrib-bibtex \
     sphinx-design \
-    nbsphinx
-
-# Add hiphive
-RUN \
-  pip3 install \
+    nbsphinx \
     hiphive
 
 # Install GPUMD
@@ -70,4 +61,4 @@ RUN \
   cd ../.. && \
   rm -fr GPUMD
 
-CMD /bin/bash
+CMD ["/bin/bash"]
