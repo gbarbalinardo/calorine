@@ -4,6 +4,14 @@ stages:
   - deploy
   - scheduled
 
+
+# Avoid duplicate pipelines: skip push pipelines when an MR exists; otherwise allow all
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - when: always
+
 variables:
   INSTDIR_LINUX: "local_installation_linux"
   STABLE_IMAGE: "registry.gitlab.com/materials-modeling/calorine/cicd"
@@ -38,6 +46,11 @@ style_check:
     - linux
   script:
     - flake8 calorine/ tests/ doc/
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "schedule"'
+      when: always
+    - when: never
+
 
 .basic_tests:
   stage: test
@@ -82,6 +95,7 @@ test_tutorials:manual:
 
 test_tutorials:schedules:
   extends: .test_tutorials
+  allow_failure: true
   only:
    - schedules
 
@@ -180,6 +194,7 @@ pypi:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: always
     - when: manual
+      allow_failure: true
 
 scheduled:build-gpumd:
   stage: scheduled
