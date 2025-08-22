@@ -40,7 +40,6 @@ def relax_structure(structure: Atoms,
     kwargs
         Keyword arguments to be handed over to the minimizer; possible arguments can be found
         in the `ASE documentation <https://wiki.fysik.dtu.dk/ase/ase/optimize.html>`_
-        https://wiki.fysik.dtu.dk/ase/ase/filters.html#the-frechetcellfilter-class.
     scalar_pressure
         External pressure in GPa.
     """
