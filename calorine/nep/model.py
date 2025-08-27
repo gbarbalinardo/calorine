@@ -1,11 +1,38 @@
 from dataclasses import dataclass
 from itertools import product
-from typing import Dict, List, Tuple
 
 import numpy as np
 
+type NetworkWeights = dict[str, dict[str, np.ndarray]]
+type DescriptorWeights = dict[tuple[str, str], np.ndarray]
+type RestartParameters = dict[str, dict[str, dict[str, np.ndarray]]]
 
-def _get_model_type(first_row: List[str]) -> str:
+
+def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
+    """Parses a ``nep.restart`` file, and returns an unformatted list of the
+    mean and standard deviation for all model parameters.
+    Intended to be used by the py:meth:`~Model.load_restart` function.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    """
+    mu = []     # Mean
+    sigma = []  # Standard deviation
+    with open(filename) as f:
+        for k, line in enumerate(f.readlines()):
+            flds = line.split()
+            assert len(flds) != 0, f'Empty line number {k}'
+            if len(flds) == 2:
+                mu.append(float(flds[0]))
+                sigma.append(float(flds[1]))
+            else:
+                raise IOError(f'Failed to parse line {k} from {filename}')
+    return mu, sigma
+
+
+def _get_model_type(first_row: list[str]) -> str:
     """Parses a the first row of a ``nep.txt`` file,
     and returns the type of NEP model. Available types
     are ``potential``, ``dipole`` and ``polarizability``.
@@ -23,7 +50,7 @@ def _get_model_type(first_row: List[str]) -> str:
     return 'potential'
 
 
-def _get_nep_contents(filename: str) -> Tuple[Dict, List]:
+def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     """Parses a ``nep.txt`` file, and returns a dict describing the header
     and an unformatted list of all model parameters.
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
@@ -72,6 +99,143 @@ def _get_nep_contents(filename: str) -> Tuple[Dict, List]:
     return data, parameters
 
 
+def _sort_descriptor_parameters(parameters: list[float],
+                                types: list[str],
+                                n_max_radial: int,
+                                n_basis_radial: int,
+                                n_max_angular: int,
+                                n_basis_angular: int) -> tuple[DescriptorWeights,
+                                                               DescriptorWeights]:
+    """Reads a list of descriptors parameters and sorts them into two
+    appropriately structured `dicts`, one for radial and one for angular descriptor weights.
+    Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
+    """
+    # split up descriptor by chemical species and radial/angular
+    n_types = len(types)
+    n = len(parameters) / (n_types * n_types)
+    assert n.is_integer(), 'number of descriptor groups must be an integer'
+    n = int(n)
+
+    m = (n_max_radial + 1) * (n_basis_radial + 1)
+    descriptor_weights = parameters.reshape((n, n_types * n_types)).T
+    descriptor_weights_radial = descriptor_weights[:, :m]
+    descriptor_weights_angular = descriptor_weights[:, m:]
+
+    # add descriptors to data dict
+    radial_descriptor_weights = {}
+    angular_descriptor_weights = {}
+    m = -1
+    for i, j in product(range(n_types), repeat=2):
+        m += 1
+        s1, s2 = types[i], types[j]
+        radial_descriptor_weights[(s1, s2)] = descriptor_weights_radial[m, :].reshape(
+            (n_max_radial + 1, n_basis_radial + 1)
+        )
+        angular_descriptor_weights[(s1, s2)] = descriptor_weights_angular[m, :].reshape(
+            (n_max_angular + 1, n_basis_angular + 1)
+        )
+    return radial_descriptor_weights, angular_descriptor_weights
+
+
+def _sort_ann_parameters(parameters: list[float],
+                         ann_groupings: list[str],
+                         n_neuron: int,
+                         n_networks: int,
+                         n_bias: int,
+                         n_descriptor: int,
+                         is_polarizability_model: bool
+                         ) -> NetworkWeights:
+    """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
+    Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
+    """
+    n_ann_input_weights = (n_descriptor + 1) * n_neuron  # weights + bias
+    n_ann_output_weights = n_neuron  # only weights
+    n_ann_parameters = (
+        n_ann_input_weights + n_ann_output_weights
+    ) * n_networks + n_bias
+
+    # Group ANN parameters
+    pars = {}
+    n1 = 0
+    n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias
+
+    n_count = 2 if is_polarizability_model else 1
+    for count in range(n_count):
+        # if polarizability model, all parameters including bias are repeated
+        # need to offset n1 by +1 to handle bias
+        n1 += count
+        for s in ann_groupings:
+            # Get the parameters for the ANN; in the case of NEP4, there is effectively
+            # one network per atomic species.
+            ann_parameters = parameters[n1 : n1 + n_network_params]
+            ann_input_weights = ann_parameters[:n_ann_input_weights]
+            w0 = np.zeros((n_neuron, n_descriptor))
+            w0[...] = np.nan
+            b0 = np.zeros((n_neuron, 1))
+            b0[...] = np.nan
+            for n in range(n_neuron):
+                for nu in range(n_descriptor):
+                    w0[n, nu] = ann_input_weights[n * n_descriptor + nu]
+            b0[:, 0] = ann_input_weights[n_neuron * n_descriptor :]
+
+            assert np.all(
+                w0.shape == (n_neuron, n_descriptor)
+            ), f'w0 has invalid shape for key {s}; please submit a bug report'
+            assert np.all(
+                b0.shape == (n_neuron, 1)
+            ), f'b0 has invalid shape for key {s}; please submit a bug report'
+            assert not np.any(
+                np.isnan(w0)
+            ), f'some weights in w0 are nan for key {s}; please submit a bug report'
+            assert not np.any(
+                np.isnan(b0)
+            ), f'some weights in b0 are nan for key {s}; please submit a bug report'
+
+            ann_output_weights = ann_parameters[
+                n_ann_input_weights : n_ann_input_weights + n_ann_output_weights
+            ]
+
+            w1 = np.zeros((1, n_neuron))
+            w1[0, :] = ann_output_weights[:]
+            assert np.all(
+                w1.shape == (1, n_neuron)
+            ), f'w1 has invalid shape for key {s}; please submit a bug report'
+            assert not np.any(
+                np.isnan(w1)
+            ), f'some weights in w1 are nan for key {s}; please submit a bug report'
+
+            if count == 0:
+                pars[s] = dict(w0=w0, b0=b0, w1=w1)
+            else:
+                pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
+            # Jump to bias
+            n1 += n_network_params
+            if n_bias > 1:
+                # For NEP5 models we additionally have one bias term per species.
+                # Currently NEP5 only exists for potential models, but we'll
+                # keep it here in case it gets added down the line.
+                bias_label = 'b1' if count == 0 else 'b1_polar'
+                pars[s][bias_label] = parameters[n1]
+                n1 += 1
+        # For NEP3 and NEP4 we only have one bias.
+        # For NEP5 we have one bias per species, and one global.
+        if count == 0:
+            pars['b1'] = parameters[n1]
+        else:
+            pars['b1_polar'] = parameters[n1]
+    sum = 0
+    for s in pars.keys():
+        if s.startswith('b1'):
+            sum += 1
+        else:
+            sum += np.sum([np.array(p).size for p in pars[s].values()])
+    assert sum == n_ann_parameters * n_count, (
+        'Inconsistent number of parameters accounted for; please submit a bug report\n'
+        f'{sum} != {n_ann_parameters}'
+    )
+    return pars
+
+
 @dataclass
 class Model:
     r"""Objects of this class represent a NEP model in a form suitable for
@@ -84,7 +248,7 @@ class Model:
         NEP version.
     model_type: str
         One of ``potential``, ``dipole`` or ``polarizability``.
-    types : Tuple[str, ...]
+    types : tuple[str, ...]
         Chemical species that this model represents.
     radial_cutoff : float
         The radial cutoff parameter in Å.
@@ -98,7 +262,7 @@ class Model:
         The radial cutoff factor if use_typewise_cutoff is used.
     angular_typewise_cutoff_factor : float
         The angular cutoff factor if use_typewise_cutoff is used.
-    zbl : Tuple[float, float]
+    zbl : tuple[float, float]
         Inner and outer cutoff for transition to ZBL potential.
     zbl_typewise_cutoff_factor : float
         Typewise cutoff when use_typewise_cutoff_zbl is used.
@@ -130,23 +294,27 @@ class Model:
         Number of parameters in descriptor.
     n_ann_parameters : int
         Number of neural network weights.
-    ann_parameters : Dict[Tuple[str, Dict[str, np.darray]]]
+    ann_parameters : dict[tuple[str, dict[str, np.darray]]]
         Neural network weights.
     q_scaler : List[float]
         Scaling parameters.
-    radial_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
+    radial_descriptor_weights : dict[tuple[str, str], np.ndarray]
         Radial descriptor weights by combination of species; the array for each combination
         has dimensions of
         :math:`(n_\mathrm{max}^\mathrm{R}+1) \times (n_\mathrm{basis}^\mathrm{R}+1)`.
-    angular_descriptor_weights : Dict[Tuple[str, str], np.ndarray]
+    angular_descriptor_weights : dict[tuple[str, str], np.ndarray]
         Angular descriptor weights by combination of species; the array for each combination
         has dimensions of
         :math:`(n_\mathrm{max}^\mathrm{A}+1) \times (n_\mathrm{basis}^\mathrm{A}+1)`.
+    restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
+        NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
+        deviation (sigma) for the ANN and descriptor parameters. Is set using the
+        py:meth:`~Model.load_restart` method. Defaults to None.
     """
 
     version: int
     model_type: str
-    types: Tuple[str, ...]
+    types: tuple[str, ...]
 
     radial_cutoff: float
     angular_cutoff: float
@@ -165,12 +333,13 @@ class Model:
     n_parameters: int
     n_descriptor_parameters: int
     n_ann_parameters: int
-    ann_parameters: Dict[str, Dict[str, np.ndarray]]
-    q_scaler: List[float]
-    radial_descriptor_weights: Dict[Tuple[str, str], np.ndarray]
-    angular_descriptor_weights: Dict[Tuple[str, str], np.ndarray]
+    ann_parameters: NetworkWeights
+    q_scaler: list[float]
+    radial_descriptor_weights: DescriptorWeights
+    angular_descriptor_weights: DescriptorWeights
+    restart_parameters: RestartParameters = None
 
-    zbl: Tuple[float, float] = None
+    zbl: tuple[float, float] = None
     zbl_typewise_cutoff_factor: float = None
     max_neighbors_radial: int = None
     max_neighbors_angular: int = None
@@ -219,8 +388,108 @@ class Model:
         s += ['</table>']
         return ''.join(s)
 
+    def remove_species(self, species: list[str]):
+        """Removes one or more species from the model.
+
+        This method modifies the model in-place by removing all parameters
+        associated with the specified chemical species. It prunes the species
+        list, the Artificial Neural Network (ANN) parameters, and the
+        descriptor weights. It also recalculates the total number of
+        parameters in the model.
+
+        Parameters
+        ----------
+        species
+            A list of species names (str) to remove from the model.
+
+        Raises
+        ------
+        ValueError
+            If any of the provided species is not found in the model.
+        """
+        for s in species:
+            if s not in self.types:
+                raise ValueError(f'{s} is not a species supported by the NEP model')
+
+        # --- Prune attributes based on species ---
+        types_to_keep = [t for t in self.types if t not in species]
+        self.types = tuple(types_to_keep)
+
+        # Prune ANN parameters (for NEP4 and NEP5)
+        if self.version in [4, 5]:
+            self.ann_parameters = {
+                key: value for key, value in self.ann_parameters.items()
+                if key in types_to_keep or key.startswith('b1')
+            }
+
+        # Prune descriptor weights
+        # key is here a tuple, (species1, species2)
+        self.radial_descriptor_weights = {
+            key: value for key, value in self.radial_descriptor_weights.items()
+            if key[0] in types_to_keep and key[1] in types_to_keep
+        }
+        self.angular_descriptor_weights = {
+            key: value for key, value in self.angular_descriptor_weights.items()
+            if key[0] in types_to_keep and key[1] in types_to_keep
+        }
+
+        # Prune restart parameters if they have been loaded
+        if self.restart_parameters is not None:
+            for param_type in ['mu', 'sigma']:
+                # Prune ANN restart parameters
+                ann_key = f'ann_{param_type}'
+                if self.version in [4, 5]:
+                    self.restart_parameters[ann_key] = {
+                        key: value for key, value in self.restart_parameters[ann_key].items()
+                        if key in types_to_keep or key.startswith('b1')
+                    }
+
+                # Prune descriptor restart parameters
+                for desc_type in ['radial', 'angular']:
+                    key = f'{desc_type}_descriptor_{param_type}'
+                    self.restart_parameters[key] = {
+                        k: v for k, v in self.restart_parameters[key].items()
+                        if k[0] in types_to_keep and k[1] in types_to_keep
+                    }
+
+        # --- Recalculate parameter counts ---
+        n_types = len(self.types)
+        n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
+
+        # Recalculate descriptor parameter count
+        self.n_descriptor_parameters = n_types**2 * (
+            (self.n_max_radial + 1) * (self.n_basis_radial + 1)
+            + (self.n_max_angular + 1) * (self.n_basis_angular + 1)
+        )
+
+        # Recalculate ANN parameter count
+        if self.version == 3:
+            n_networks = 1
+            n_bias = 1
+        elif self.version == 4:
+            n_networks = n_types
+            n_bias = 1
+        else:  # NEP5
+            n_networks = n_types
+            n_bias = 1 + n_types
+
+        n_ann_input_weights = (n_descriptor + 1) * self.n_neuron
+        n_ann_output_weights = self.n_neuron
+        self.n_ann_parameters = (
+            n_ann_input_weights + n_ann_output_weights
+        ) * n_networks + n_bias
+
+        # Recalculate total parameter count
+        self.n_parameters = (
+            self.n_ann_parameters
+            + self.n_descriptor_parameters
+            + n_descriptor  # q_scaler parameters
+        )
+        if self.model_type == 'polarizability':
+            self.n_parameters += self.n_ann_parameters
+
     def write(self, filename: str) -> None:
-        """Write NEP model to file in ``nep.txt`` format."""
+        """Write NEP model to file in `nep.txt` format."""
         with open(filename, 'w') as f:
             # header
             version_name = f'nep{self.version}'
@@ -291,6 +560,116 @@ class Model:
             # scaler
             for v in self.q_scaler:
                 f.write(f'{v:15.7e}\n')
+
+    def load_restart(self, filename: str):
+        """Parses a file in `nep.restart` format and saves the
+        content in the form of mean and standard deviation for each
+        parameter in the corresponding NEP model.
+
+        Parameters
+        ----------
+        filename
+            Input file name.
+        """
+        mu, sigma = _get_restart_contents(filename)
+        restart_parameters = np.array([mu, sigma]).T
+
+        is_polarizability_model = self.model_type == 'polarizability'
+        n1 = self.n_ann_parameters
+        n1 *= 2 if is_polarizability_model else 1
+        n2 = n1 + self.n_descriptor_parameters
+        ann_parameters = restart_parameters[:n1]
+        descriptor_parameters = np.array(restart_parameters[n1:n2])
+
+        if self.version == 3:
+            n_networks = 1
+            n_bias = 1
+        elif self.version == 4:
+            # one hidden layer per atomic species
+            n_networks = len(self.types)
+            n_bias = 1
+        else:
+            raise ValueError(f'Cannot load nep.restart for NEP model version {self.version}')
+
+        ann_groups = [s for s in self.ann_parameters.keys() if not s.startswith('b1')]
+        n_bias = len([s for s in self.ann_parameters.keys() if s.startswith('b1')])
+        n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
+        restart = {}
+
+        for i, content_type in enumerate(['mu', 'sigma']):
+            ann = _sort_ann_parameters(ann_parameters[:, i],
+                                       ann_groups,
+                                       self.n_neuron,
+                                       n_networks,
+                                       n_bias,
+                                       n_descriptor,
+                                       is_polarizability_model)
+            radial, angular = _sort_descriptor_parameters(descriptor_parameters[:, i],
+                                                          self.types,
+                                                          self.n_max_radial,
+                                                          self.n_basis_radial,
+                                                          self.n_max_angular,
+                                                          self.n_basis_angular)
+
+            restart[f'ann_{content_type}'] = ann
+            restart[f'radial_descriptor_{content_type}'] = radial
+            restart[f'angular_descriptor_{content_type}'] = angular
+        self.restart_parameters = restart
+
+    def write_restart(self, filename: str):
+        """Write NEP restart parameters to file in `nep.restart` format."""
+        keys = self.types if self.version in (4, 5) else ['all_species']
+        suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
+        columns = []
+        for i, parameter in enumerate(['mu', 'sigma']):
+            # neural network weights
+            ann_parameters = self.restart_parameters[f'ann_{parameter}']
+            column = []
+            for suffix in suffixes:
+                for s in keys:
+                    # Order: w0, b0, w1 (, b1 if NEP5)
+                    # w0 indexed as: n*N_descriptor + nu
+                    w0 = ann_parameters[s][f'w0{suffix}']
+                    b0 = ann_parameters[s][f'b0{suffix}']
+                    w1 = ann_parameters[s][f'w1{suffix}']
+                    for n in range(self.n_neuron):
+                        for nu in range(
+                            self.n_descriptor_radial + self.n_descriptor_angular
+                        ):
+                            column.append(f'{w0[n, nu]:15.7e}')
+                    for b in b0[:, 0]:
+                        column.append(f'{b:15.7e}')
+                    for v in w1[0, :]:
+                        column.append(f'{v:15.7e}')
+                b1 = ann_parameters[f'b1{suffix}']
+                column.append(f'{b1:15.7e}')
+            columns.append(column)
+
+            # descriptor weights
+            radial_descriptor_parameters = self.restart_parameters[f'radial_descriptor_{parameter}']
+            angular_descriptor_parameters = self.restart_parameters[
+                    f'angular_descriptor_{parameter}']
+            mat = []
+            for s1 in self.types:
+                for s2 in self.types:
+                    print(len(radial_descriptor_parameters[(s1, s2)].flatten()))
+                    mat = np.hstack(
+                        [mat, radial_descriptor_parameters[(s1, s2)].flatten()]
+                    )
+                    mat = np.hstack(
+                        [mat, angular_descriptor_parameters[(s1, s2)].flatten()]
+                    )
+            n_types = len(self.types)
+            n = int(len(mat) / (n_types * n_types))
+            mat = mat.reshape((n_types * n_types, n)).T
+            for v in mat.flatten():
+                column.append(f'{v:15.7e}')
+
+        # Join the mean and standard deviation columns
+        assert len(columns[0]) == len(columns[1]), 'Length of means must match standard deviation'
+        joined = [f'{s1} {s2}\n' for s1, s2 in zip(*columns)]
+        with open(filename, 'w') as f:
+            f.writelines(joined)
 
 
 def read_model(filename: str) -> Model:
@@ -406,115 +785,27 @@ def read_model(filename: str) -> Model:
     descriptor_weights = np.array(parameters[n1:n2])
     data['q_scaler'] = parameters[n2:]
 
-    # Group ANN parameters
-    pars = {}
-    n1 = 0
-    n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias
-    n_neuron = data['n_neuron']
-    keys = data['types'] if data['version'] in (4, 5) else ['all_species']
+    # add ann parameters to data dict
+    ann_groups = data['types'] if data['version'] in (4, 5) else ['all_species']
+    sorted_ann_parameters = _sort_ann_parameters(data['ann_parameters'],
+                                                 ann_groups,
+                                                 data['n_neuron'],
+                                                 n,
+                                                 n_bias,
+                                                 n_descriptor,
+                                                 is_polarizability_model)
 
-    n_count = 2 if is_polarizability_model else 1
-    for count in range(n_count):
-        # if polarizability model, all parameters including bias are repeated
-        # need to offset n1 by +1 to handle bias
-        n1 += count
-        for s in keys:
-            # Get the parameters for the ANN; in the case of NEP4, there is effectively
-            # one network per atomic species.
-            ann_parameters = data['ann_parameters'][n1 : n1 + n_network_params]
-            ann_input_weights = ann_parameters[:n_ann_input_weights]
-            w0 = np.zeros((n_neuron, n_descriptor))
-            w0[...] = np.nan
-            b0 = np.zeros((n_neuron, 1))
-            b0[...] = np.nan
-            for n in range(n_neuron):
-                for nu in range(n_descriptor):
-                    w0[n, nu] = ann_input_weights[n * n_descriptor + nu]
-            b0[:, 0] = ann_input_weights[n_neuron * n_descriptor :]
-
-            assert np.all(
-                w0.shape == (n_neuron, n_descriptor)
-            ), f'w0 has invalid shape for key {s}; please submit a bug report'
-            assert np.all(
-                b0.shape == (n_neuron, 1)
-            ), f'b0 has invalid shape for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(w0)
-            ), f'some weights in w0 are nan for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(b0)
-            ), f'some weights in b0 are nan for key {s}; please submit a bug report'
-
-            ann_output_weights = ann_parameters[
-                n_ann_input_weights : n_ann_input_weights + n_ann_output_weights
-            ]
-
-            w1 = np.zeros((1, n_neuron))
-            w1[0, :] = ann_output_weights[:]
-            assert np.all(
-                w1.shape == (1, n_neuron)
-            ), f'w1 has invalid shape for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(w1)
-            ), f'some weights in w1 are nan for key {s}; please submit a bug report'
-
-            if count == 0:
-                pars[s] = dict(w0=w0, b0=b0, w1=w1)
-            else:
-                pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
-            # Jump to bias
-            n1 += n_network_params
-            if n_bias > 1:
-                # For NEP5 models we additionally have one bias term per species.
-                # Currently NEP5 only exists for potential models, but we'll
-                # keep it here in case it gets added down the line.
-                bias_label = 'b1' if count == 0 else 'b1_polar'
-                pars[s][bias_label] = data['ann_parameters'][n1]
-                n1 += 1
-        # For NEP3 and NEP4 we only have one bias.
-        # For NEP5 we have one bias per species, and one global.
-        if count == 0:
-            pars['b1'] = data['ann_parameters'][n1]
-        else:
-            pars['b1_polar'] = data['ann_parameters'][n1]
-    sum = 0
-    for s in pars.keys():
-        if s.startswith('b1'):
-            sum += 1
-        else:
-            sum += np.sum([np.array(p).size for p in pars[s].values()])
-    assert sum == n_ann_parameters * n_count, (
-        'Inconsistent number of parameters accounted for; please submit a bug report\n'
-        f'{sum} != {n_ann_parameters}'
-    )
-    data['ann_parameters'] = pars
-
-    # split up descriptor by chemical species and radial/angular
-    data['n_descriptor_parameters'] = len(descriptor_weights)
-    n = int(len(descriptor_weights) / (n_types * n_types))
-    n_max_radial = data['n_max_radial']
-    n_max_angular = data['n_max_angular']
-    n_basis_radial = data['n_basis_radial']
-    n_basis_angular = data['n_basis_angular']
-    m = (n_max_radial + 1) * (n_basis_radial + 1)
-    descriptor_weights = descriptor_weights.reshape((n, n_types * n_types)).T
-    descriptor_weights_radial = descriptor_weights[:, :m]
-    descriptor_weights_angular = descriptor_weights[:, m:]
+    data['ann_parameters'] = sorted_ann_parameters
 
     # add descriptors to data dict
-    data['radial_descriptor_weights'] = {}
-    data['angular_descriptor_weights'] = {}
-    m = -1
-    for i, j in product(range(n_types), repeat=2):
-        m += 1
-        s1, s2 = data['types'][i], data['types'][j]
-        subdata = descriptor_weights_radial[m, :].reshape(
-            (n_max_radial + 1, n_basis_radial + 1)
-        )
-        data['radial_descriptor_weights'][(s1, s2)] = subdata
-        subdata = descriptor_weights_angular[m, :].reshape(
-            (n_max_angular + 1, n_basis_angular + 1)
-        )
-        data['angular_descriptor_weights'][(s1, s2)] = subdata
+    data['n_descriptor_parameters'] = len(descriptor_weights)
+    radial, angular = _sort_descriptor_parameters(descriptor_weights,
+                                                  data['types'],
+                                                  data['n_max_radial'],
+                                                  data['n_basis_radial'],
+                                                  data['n_max_angular'],
+                                                  data['n_basis_angular'])
+    data['radial_descriptor_weights'] = radial
+    data['angular_descriptor_weights'] = angular
 
     return Model(**data)
