@@ -652,7 +652,6 @@ class Model:
             mat = []
             for s1 in self.types:
                 for s2 in self.types:
-                    print(len(radial_descriptor_parameters[(s1, s2)].flatten()))
                     mat = np.hstack(
                         [mat, radial_descriptor_parameters[(s1, s2)].flatten()]
                     )
