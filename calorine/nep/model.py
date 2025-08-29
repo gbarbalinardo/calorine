@@ -3,9 +3,9 @@ from itertools import product
 
 import numpy as np
 
-type NetworkWeights = dict[str, dict[str, np.ndarray]]
-type DescriptorWeights = dict[tuple[str, str], np.ndarray]
-type RestartParameters = dict[str, dict[str, dict[str, np.ndarray]]]
+NetworkWeights = dict[str, dict[str, np.ndarray]]
+DescriptorWeights = dict[tuple[str, str], np.ndarray]
+RestartParameters = dict[str, dict[str, dict[str, np.ndarray]]]
 
 
 def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
