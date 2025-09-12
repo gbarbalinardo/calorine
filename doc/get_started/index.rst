@@ -48,3 +48,11 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    nep_descriptors
    nep_model_inspection
    visualize_descriptor_space_with_pca
+
+.. _misc:
+
+.. toctree::
+   :caption: Miscellaneous
+   :maxdepth: 2
+
+   faq
