@@ -11,7 +11,7 @@ RestartParameters = dict[str, dict[str, dict[str, np.ndarray]]]
 def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
     """Parses a ``nep.restart`` file, and returns an unformatted list of the
     mean and standard deviation for all model parameters.
-    Intended to be used by the py:meth:`~Model.load_restart` function.
+    Intended to be used by the py:meth:`~Model.read_restart` function.
 
     Parameters
     ----------
@@ -309,7 +309,7 @@ class Model:
     restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
-        py:meth:`~Model.load_restart` method. Defaults to None.
+        py:meth:`~Model.read_restart` method. Defaults to None.
     """
 
     version: int
@@ -561,7 +561,7 @@ class Model:
             for v in self.q_scaler:
                 f.write(f'{v:15.7e}\n')
 
-    def load_restart(self, filename: str):
+    def read_restart(self, filename: str):
         """Parses a file in `nep.restart` format and saves the
         content in the form of mean and standard deviation for each
         parameter in the corresponding NEP model.
