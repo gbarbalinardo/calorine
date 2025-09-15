@@ -315,7 +315,7 @@ def test_potential_read_and_write_case2():
 def test_read_nep_restart(nep_file, nep_restart, expected_keys):
     """Reads a nep.restart file"""
     potential = read_model(nep_file)
-    potential.load_restart(nep_restart)
+    potential.read_restart(nep_restart)
     restart = potential.restart_parameters
     assert set(restart.keys()) == set(
             ['ann_mu',
@@ -336,7 +336,7 @@ def test_read_nep_restart(nep_file, nep_restart, expected_keys):
 def test_write_nep_restart(tmp_path, nep_file, nep_restart):
     """Reads and writes a nep.restart file"""
     potential = read_model(nep_file)
-    potential.load_restart(nep_restart)
+    potential.read_restart(nep_restart)
 
     new_restart = tmp_path / 'nep.restart'
     potential.write_restart(new_restart)
@@ -358,7 +358,7 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
     """Sets the standard deviation for the radial
     descriptor parameters to zero."""
     potential = read_model(nep_file)
-    potential.load_restart(nep_restart)
+    potential.read_restart(nep_restart)
     # Set radial descriptor standard deviation to zero
     new_sigma = {}
     for key, vals in potential.restart_parameters['radial_descriptor_sigma'].items():
@@ -424,9 +424,8 @@ def test_modify_species(tmp_path,
     """
     # 1. Load the initial model and restart data if provided
     model = read_model(nep_file)
-    print(model)
     if nep_restart:
-        model.load_restart(nep_restart)
+        model.read_restart(nep_restart)
 
     species_to_remove = [to_remove]
 
@@ -495,7 +494,7 @@ def test_modify_species(tmp_path,
         # Also write/read restart file
         modified_restart = tmp_path / 'modified.restart'
         model.write_restart(modified_restart)
-        reloaded_model.load_restart(modified_restart)
+        reloaded_model.read_restart(modified_restart)
 
     assert reloaded_model.types == model.types
     assert reloaded_model.n_parameters == model.n_parameters
@@ -584,7 +583,7 @@ def test_read_malformed_restart(tmp_path):
     p.write_text(text)
 
     with pytest.raises(IOError) as e:
-        model.load_restart(p)
+        model.read_restart(p)
     assert 'Failed to parse line 0 from' in str(e)
 
 
@@ -613,7 +612,7 @@ def test_read_restart_invalid_nep_version(tmp_path):
     model = read_model(nep_file)
     model.version = 1337
     with pytest.raises(ValueError) as e:
-        model.load_restart(restart_file)
+        model.read_restart(restart_file)
     assert 'Cannot load nep.restart for NEP model version 1337' in str(e)
 
 
