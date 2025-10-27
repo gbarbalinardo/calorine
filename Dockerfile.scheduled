@@ -48,7 +48,12 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     sphinxcontrib-bibtex \
     sphinx-design \
     nbsphinx \
-    hiphive
+    hiphive \
+    dynasor \
+    euphonic
+
+# Install resINS for the INS tutorial notebook
+RUN pip3 install --no-cache-dir --break-system-packages git+https://github.com/pace-neutrons/resins.git
 
 # Install GPUMD
 RUN \
