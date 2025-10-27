@@ -11,7 +11,7 @@ calorine
 :program:`calorine` is a Python library for constructing and sampling neuroevolution potential (NEP) models via the `GPUMD <https://gpumd.org/>`_ package.
 It provides ASE calculators, IO functions for reading and writing :program:`GPUMD` input and output files, as well as a Python interface that allows inspection of NEP models.
 
-.. grid:: 4
+.. grid:: 1 2 2 4
    :gutter: 2
 
    .. grid-item-card:: Training analysis
