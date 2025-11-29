@@ -356,7 +356,7 @@ def get_parity_data(
 
     The structures should  have been read using :func:`read_structures
     <calorine.nep.read_structures>`, such that the ``info``-object is
-    populated with keys on the form ``<property>_<type>`` where ``<property>``
+    populated with keys of the form ``<property>_<type>`` where ``<property>``
     is one of ``energy``, ``force``, ``virial``, and stress, and ``<type>`` is one
     of ``predicted`` or ``target``.
 
