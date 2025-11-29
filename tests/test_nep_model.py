@@ -59,6 +59,26 @@ def test_read_potential_case3():
     assert potential.n_neuron == 30
 
 
+@pytest.mark.parametrize('charge_mode', [0, 1, 2])
+def test_read_model_charge(charge_mode):
+    """Reads a qNEP nep.txt file"""
+    potential = read_model(f'tests/nep_models/nep_cm{charge_mode}.txt')
+    model_type = 'potential_with_charges' if charge_mode > 0 else 'potential'
+    assert potential.model_type == model_type
+    assert potential.radial_cutoff == 8
+    assert potential.angular_cutoff == 4
+    assert potential.max_neighbors_radial == 256
+    assert potential.max_neighbors_angular == 44
+    assert potential.n_max_radial == 4
+    assert potential.n_max_angular == 4
+    assert potential.l_max_3b == 4
+    assert potential.l_max_4b == 2
+    assert potential.l_max_5b == 0
+    assert potential.n_basis_radial == 8
+    assert potential.n_basis_angular == 8
+    assert potential.n_neuron == 30
+
+
 @pytest.mark.parametrize(
     'nep_file,expected', [('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
                           ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', [1.1, 0.9]),
