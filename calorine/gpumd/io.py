@@ -450,8 +450,7 @@ def read_thermodynamic_data(
             dump_thermo = v
         elif p == 'run':
             if dump_thermo is None:
-                raise ValueError(
-                    'Could not extract value of `dump_thermo` keyword from `run.in` file.')
+                continue
             # We do not require dump_thermo to exist for subsequent
             # runs if it has been used for atleast one before.
             # But if there has been no new dump_thermo, we

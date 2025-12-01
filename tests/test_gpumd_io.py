@@ -692,9 +692,6 @@ def test_read_thermodynamic_data_normalize_per_atom(tmpdir, keywords, rows_in_th
 
 
 @pytest.mark.parametrize('keywords,normalize,error,message', [
-    ([('time_step', 1),
-      ('run', 1)
-      ], False, ValueError, 'Could not extract value of `dump_thermo` keyword from `run.in` file.'),
     ([
         ('dump_thermo', 1),
         ('run', 1)
