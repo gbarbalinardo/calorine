@@ -87,21 +87,39 @@ def test_read_kappa_malformed_file(tmpdir):
 
 
 # --- read_msd ---
-def test_read_msd():
+@pytest.mark.parametrize('file, ngroups', [
+    ('tests/example_files/msd.out', 1),
+    ('tests/example_files/msd_15groups.out', 15)
+])
+def test_read_msd(file, ngroups):
     """Reads a msd.out file"""
-    msd = read_msd('tests/example_files/msd.out')
-    columns_check = msd.columns == [
-        'time',
-        'msd_x',
-        'msd_y',
-        'msd_z',
-        'sdc_x',
-        'sdc_y',
-        'sdc_z',
-    ]
+    msd = read_msd(file)
+    print(msd.columns)
+    if ngroups > 1:
+        columns = ['time']
+        for group in range(ngroups):
+            columns.extend([
+                f'msd_x_{group}',
+                f'msd_y_{group}',
+                f'msd_z_{group}',
+                f'sdc_x_{group}',
+                f'sdc_y_{group}',
+                f'sdc_z_{group}',
+            ])
+    else:
+        columns = [
+            'time',
+            'msd_x',
+            'msd_y',
+            'msd_z',
+            'sdc_x',
+            'sdc_y',
+            'sdc_z',
+        ]
+    columns_check = msd.columns == columns
     assert columns_check.all()
     assert isinstance(msd.index[0], int)
-    assert isinstance(msd['msd_x'][0], np.float64)
+    assert isinstance(msd[columns[1]][0], np.float64)
     assert msd.index[0] == 0
 
 
@@ -149,7 +167,7 @@ def test_read_msd_malformed_file(tmpdir):
     p.write('0 0 0 0 0 0 0 0 0 0 \n')
     with pytest.raises(ValueError) as e:
         read_msd(str(p))
-    assert 'Input file contains 10 data columns. Expected 7 columns.' in str(e)
+    assert 'Input file contains 10 data columns. Expected 7 columns (1+6*ngroups).' in str(e)
 
 
 # --- read_hac ---
