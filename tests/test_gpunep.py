@@ -1,5 +1,4 @@
 import os
-from typing import List, Tuple
 
 import numpy as np
 import pytest
@@ -14,7 +13,7 @@ nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
 
 
 @pytest.fixture
-def single_point_parameters() -> List[Tuple]:
+def single_point_parameters() -> list[tuple]:
     """MD parameters to calculate single point potential energy."""
     return [('dump_thermo', 1),
             ('dump_force', 1),
@@ -26,7 +25,7 @@ def single_point_parameters() -> List[Tuple]:
 
 
 @pytest.fixture
-def custom_parameters() -> List[Tuple]:
+def custom_parameters() -> list[tuple]:
     """Custom MD parameters."""
     return [('dump_thermo', 10),
             ('dump_position', 10),
