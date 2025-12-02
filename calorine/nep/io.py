@@ -1,18 +1,17 @@
 from os.path import exists
 from os.path import join as join_path
-from typing import Any, Dict, Iterable, List, NamedTuple, TextIO, Tuple
+from typing import Any, Iterable, NamedTuple, TextIO
 from warnings import warn
 
 import numpy as np
 from ase import Atoms
 from ase.io import read, write
 from ase.stress import voigt_6_to_full_3x3_stress
-from ase.units import GPa
 from pandas import DataFrame
 
 
 def read_loss(filename: str) -> DataFrame:
-    """Parses a file in ``loss.out`` format from GPUMD and returns the
+    """Parses a file in `loss.out` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
     content and units can be found `here
     <https://gpumd.org/nep/output_files/loss_out.html>`__.
@@ -78,7 +77,7 @@ def _write_structure_in_nep_format(structure: Atoms, f: TextIO) -> None:
     write(filename=f, images=structure, write_info=True, format='extxyz')
 
 
-def write_structures(outfile: str, structures: List[Atoms]) -> None:
+def write_structures(outfile: str, structures: list[Atoms]) -> None:
     """Writes structures for training/testing in format readable by nep executable.
 
     Parameters
@@ -113,7 +112,7 @@ def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
             f.write('\n')
 
 
-def read_nepfile(filename: str) -> Dict[str, Any]:
+def read_nepfile(filename: str) -> dict[str, Any]:
     """Returns the content of a configuration file (`nep.in`) as a dictionary.
 
     Parameters
@@ -121,6 +120,10 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
     filename
         input file name
     """
+    int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
+                'mode', 'model_type', 'charge_mode']
+    float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
+                  'lambda_q', 'lambda_shear', 'force_delta']
     settings = {}
     with open(filename) as f:
         for line in f.readlines():
@@ -131,17 +134,9 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
     for key, val in settings.items():
-        if key in ['version', 'neuron', 'generation', 'batch', 'population', 'mode', 'model_type']:
+        if key in int_vals:
             settings[key] = int(val)
-        elif key in [
-            'lambda_1',
-            'lambda_2',
-            'lambda_e',
-            'lambda_f',
-            'lambda_v',
-            'lambda_shear',
-            'force_delta',
-        ]:
+        elif key in float_vals:
             settings[key] = float(val)
         elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'zbl', 'type_weight']:
             settings[key] = [float(v) for v in val.split()]
@@ -152,55 +147,56 @@ def read_nepfile(filename: str) -> Dict[str, Any]:
     return settings
 
 
-def read_structures(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
-    """Parses the ``energy_*.out``, ``force_*.out``, ``virial_*.out``,
-    ``polarizability_*.out`` and ``dipole_*.out`` files from a nep run and
-    returns their content as lists. The first and second list contain the structures
-    from the training and test sets, respectively. Each list entry corresponds to an ASE
-    Atoms object, which in turn contains predicted and target energies, forces and virials/stresses
-    or polarizability/diople stored in the `info` property.
+def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
+    """Parses the output files with training and test data from a nep run and returns their
+    content as two lists of structures, representing training and test data, respectively.
+    Target and predicted data are included in the :attr:`info` dict of the :class:`Atoms`
+    objects.
 
     Parameters
     ----------
     dirname
-        directory from which to read output files
+        Directory from which to read output files.
 
     """
     path = join_path(dirname)
     if not exists(path):
-        raise ValueError(f'Directory {path} does not exist')
+        raise FileNotFoundError(f'Directory {path} does not exist')
+
+    # fetch model type from nep input file
     nep_info = read_nepfile(f'{path}/nep.in')
-    if 'mode' in nep_info or 'model_type' in nep_info:
-        ftype = nep_info.get('mode', nep_info.get('model_type'))
-        if ftype == 2 or ftype == 1:
-            return _read_structures_tensors(dirname, ftype)
-    return _read_structures_potential(dirname)
+    model_type = nep_info.get('model_type', 0)
 
-
-def _read_structures_tensors(dirname: str, ftype: int) \
-        -> Tuple[List[Atoms], List[Atoms]]:
-    """Parses the ``polarizability_*.out`` and ``dipole_*.out``
-    files from a nep run and returns their content as lists.
-    The first and second list contain the structures from the training and
-    test sets, respectively. Each list entry corresponds to an ASE
-    Atoms object, which in turn contains predicted and target
-    dipole or polarizability stored in the `info`
-    property.
-
-    Parameters
-    ----------
-    dirname
-        directory from which to read output files
-
-    """
-    path = join_path(dirname)
-    structures = {}
-
-    if ftype == 1:
-        sname = 'dipole'
+    # set up which files to parse, what dimensions to expect etc
+    # depending on the type of model that is parsed
+    if model_type == 0:
+        charge_mode = int(nep_info.get('charge_mode', 0))
+        if charge_mode not in [0, 1, 2]:
+            raise ValueError(f'Unknown charge_mode: {charge_mode}')
+        # files to parse: (sname, size, includes_target, per_atom)
+        files_to_parse = [
+            ('energy', 1, True, False),
+            ('force', 3, True, True),
+            ('virial', 6, True, False),
+            ('stress', 6, True, False),
+        ]
+        if charge_mode in [1, 2]:
+            # files to parse: (sname, size, includes_target, per_atom)
+            files_to_parse += [
+                ('charge', 1, False, True),
+                ('bec', 9, True, True),
+            ]
+    elif model_type == 1:
+        # files to parse: (sname, size, includes_target, per_atom)
+        files_to_parse = [('dipole', 3, True, False)]
+    elif model_type == 2:
+        # files to parse: (sname, size, includes_target, per_atom)
+        files_to_parse = [('polarizability', 6, True, False)]
     else:
-        sname = 'polarizability'
+        raise ValueError(f'Unknown model_type: {model_type}')
 
+    # read training and test data
+    structures = {}
     for stype in ['train', 'test']:
         filename = join_path(dirname, f'{stype}.xyz')
         try:
@@ -211,154 +207,103 @@ def _read_structures_tensors(dirname: str, ftype: int) \
             continue
 
         n_structures = len(structures[stype])
-        ts, ps = _read_data_file(path, f'{sname}_{stype}.out')
-        if ftype == 1:
-            ts = np.array(ts).reshape((-1, 3))
-            ps = np.array(ps).reshape((-1, 3))
-        else:
-            ts = np.array(ts).reshape((-1, 6))
-            ps = np.array(ps).reshape((-1, 6))
-        assert len(ts) == n_structures, \
-            f'Number of structures in {sname}_{stype}.out ({len(ts)})' \
-            f' and {stype}.xyz ({n_structures}) inconsistent'
-        for structure, t, p in zip(structures[stype], ts, ps):
-            if ftype == 1:
-                assert np.shape(t) == (3,)
-                assert np.shape(p) == (3,)
+
+        # loop over files from which to read target data and predictions
+        for sname, size, includes_target, per_atom in files_to_parse:
+            infile = f'{sname}_{stype}.out'
+            ts, ps = _read_data_file(path, infile, includes_target=includes_target)
+
+            if ts is not None:
+                if ts.shape[1] != size:
+                    raise ValueError(f'Target data in {infile} has unexpected shape:'
+                                     f' {ts.shape}  (expected: (-1, {size}))')
+            if ps.shape[1] != size:
+                raise ValueError(f'Predicted data in {infile} has unexpected shape:'
+                                 f' {ps.shape}  (expected: (-1, {size}))')
+
+            if per_atom:
+                # data per-atom, e.g., forces, per-atom-virials, Born effective charges ...
+                n_atoms_total = sum([len(s) for s in structures[stype]])
+                if len(ps) != n_atoms_total:
+                    raise ValueError(f'Number of atoms in {infile} ({len(ps)})'
+                                     f' and {stype}.xyz ({n_atoms_total}) inconsistent.')
+                n = 0
+                for structure in structures[stype]:
+                    nat = len(structure)
+                    if ts is not None:
+                        structure.info[f'{sname}_target'] = \
+                            np.array(ts[n: n + nat]).reshape(nat, size)
+                    structure.info[f'{sname}_predicted'] = \
+                        np.array(ps[n: n + nat]).reshape(nat, size)
+                    n += nat
             else:
-                assert np.shape(t) == (6,)
-                assert np.shape(p) == (6,)
-            structure.info[f'{sname}_target'] = t
-            structure.info[f'{sname}_predicted'] = p
+                # data per structure, e.g., energy, virials, stress
+                if len(ps) != n_structures:
+                    raise ValueError(f'Number of structures in {infile} ({len(ps)})'
+                                     f' and {stype}.xyz ({n_structures}) inconsistent.')
+                for k, structure in enumerate(structures[stype]):
+                    assert ts is not None, 'This should not occur. Please report.'
+                    t = ts[k]
+                    assert np.shape(t) == (size,)
+                    structure.info[f'{sname}_target'] = t
+                    p = ps[k]
+                    assert np.shape(p) == (size,)
+                    structure.info[f'{sname}_predicted'] = p
+
+        # special handling of target data for BECs
+        # The target data for BECs need not be complete. In this case nep writes
+        # zeros for every component (not optimal). If we encounter such a case we set
+        # all components to nan instead in order to be able to quickly filter for
+        # this case when analyzing data.
+        for s in structures[stype]:
+            if 'bec_target' in s.info and np.allclose(s.info['bec_target'], 0):
+                nat = len(s)
+                size = 9
+                s.info['bec_target'] = np.array(size * nat * [np.nan]).reshape(nat, size)
 
     return structures['train'], structures['test']
 
 
-def _read_structures_potential(dirname: str) -> Tuple[List[Atoms], List[Atoms]]:
-    """Parses the ``energy_*.out``, ``force_*.out``, ``virial_*.out``
-    files from a nep run and returns their content as lists.
-    The first and second list contain the structures from the training and
-    test sets, respectively. Each list entry corresponds to an ASE
-    Atoms object, which in turn contains predicted and target
-    energies, forces and virials/stresses stored in the `info`
-    property.
-
-    Parameters
-    ----------
-    dirname
-        directory from which to read output files
-
-    """
-    path = join_path(dirname)
-    structures = {}
-
-    for stype in ['train', 'test']:
-        file_path = join_path(dirname, f'{stype}.xyz')
-        if not exists(file_path):
-            warn(f'File {file_path} not found.')
-            structures[stype] = []
-            continue
-
-        structures[stype] = read(
-            file_path, format='extxyz', index=':'
-        )
-
-        ts, ps = _read_data_file(path, f'energy_{stype}.out')
-        n_structures = len(structures[stype])
-        assert len(ts) == n_structures, (
-            f'Number of structures in energy_{stype}.out ({len(ts)})'
-            f' and {stype}.xyz ({n_structures}) inconsistent'
-        )
-        for structure, t, p in zip(structures[stype], ts, ps):
-            structure.info['energy_target'] = t
-            structure.info['energy_predicted'] = p
-
-        ts, ps = _read_data_file(path, f'force_{stype}.out')
-        n_atoms_total = sum([len(s) for s in structures[stype]])
-        assert len(ts) == n_atoms_total, (
-            f'Number of structures in force_{stype}.out ({len(ts)})'
-            f' and {stype}.xyz ({n_structures}) inconsistent'
-        )
-        n = 0
-        for structure in structures[stype]:
-            nat = len(structure)
-            structure.info['force_target'] = np.array(ts[n: n + nat]).reshape(nat, 3)
-            structure.info['force_predicted'] = np.array(ps[n: n + nat]).reshape(
-                nat, 3
-            )
-            n += nat
-
-        ts, ps = _read_data_file(path, f'virial_{stype}.out')
-        ts, ps = np.array(ts), np.array(ps)
-        N = len(structures[stype])
-        if ts.shape == (6*N,):
-            # GPUMD <=v3.6 style virial_*.out
-            # First column are NEP predictions, second are targets
-            # Order: First N values are xx, second are yy etc.
-            ts = np.array(ts).reshape((6, -1)).T  # GPUMD 3.6 compatibility
-            ps = np.array(ps).reshape((6, -1)).T
-        elif ts.shape == (N, 6):
-            # GPUMD >=v3.7 style virial_*.out
-            # First 6 columns are NEP predictions, last 6 are targets
-            # Order: xx, yy, zz, xy, yz, zx
-            pass
-        else:
-            raise ValueError(f'virial_*.out has invalid shape, {ts.shape}')
-
-        assert len(ts) == n_structures, \
-            f'Number of structures in virial_{stype}.out ({len(ts)})' \
-            f' and {stype}.xyz ({n_structures}) inconsistent'
-        for structure, t, p in zip(structures[stype], ts, ps):
-            assert np.shape(t) == (6,)
-            structure.info['virial_target'] = t
-            structure.info['virial_predicted'] = p
-            conv = len(structure) / structure.get_volume() / GPa
-            structure.info['stress_target'] = t * conv
-            structure.info['stress_predicted'] = p * conv
-
-    return structures['train'], structures['test']
-
-
-def _read_data_file(dirname: str, fname: str):
-    """Private function that parses energy/force/virial_*.out files and
+def _read_data_file(dirname: str, fname: str, includes_target: bool = True):
+    """Private function that parses *.out files and
     returns their content for further processing.
     """
     path = join_path(dirname, fname)
     if not exists(path):
-        raise ValueError(f'Directory {path} does not exist')
+        raise FileNotFoundError(f'File {path} does not exist')
     with open(path, 'r') as f:
         lines = f.readlines()
     target, predicted = [], []
     for line in lines:
         flds = line.split()
-        if len(flds) == 12:  # Virial after GPUMD 3.7
-            predicted.append([float(s) for s in flds[0:6]])
-            target.append([float(s) for s in flds[6:12]])
-        elif len(flds) == 6:  # Force
-            predicted.append([float(s) for s in flds[0:3]])
-            target.append([float(s) for s in flds[3:6]])
-        elif len(flds) == 2:  # Energy, virial before GPUMD 3.7
-            predicted.append(float(flds[0]))
-            target.append(float(flds[1]))
+        if includes_target:
+            if len(flds) % 2 != 0:
+                raise ValueError(f'Incorrect number of columns in {path} ({len(flds)}).')
+            n = len(flds) // 2
+            predicted.append([float(s) for s in flds[:n]])
+            target.append([float(s) for s in flds[n:]])
         else:
-            raise ValueError(f'Malformed file: {path}')
+            predicted.append([float(s) for s in flds])
+            target = None
+    if target is not None:
+        target = np.array(target)
+    predicted = np.array(predicted)
     return target, predicted
 
 
 def get_parity_data(
-    structures: List[Atoms],
+    structures: list[Atoms],
     property: str,
-    selection: List[str] = None,
+    selection: list[str] = None,
     flatten: bool = True,
 ) -> DataFrame:
     """Returns the predicted and target energies, forces, virials or stresses
     from a list of structures in a format suitable for generating parity plots.
 
     The structures should  have been read using :func:`read_structures
-    <calorine.nep.read_structures>`, such that the ``info``-object is
-    populated with keys of the form ``<property>_<type>`` where ``<property>``
-    is one of ``energy``, ``force``, ``virial``, and stress, and ``<type>`` is one
-    of ``predicted`` or ``target``.
+    <calorine.nep.read_structures>`, such that the `info` object is
+    populated with keys of the form `<property>_<type>` where `<property>`
+    is, e.g., `energy` or `force` and `<type>` is one of `predicted` or `target`.
 
     The resulting parity data is returned as a tuple of dicts, where each entry
     corresponds to a list.
@@ -368,41 +313,39 @@ def get_parity_data(
     structures
         List of structures as read with :func:`read_structures <calorine.nep.read_structures>`.
     property
-        One of ``energy``, ``force``, ``virial``, ``stress``, ``polarizability``, ``dipole``.
+        One of `energy`, `force`, `virial`, `stress`, `bec`, `dipole`, or `polarizability`.
     selection
-        A list containing which components to return, and/or the absolute value.
-        Possible values are ``x``, ``y``, ``z``, ``xx``, ``yy``,
-        ``zz``, ``yz``, ``xz``, ``xy``, ``abs``, ``pressure``.
+        A list containing which components to return, and/or the norm.
+        Possible values are `x`, `y`, `z`, `xx`, `yy`,
+        `zz`, `yz`, `xz`, `xy`, `norm`, `pressure`.
     flatten
         if True return flattened lists; this is useful for flattening
         the components of force or virials into a simple list
     """
-    data = {'predicted': [], 'target': []}
     voigt_mapping = {
-        'x': 0,
-        'y': 1,
-        'z': 2,
-        'xx': 0,
-        'yy': 1,
-        'zz': 2,
-        'yz': 3,
-        'xz': 4,
-        'xy': 5,
+        'x': 0, 'y': 1, 'z': 2, 'xx': 0, 'yy': 1, 'zz': 2,  'yz': 3, 'xz': 4, 'xy': 5,
     }
-    if property not in ('energy', 'force', 'virial', 'stress', 'polarizability', 'dipole'):
+    if property not in ('energy', 'force', 'virial', 'stress', 'polarizability', 'dipole', 'bec'):
         raise ValueError(
             "`property` must be one of 'energy', 'force', 'virial', 'stress',"
-            " 'polarizability', 'dipole'."
+            " 'polarizability', 'dipole', or 'bec'."
         )
-    if property == 'energy' and selection:
-        raise ValueError('Selection does nothing for scalar-valued `energy`.')
+    if property in ['energy'] and selection:
+        raise ValueError('Selection cannot be applied to scalars.')
     if property != 'stress' and selection and 'pressure' in selection:
         raise ValueError(f'Cannot calculate pressure for `{property}`.')
+
+    data = {'predicted': [], 'target': []}
+    if property in ['force', 'bec'] and flatten:
+        size = 3 if property == 'force' else 9
+        data['species'] = []
     for structure in structures:
-        for stype in data:
+        if 'species' in data:
+            data['species'].extend(np.repeat(structure.symbols, size).tolist())
+        for stype in ['predicted', 'target']:
             property_with_stype = f'{property}_{stype}'
             if property_with_stype not in structure.info.keys():
-                raise KeyError(f'{property_with_stype} does not exist in info object!')
+                raise KeyError(f'{property_with_stype} not available in info field of structure')
             extracted_property = np.array(structure.info[property_with_stype])
 
             if selection is None or len(selection) == 0:
@@ -411,16 +354,20 @@ def get_parity_data(
 
             selected_values = []
             for select in selection:
-                if property == 'force':
+                if property in ['force', 'bec']:
                     # flip to get (n_components, n_structures)
                     extracted_property = extracted_property.T
-                if select == 'abs':
+                if select == 'norm':
                     if property == 'force':
                         selected_values.append(np.linalg.norm(extracted_property, axis=0))
-                    else:
-                        # property can only be in ('virial', 'stress')
+                    elif property in ['virial', 'stress']:
                         full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
                         selected_values.append(np.linalg.norm(full_tensor))
+                    elif property in ['dipole']:
+                        selected_values.append(np.linalg.norm(extracted_property))
+                    else:
+                        raise ValueError(
+                            f'Cannot handle selection=`norm` with property=`{property}`.')
                     continue
 
                 if select == 'pressure' and property == 'stress':
@@ -436,11 +383,22 @@ def get_parity_data(
                         f'Selection `{select}` is not compatible with property `{property}`.'
                     )
                 selected_values.append(extracted_property[index])
+
             data[stype].append(selected_values)
     if flatten:
-        for key, value in data.items():
+        for stype in ['target', 'predicted']:
+            value = data[stype]
             if len(np.shape(value[0])) > 0:
-                data[key] = np.concatenate(value).ravel().tolist()
+                data[stype] = np.concatenate(value).ravel().tolist()
+        if property in ['force']:
+            n = len(data['target']) // 3
+            data['component'] = ['x', 'y', 'z'] * n
+        elif property in ['virial', 'stress']:
+            n = len(data['target']) // 6
+            data['component'] = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy'] * n
+        elif property in ['bec']:
+            n = len(data['target']) // 9
+            data['component'] = ['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz'] * n
     df = DataFrame(data)
     # In case of flatten, cast to float64 for compatibility
     # with e.g. seaborn.

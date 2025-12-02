@@ -8,7 +8,7 @@ from ase.build import bulk
 from ase.calculators.lj import LennardJones
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.io import read
-from ase.stress import full_3x3_to_voigt_6_stress, voigt_6_to_full_3x3_stress
+from ase.stress import voigt_6_to_full_3x3_stress
 
 from calorine.nep import get_parity_data, read_loss, read_nepfile, read_structures, write_structures
 from calorine.nep.io import _read_data_file
@@ -35,6 +35,10 @@ def TenPbTeWithInfo(PbTe):
         atoms.info['force_predicted'] = np.arange(i, natoms * 3 + i).reshape(
             (natoms, 3)
         )
+        atoms.info['bec_target'] = np.arange(i, natoms * 9 + i).reshape((natoms, 9))
+        atoms.info['bec_predicted'] = np.arange(i, natoms * 9 + i).reshape(
+            (natoms, 9)
+        )
         atoms.info['virial_target'] = -np.arange(i, 6 + i).reshape(6)
         atoms.info['virial_predicted'] = -np.arange(i, 6 + i).reshape(6)
         atoms.info['stress_target'] = -np.arange(i, 6 + i).reshape(6)
@@ -42,8 +46,8 @@ def TenPbTeWithInfo(PbTe):
 
         atoms.info['polarizability_target'] = -np.arange(i + 1, 6 + i + 1).reshape(6)
         atoms.info['polarizability_predicted'] = -np.arange(i + 1, 6 + i + 1).reshape(6)
-        atoms.info['dipole_target'] = -np.arange(i + 2, 6 + i + 2).reshape(6)
-        atoms.info['dipole_predicted'] = -np.arange(i + 2, 6 + i + 2).reshape(6)
+        atoms.info['dipole_target'] = -np.arange(i + 2, 3 + i + 2).reshape(3)
+        atoms.info['dipole_predicted'] = -np.arange(i + 2, 3 + i + 2).reshape(3)
         structures.append(atoms)
     return structures
 
@@ -243,7 +247,6 @@ def test_write_structure_with_filename(tmpdir, PbTe):
     PbTe.info['filename'] = 'result.testcar'
     write_structures(str(p), [PbTe])
     read_structure = read(str(p), format='extxyz')
-    print(read_structure.info)
     assert read_structure.info['filename'] == 'result.testcar'
     with open(str(p), 'r') as f:
         lines = f.readlines()
@@ -387,9 +390,9 @@ def test_get_parity_data_dipole_components(TenPbTeWithInfo, property, selection)
 
 @pytest.mark.parametrize(
     'property, selection',
-    [('force', ['abs']), ('virial', ['abs']), ('stress', ['abs'])],
+    [('force', ['norm']), ('virial', ['norm']), ('stress', ['norm']), ('dipole', ['norm'])],
 )
-def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
+def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, calculating the absolute value"""
     df = get_parity_data(
         structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
@@ -412,8 +415,24 @@ def test_get_parity_data_abs(TenPbTeWithInfo, property, selection):
                 expected_predicted = np.linalg.norm(
                     voigt_6_to_full_3x3_stress(structure.info[f'{property}_predicted'])
                 )
+            elif property in ('dipole'):
+                expected_target = np.linalg.norm(structure.info[f'{property}_target'])
+                expected_predicted = np.linalg.norm(structure.info[f'{property}_predicted'])
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+@pytest.mark.parametrize(
+    'property, selection',
+    [('polarizability', ['norm'])],
+)
+def test_get_parity_data_norm_failure(TenPbTeWithInfo, property, selection):
+    """Make sure error is raised when trying to calculate
+    the absolute value for scalar properties."""
+    with pytest.raises(ValueError) as e:
+        _ = get_parity_data(
+            structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False)
+    assert f'Cannot handle selection=`norm` with property=`{property}`.' in str(e)
 
 
 @pytest.mark.parametrize('property, selection', [('stress', ['pressure'])])
@@ -437,7 +456,7 @@ def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
 @pytest.mark.parametrize(
     'property, selection, output',
     [
-        ('energy', ['x'], 'Selection does nothing for scalar-valued `energy`.'),
+        ('energy', ['x'], 'Selection cannot be applied to scalars.'),
         ('force', ['pressure'], 'Cannot calculate pressure for `force`.'),
         ('force', ['xy'], 'Selection `xy` is not compatible with property `force`.'),
         ('virial', ['zy'], 'Selection `zy` is not allowed.'),
@@ -460,7 +479,7 @@ def test_get_parity_data_invalid_selection(
         (
             'bounciness',
             "`property` must be one of 'energy', 'force', 'virial', 'stress',"
-            " 'polarizability', 'dipole'.",  # noqa
+            " 'polarizability', 'dipole'",
         ),
     ],
 )
@@ -472,7 +491,7 @@ def test_get_parity_data_invalid_property(TenPbTeWithInfo, property, output):
 
 
 def test_get_parity_data_missing_info():
-    """Raises error when property(ies) is missing in atom info dictionary"""
+    """Raises error when properties are missing from atom info dictionary"""
     n_structures = 10
     structures = []
     for _ in range(n_structures):
@@ -483,7 +502,7 @@ def test_get_parity_data_missing_info():
         structures.append(atoms)
     with pytest.raises(KeyError) as e:
         get_parity_data(structures, property='energy', flatten=True)
-    assert 'energy_predicted does not exist in info object!' in str(e)
+    assert 'energy_predicted not available in info field of structure' in str(e)
 
 
 @pytest.mark.parametrize(
@@ -492,6 +511,7 @@ def test_get_parity_data_missing_info():
         ('energy', 10, 10),
         ('force', 10, 18150),
         ('virial', 10, 60),
+        ('bec', 10, 54450),
     ],
 )
 def test_get_parity_data_flatten(
@@ -510,291 +530,151 @@ def test_get_parity_data_flatten(
     assert df_with_flatten['predicted'].dtype == 'float64'
 
 
-def _write_mock_nep_files(fname, quantity, shape):
+def write_mock_nep_files(fname, data):
     with open(fname, 'w') as fd:
-        if shape == 1:
-            for q in quantity:
-                fd.write(f'{q:.5f} {q - 1:.5f}\n')
-        elif shape == '3N':
-            # Iterate over number of atoms to write e.g. forces
-            for q in quantity:
-                for n in range(q.shape[0]):
-                    _q = q[n]
-                    fd.write(
-                        f'{_q[0]:.5f} {_q[1]:.5f} {_q[2]:.5f}'
-                        f' {_q[0] - 1:.5f} {_q[1] - 1:.5f} {_q[2] - 1:.5f}\n'
-                    )
-        elif shape == 3:
-            for q in quantity:
-                fd.write(
-                    f'{q[0]:.5f} {q[1]:.5f} {q[2]:.5f}'
-                    f' {q[0] - 1:.5f} {q[1] - 1:.5f} {q[2] - 1:.5f}\n'
-                )
-        elif shape == 6:
-            for q in quantity:
-                fd.write(
-                    f'{q[0]:.5f} {q[1]:.5f} {q[2]:.5f}'
-                    f' {q[3]:.5f} {q[4]:.5f} {q[5]:.5f}'
-                    f' {q[0] - 1:.5f} {q[1] - 1:.5f} {q[2] - 1:.5f}'
-                    f' {q[3] - 1:.5f} {q[4] - 1:.5f} {q[5] - 1:.5f}\n'
-                )
-        else:
-            raise ValueError('Wrong shape on input')
+        data = np.array(data)
+        for row in data.reshape((-1, data.shape[-1])):
+            fd.write(' '.join([f'{q:8.5f}' for q in row]) + '\n')
 
 
-def _get_mock_nep_atoms(**kwargs):
-    atom = bulk('C', crystalstructure='diamond', a=3.57)
-    stress = full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3)))
+def get_mock_structure(**results):
+    structure = bulk('ZnS', crystalstructure='wurtzite', a=3.2, c=5.1)
+    structure.rattle(stdev=0.01)
     calc = SinglePointCalculator(
-        atom,
+        structure,
         energy=np.random.random(),
-        forces=np.random.random(size=(2, 3)),
-        stress=stress,
+        forces=np.random.random(size=(len(structure), 3)),
+        stress=np.random.random(size=(6)),
     )
-    if kwargs:
-        for key, val in kwargs.items():
+    if results:
+        for key, val in results.items():
             calc.results[key] = np.array(val, float)
-    atom.calc = calc
-    return atom
+    structure.calc = calc
+    return structure
 
 
-def test_read_structures_potential(tmpdir):
-    """Read energy_*.out, force_*.out, stress_*.out file"""
+def set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir):
+    # set up mock nep input file
     p = tmpdir.join('nep.in')
-    p.write('mode 0\n')
+    p.write(f'model_type {model_type}\n')
+    if charge_mode > 0:
+        p.write(f'charge_mode {charge_mode}\n')
 
-    atoms_test = [_get_mock_nep_atoms() for _ in range(4)]
-    atoms_train = [_get_mock_nep_atoms() for _ in range(7)]
+    # generate reference data
+    for stype in reference_structures:
+        for k, structure in enumerate(reference_structures[stype]):
+            data = structure.info
+            data['name'] = f'{stype}_k{k}'
+            if model_type == 0:
+                data['energy_target'] = [structure.get_potential_energy()]
+                data['force_target'] = structure.get_forces()
+                data['virial_target'] = \
+                    structure.get_stress() * structure.get_volume() / len(structure)
+                data['stress_target'] = structure.get_stress()
+                if charge_mode > 0:
+                    data['charge_target'] = np.random.random(size=(len(structure), 1))
+                    if k == 0:
+                        # BEC data need to be complete; this is simulated here
+                        becs = np.zeros((len(structure), 9))
+                    else:
+                        becs = np.random.random(size=(len(structure), 9))
+                    data['bec_target'] = becs
+            elif model_type == 1:
+                data['dipole_target'] = np.random.random(size=(3))
+            elif model_type == 2:
+                data['polarizability_target'] = np.random.random(size=(6))
+            data.update({k.replace('target', 'predicted'): v
+                         for k, v in data.items() if k.endswith('_target')})
+            for key in data:
+                if key.endswith('_predicted'):
+                    target = data[key.replace('predicted', 'target')]
+                    data[key] = target + 0.01 * np.random.random(size=np.array(target).shape)
+            if 'charge_target' in data:
+                del data['charge_target']
 
-    energy_train = tmpdir.join('energy_train.out')
-    forces_train = tmpdir.join('force_train.out')
-    virial_train = tmpdir.join('virial_train.out')
-    energy_test = tmpdir.join('energy_test.out')
-    forces_test = tmpdir.join('force_test.out')
-    virial_test = tmpdir.join('virial_test.out')
+    # compile reference data for writing
+    reference_data = {}
+    for stype, structures in reference_structures.items():
+        reference_data[stype] = {}
+        data = reference_data[stype]
+        for structure in structures:
+            for key, target in structure.info.items():
+                if key.endswith('_predicted'):
+                    prop = key.replace('_predicted', '')
+                    if prop not in data:
+                        data[prop] = {}
+                    data[prop]['predicted'] = \
+                        data[prop].get('predicted', []) + [structure.info[key]]
+                    newkey = key.replace('predicted', 'target')
+                    if newkey in structure.info:
+                        data[prop]['target'] = \
+                            data[prop].get('target', []) + [structure.info[newkey]]
 
-    write_structures(tmpdir.join('test.xyz'), atoms_test)
-    write_structures(tmpdir.join('train.xyz'), atoms_train)
+    # prepare files for testing
+    for stype, structures in reference_structures.items():
+        if len(structures) > 0:
+            write_structures(tmpdir.join(f'{stype}.xyz'), structures)
+        for prop, vals in reference_data[stype].items():
+            outfile = f'{prop}_{stype}.out'
+            if 'target' in vals:
+                data = np.concatenate([vals['predicted'], vals['target']], axis=-1)
+            else:
+                data = np.array(vals['predicted'])
+            write_mock_nep_files(tmpdir.join(outfile), data)
 
-    _write_mock_nep_files(
-        energy_test, [a.get_potential_energy() for a in atoms_test], 1
+    return reference_structures
+
+
+@pytest.mark.parametrize(
+    'model_type,charge_mode', [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2), (0, 3), (3, 0)]
+)
+def test_read_structures_potential(tmpdir, model_type, charge_mode):
+    """Read output from NEP training."""
+
+    # set up mock structures and output for testing
+    reference_structures = dict(
+        train=[get_mock_structure() for _ in range(7)],
+        test=[get_mock_structure() for _ in range(5)]
     )
-    _write_mock_nep_files(forces_test, [a.get_forces() for a in atoms_test], '3N')
-    _write_mock_nep_files(virial_test, [a.get_stress() for a in atoms_test], 6)
-    _write_mock_nep_files(
-        energy_train, [a.get_potential_energy() for a in atoms_train], 1
-    )
-    _write_mock_nep_files(forces_train, [a.get_forces() for a in atoms_train], '3N')
-    _write_mock_nep_files(virial_train, [a.get_stress() for a in atoms_train], 6)
+    set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir)
 
-    train, test = read_structures(tmpdir)
-    for read_train, train in zip(train, atoms_train):
-        assert np.allclose(
-            read_train.info['energy_predicted'], train.get_potential_energy(), atol=1e-5
-        )
-        assert np.allclose(
-            read_train.info['virial_predicted'], train.get_stress(), atol=1e-5
-        )
-        assert np.allclose(
-            read_train.info['force_predicted'], train.get_forces(), atol=1e-5
-        )
+    # check that we fail for non-supported model types
+    if model_type > 2:
+        with pytest.raises(ValueError) as e:
+            _ = read_structures(tmpdir)
+            assert 'Unknown model_type' in str(e)
+        return
 
-        assert np.allclose(
-            read_train.info['energy_target'],
-            train.get_potential_energy() - 1,
-            atol=1e-5,
-        )
-        assert np.allclose(
-            read_train.info['virial_target'], train.get_stress() - 1, atol=1e-5
-        )
-        assert np.allclose(
-            read_train.info['force_target'], train.get_forces() - 1, atol=1e-5
-        )
+    # check that we fail for non-supported charge modes
+    if charge_mode > 2:
+        with pytest.raises(ValueError) as e:
+            _ = read_structures(tmpdir)
+            assert 'Unknown charge_mode' in str(e)
+        return
 
-    for read_test, test in zip(test, atoms_test):
-        assert np.allclose(
-            read_test.info['energy_predicted'], test.get_potential_energy(), atol=1e-5
-        )
-        assert np.allclose(
-            read_test.info['virial_predicted'], test.get_stress(), atol=1e-5
-        )
-        assert np.allclose(
-            read_test.info['force_predicted'], test.get_forces(), atol=1e-5
-        )
+    # read structures from file
+    res = read_structures(tmpdir)
+    structures_from_file = dict(train=res[0], test=res[1])
 
-        assert np.allclose(
-            read_test.info['energy_target'], test.get_potential_energy() - 1, atol=1e-5
-        )
-        assert np.allclose(
-            read_test.info['virial_target'], test.get_stress() - 1, atol=1e-5
-        )
-        assert np.allclose(
-            read_test.info['force_target'], test.get_forces() - 1, atol=1e-5
-        )
-
-
-@pytest.mark.parametrize('keyword', ['mode', 'model_type'])
-def test_read_structures_polarizability(tmpdir, keyword):
-    """Read polarizability_*.out file"""
-    p = tmpdir.join('nep.in')
-    p.write(f'{keyword} 2\n')
-
-    polarizability = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(4)
-    ]
-    atoms_test = [
-        _get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(4)
-    ]
-    polarizability = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(7)
-    ]
-    atoms_train = [
-        _get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(7)
-    ]
-    polarizability_train = tmpdir.join('polarizability_train.out')
-    polarizability_test = tmpdir.join('polarizability_test.out')
-
-    write_structures(tmpdir.join('test.xyz'), atoms_test)
-    write_structures(tmpdir.join('train.xyz'), atoms_train)
-
-    _write_mock_nep_files(
-        polarizability_test, [a.calc.results['polarizability'] for a in atoms_test], 6
-    )
-    _write_mock_nep_files(
-        polarizability_train, [a.calc.results['polarizability'] for a in atoms_train], 6
-    )
-
-    train, test = read_structures(tmpdir)
-    for read_train, train in zip(train, atoms_train):
-        assert np.allclose(
-            read_train.info['polarizability_predicted'],
-            train.calc.results['polarizability'],
-            atol=1e-5,
-        )
-
-        assert np.allclose(
-            read_train.info['polarizability_target'],
-            train.calc.results['polarizability'] - 1,
-            atol=1e-5,
-        )
-
-    for read_test, test in zip(test, atoms_test):
-        assert np.allclose(
-            read_test.info['polarizability_predicted'],
-            test.calc.results['polarizability'],
-            atol=1e-5,
-        )
-
-        assert np.allclose(
-            read_test.info['polarizability_target'],
-            test.calc.results['polarizability'] - 1,
-            atol=1e-5,
-        )
-
-
-def test_read_structures_polarizability_xyz_missing(tmpdir):
-    """Should raise warning if train.xyz or test.xyz are missing"""
-    p = tmpdir.join('nep.in')
-    p.write('mode 2\n')
-
-    polarizability = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(4)
-    ]
-    atoms_test = [
-        _get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(4)
-    ]
-    polarizability = [
-        full_3x3_to_voigt_6_stress(np.random.random(size=(3, 3))) for _ in range(7)
-    ]
-    atoms_train = [
-        _get_mock_nep_atoms(polarizability=polarizability[n]) for n in range(7)
-    ]
-    polarizability_train = tmpdir.join('polarizability_train.out')
-    polarizability_test = tmpdir.join('polarizability_test.out')
-
-    _write_mock_nep_files(
-        polarizability_test, [a.calc.results['polarizability'] for a in atoms_test], 6
-    )
-    _write_mock_nep_files(
-        polarizability_train, [a.calc.results['polarizability'] for a in atoms_train], 6
-    )
-    with pytest.warns(UserWarning) as record:
-        read_structures(tmpdir)
-    assert len(record) == 2
-    assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
-    assert f'File {tmpdir}/test.xyz not found.' == record[1].message.args[0]
-
-
-def test_read_structures_dipole(tmpdir):
-    """Read dipole_*.out file"""
-    p = tmpdir.join('nep.in')
-    p.write('mode 1\n')
-
-    dipole_train = tmpdir.join('dipole_train.out')
-    dipole_test = tmpdir.join('dipole_test.out')
-
-    dipole = [
-        np.random.random(size=(3)) for _ in range(4)
-    ]
-    atoms_test = [_get_mock_nep_atoms(dipole=dipole[n]) for n in range(4)]
-    dipole = [
-        np.random.random(size=(3)) for _ in range(7)
-    ]
-    atoms_train = [_get_mock_nep_atoms(dipole=dipole[n]) for n in range(7)]
-    write_structures(tmpdir.join('test.xyz'), atoms_test)
-    write_structures(tmpdir.join('train.xyz'), atoms_train)
-
-    _write_mock_nep_files(dipole_test, [a.get_dipole_moment() for a in atoms_test], 3)
-    _write_mock_nep_files(dipole_train, [a.get_dipole_moment() for a in atoms_train], 3)
-
-    train, test = read_structures(tmpdir)
-    for read_train, train in zip(train, atoms_train):
-        assert np.allclose(
-            read_train.info['dipole_predicted'], train.get_dipole_moment(), atol=1e-5
-        )
-
-        assert np.allclose(
-            read_train.info['dipole_target'], train.get_dipole_moment() - 1, atol=1e-5
-        )
-
-    for read_test, test in zip(test, atoms_test):
-        assert np.allclose(
-            read_test.info['dipole_predicted'], test.get_dipole_moment(), atol=1e-5
-        )
-
-        assert np.allclose(
-            read_test.info['dipole_target'], test.get_dipole_moment() - 1, atol=1e-5
-        )
+    # check that content read from file agrees with reference data generated above
+    for stype, structures in reference_structures.items():
+        assert len(structures_from_file[stype]) == len(structures)
+        for s_ref in structures:
+            ss_read = [s for s in structures_from_file[stype]
+                       if s.info['name'] == s_ref.info['name']]
+            assert len(ss_read) == 1
+            s_read = ss_read[0]
+            for key, val_ref in s_ref.info.items():
+                if key.endswith('_target') or key.endswith('_predicted'):
+                    if key == 'bec_target' and np.allclose(val_ref, 0):
+                        assert np.isnan(s_read.info[key]).all()
+                    else:
+                        assert np.allclose(val_ref, s_read.info[key], atol=1e-5)
 
 
 # --- read_structures
-def test_read_structures_virials_3v6():
-    """Read virials for GPUMD v3.6"""
-    folder = './tests/example_files/nep/v3.6'
-    train, test = read_structures(folder)
-    assert len(train) == 2
-    assert len(test) == 1
-
-    virials_train = np.loadtxt(f'{folder}/virial_train.out').reshape((6, -1, 2)).T
-    virials_test = np.loadtxt(f'{folder}/virial_test.out').reshape((6, -1, 2)).T
-
-    total = train + test
-    virials = np.concatenate((virials_train, virials_test), axis=1)
-    for i, structure in enumerate(total):
-        assert structure.info['energy_predicted'] is not None
-        assert structure.info['energy_target'] is not None
-        assert structure.info['force_predicted'].shape == (2, 3)
-        assert structure.info['force_target'].shape == (2, 3)
-        assert structure.info['virial_predicted'].shape == (6,)
-        assert structure.info['virial_target'].shape == (6,)
-        assert structure.info['stress_predicted'].shape == (6,)
-        assert structure.info['stress_target'].shape == (6,)
-        assert np.allclose(structure.info['virial_predicted'], virials[0, i, :])
-        assert np.allclose(structure.info['virial_target'], virials[1, i, :])
-
-
 def test_read_structures_virials_3v7():
-    """Read virials for GPUMD v3.7"""
+    """Read virials for GPUMD v3.7+"""
     folder = './tests/example_files/nep/v3.7'
     train, test = read_structures(folder)
     assert len(train) == 2
@@ -829,7 +709,7 @@ def test_read_structures_virials_invalid_virial_shape(tmp_path):
 
     with pytest.raises(ValueError) as e:
         read_structures(tmp_path)
-    assert 'virial_*.out has invalid shape, (1, 3)' in str(e)
+    assert 'virial_train.out has unexpected shape' in str(e)
 
 
 def test_read_structures_malformed_file(tmp_path):
@@ -844,51 +724,126 @@ def test_read_structures_malformed_file(tmp_path):
     p.write_text('1 2 3')  # should have 2, 6 or 12 columns
     with pytest.raises(ValueError) as e:
         read_structures(tmp_path)
-    assert f'Malformed file: {str(p)}' in str(e)
+    assert 'Incorrect number of columns' in str(e)
+    assert f'{str(p)}' in str(e)
 
 
 def test_read_structures_missing_directory():
-    with pytest.raises(ValueError) as e:
+    with pytest.raises(FileNotFoundError) as e:
         read_structures('/lmao')
     assert 'Directory /lmao does not exist' in str(e)
 
 
-@pytest.mark.parametrize('file', ('train', 'test', 'NONE'))
-def test_read_structures_missing_train_or_test(tmpdir, file):
+@pytest.mark.parametrize(
+    'ntrain,ntest', [(7, 0), (0, 4), (0, 0)]
+)
+def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
     """Should still be able to read the other file, but raise a warning"""
-    p = tmpdir.join('nep.in')
-    p.write('mode 0\n')
-    atoms = [_get_mock_nep_atoms() for _ in range(7)]
 
-    write_structures(tmpdir.join(f'{file}.xyz'), atoms)
-    energy = tmpdir.join(f'energy_{file}.out')
-    forces = tmpdir.join(f'force_{file}.out')
-    virial = tmpdir.join(f'virial_{file}.out')
-
-    _write_mock_nep_files(
-        energy, [a.get_potential_energy() for a in atoms], 1
+    # set up mock structures and output for testing
+    reference_structures = dict(
+        train=[get_mock_structure() for _ in range(ntrain)],
+        test=[get_mock_structure() for _ in range(ntest)]
     )
-    _write_mock_nep_files(forces, [a.get_forces() for a in atoms], '3N')
-    _write_mock_nep_files(virial, [a.get_stress() for a in atoms], 6)
+    set_up_output_for_testing(reference_structures, 0, 0, tmpdir)
 
     with pytest.warns(UserWarning) as record:
         train, test = read_structures(tmpdir)
-    if file == 'train':
+    if (ntrain, ntest) == (7, 0):
         assert len(record) == 1
         assert f'File {tmpdir}/test.xyz not found.' == record[0].message.args[0]
         assert len(train) == 7
         assert len(test) == 0
-    elif file == 'test':
+    elif (ntrain, ntest) == (0, 4):
         assert len(record) == 1
         assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
         assert len(train) == 0
-        assert len(test) == 7
+        assert len(test) == 4
     else:
         assert len(record) == 2
         assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
         assert f'File {tmpdir}/test.xyz not found.' == record[1].message.args[0]
         assert len(train) == 0
         assert len(test) == 0
+
+
+@pytest.mark.parametrize(
+    'model_type,charge_mode,sname', [
+        (0, 0, 'energy'),
+        (0, 1, 'energy'),
+        (0, 1, 'charge'),
+        (0, 1, 'bec'),
+        (0, 1, 'charge'),
+        (0, 2, 'force'),
+        (1, 0, 'dipole'),
+        (2, 0, 'polarizability'),
+    ]
+)
+def test_read_structures_missing_nep_data(tmpdir, model_type, charge_mode, sname):
+    """Check error is raised if an output file is missing."""
+
+    # set up mock structures and output for testing
+    reference_structures = dict(
+        train=[get_mock_structure() for _ in range(5)],
+        test=[get_mock_structure() for _ in range(2)]
+    )
+
+    for stype in ['train', 'test']:
+        set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir)
+        fname = f'{sname}_{stype}.out'
+        f = tmpdir.join(fname)
+        f.remove()
+        with pytest.raises(FileNotFoundError) as e:
+            _ = read_structures(tmpdir)
+        assert f'File {tmpdir}/{fname} does not exist' in str(e)
+
+
+@pytest.mark.parametrize(
+    'model_type,charge_mode,sname', [
+        (0, 0, 'energy'),
+        (0, 0, 'force'),
+        (0, 1, 'stress'),
+        (0, 1, 'bec'),
+        (1, 0, 'dipole'),
+        (2, 0, 'polarizability'),
+        (0, 1, 'charge'),
+    ]
+)
+def test_read_structures_malformed_nep_files(tmpdir, model_type, charge_mode, sname):
+    """Check error is raised if an output file is missing."""
+
+    # set up mock structures and output for testing
+    reference_structures = dict(
+        train=[get_mock_structure() for _ in range(5)],
+        test=[get_mock_structure() for _ in range(3)]
+    )
+
+    for stype in ['train', 'test']:
+        set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir)
+        fname = f'{sname}_{stype}.out'
+        f = tmpdir.join(fname)
+        data = np.loadtxt(f)
+
+        if len(data.shape) == 1:
+            data_ = np.concatenate([data, data]).reshape((-1, 2))
+        else:
+            data_ = np.concatenate([data, data[:, :1]], axis=1)  # add column
+        np.savetxt(f, data_)
+        with pytest.raises(ValueError) as e:
+            _ = read_structures(tmpdir)
+        if len(data.shape) == 1:
+            assert 'Predicted data in' in str(e)
+            assert 'has unexpected shape' in str(e)
+        else:
+            assert f'Incorrect number of columns in {tmpdir}/{fname}' in str(e)
+
+        data_ = data[1:]  # remove first row
+        np.savetxt(f, data_)
+        with pytest.raises(ValueError) as e:
+            _ = read_structures(tmpdir)
+        assert 'Number of' in str(e)
+        assert fname in str(e)
+        assert 'inconsistent' in str(e)
 
 
 def test_read_data_file_missing_directory():
@@ -898,6 +853,6 @@ def test_read_data_file_missing_directory():
     read_structures, since the exact same thing is checked
     in read_structures.
     """
-    with pytest.raises(ValueError) as e:
+    with pytest.raises(FileNotFoundError) as e:
         _read_data_file('/lmao', 'hej.txt')
-    assert 'Directory /lmao/hej.txt does not exist' in str(e)
+    assert 'File /lmao/hej.txt does not exist' in str(e)
