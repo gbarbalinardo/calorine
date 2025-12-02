@@ -51,12 +51,19 @@ def read_msd(filename: str) -> DataFrame:
     if isinstance(data[0], np.float64):
         # If only a single row in msd.out, append a dimension
         data = data.reshape(1, -1)
-    tags = 'time msd_x msd_y msd_z sdc_x sdc_y sdc_z'.split()
-    if len(data[0]) != len(tags):
+    ncols = len(data[0])
+    ngroups = (ncols - 1) // 6
+    if ngroups * 6 + 1 != ncols:
         raise ValueError(
-            f'Input file contains {len(data[0])} data columns.'
-            f' Expected {len(tags)} columns.'
+            f'Input file contains {ncols} data columns.'
+            f' Expected {1+ngroups*6} columns (1+6*ngroups).'
         )
+    tags = ['time']
+    flds = 'msd_x msd_y msd_z sdc_x sdc_y sdc_z'.split()
+    if ngroups == 1:
+        tags.extend(flds)
+    else:
+        tags.extend([f'{f}_{n}' for n in range(ngroups) for f in flds])
     df = DataFrame(data=data, columns=tags)
     return df
 
