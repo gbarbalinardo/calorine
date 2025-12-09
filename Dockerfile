@@ -4,7 +4,6 @@ FROM nvidia/cuda:12.9.1-devel-ubuntu24.04
 # Base packages
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
-    UV_SYSTEM_PYTHON=1 \
     TZ=Europe/Gothenburg
 
 # OS deps (graphviz+pandoc). Use --no-install-recommends and clean the lists.
@@ -26,20 +25,12 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     coverage \
     flake8 \
     flake8-quotes \
-    nbmake \
     pytest \
     setuptools \
     setuptools_scm \
     twine \
     xdoctest \
-    ase \
-    matplotlib \
-    numpy \
-    pandas \
-    phonopy \
-    pybind11 \
-    scikit-learn \
-    seekpath \
+    \
     sphinx \
     sphinx_autodoc_typehints \
     sphinx-rtd-theme \
@@ -48,9 +39,22 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     sphinxcontrib-bibtex \
     sphinx-design \
     nbsphinx \
-    hiphive \
+    nbmake \
+    \
+    ase \
+    numpy \
+    pandas \
+    pybind11 \
+    scikit-learn \
+    tqdm \
+    torch \
+    \
     dynasor \
-    euphonic
+    euphonic \
+    hiphive \
+    matplotlib \
+    phonopy \
+    seekpath
 
 # Install resINS for the INS tutorial notebook
 RUN pip3 install --no-cache-dir --break-system-packages git+https://github.com/pace-neutrons/resins.git

@@ -1,0 +1,80 @@
+import pytest
+from ase import Atoms
+
+from calorine.nep import get_descriptors
+from calorine.tools.entropy import get_entropy, _get_entropy_numpy, _get_entropy_torch
+import numpy as np
+
+
+@pytest.fixture
+def PbTe():
+    return Atoms(
+        'TePb',
+        positions=[(0, 0, 0), (0, 0.0, 1.1)],
+        cell=([100, 0, 0], [0, 100, 0], [0, 0, 100]),
+    )
+
+
+@pytest.fixture
+def PbTe_descriptors(PbTe):
+    """Yield the descriptors for two structures."""
+    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep3)
+    return descriptors_PbTe
+
+
+# Entropy
+def test_get_entropy(PbTe_descriptors):
+    entropy, subvals = get_entropy(PbTe_descriptors, width=0.1)
+    assert isinstance(entropy, float)
+    assert subvals.shape == (2,)
+
+
+def test_get_entropy_numpy_torch_consistent(PbTe_descriptors):
+    h = 0.1
+    entropy_numpy, subvals_numpy = _get_entropy_numpy(PbTe_descriptors,
+                                                      width=h,
+                                                      use_tqdm=False,
+                                                      block=128,
+                                                      eps=1e-12)
+    entropy_torch, subvals_torch = _get_entropy_torch(PbTe_descriptors,
+                                                      width=h,
+                                                      use_tqdm=False,
+                                                      block=128,
+                                                      eps=1e-12,
+                                                      device='cpu')
+    assert np.isclose(entropy_numpy, entropy_torch)
+    assert np.allclose(subvals_numpy, subvals_torch)
+
+
+@pytest.mark.parametrize('descriptors,expected', [
+    ([[1, 2, 3], [1, 2, 3]], 0.0),           # K(x1, x2) = e^{0}
+    ([[0.0, 0.0], [0.0, np.sqrt(2)*0.1]],
+     np.log(0.5 * (1 + np.exp(-1)))),       # K(x1, x2) = e^{-1} with h = 0.1
+    ([[0.0, 0.0], [0.0, 100]], -np.log(2)),  # No overlap, maximum entropy
+    ])
+def test_get_entropy_numeric(descriptors, expected):
+    h = 0.1
+    entropy, subvals = _get_entropy_numpy(descriptors,
+                                          width=h,
+                                          use_tqdm=False,
+                                          block=128,
+                                          eps=1e-12)
+    assert entropy == expected
+
+
+def test_get_entropy_block_size_independence():
+    """Ensure that the predictions are independent of block size"""
+    N = int(1e4)
+    D = 50
+    descriptors = np.random.normal(size=(N, D))
+    block_sizes = [1, 2, 10, 128, 256, 1024, 2048]
+    entropies = []
+    for b in block_sizes:
+        entropy, _ = get_entropy(descriptors, width=0.1, block=b)  # Use pytorch
+        # The following line uses numpy and is considerably slower
+        # entropy, _ = _get_entropy_numpy(descriptors, width=1, use_tqdm=False, block=b, eps=1e-12)
+        entropies.append(entropy)
+    entropies = np.array(entropies)
+    # The entropies are almost numerically equivalent
+    assert np.allclose(entropies, entropies[0], rtol=1e-5, atol=1e-10)

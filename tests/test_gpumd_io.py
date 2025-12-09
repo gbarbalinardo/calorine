@@ -798,3 +798,31 @@ def test_read_thermodynamic_data_no_thermo_out(tmpdir):
     with pytest.raises(FileNotFoundError) as e:
         read_thermodynamic_data(str(tmpdir))
     assert 'No `thermo.out` file found in' in str(e)
+
+
+@pytest.mark.parametrize('keywords,message', [
+    ([
+        ('run', 100)
+    ], '`thermo.out` is empty')
+])
+def test_read_thermodynamic_data_no_dump_thermo_keyword(tmpdir, keywords, message):
+    """Test that the thermodynamic reader will skip creating blocks
+    in case of no dump_thermo keyword being present at all in the file.
+    Actually this run would not produce a thermo.out file, but we
+    create one for the purpose of this test to ensure that the
+    function works even when the thermo.out file is empty.
+    """
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), keywords)
+
+    # Create a thermo.out file with two rows.
+    thermo = tmpdir.join('thermo.out')
+    with open(thermo, 'w'):
+        pass
+
+    # Read
+    with pytest.warns(UserWarning) as record:
+        df = read_thermodynamic_data(str(tmpdir))
+    assert len(df) == 0
+    assert len(record) == 2  # np.loadtxt also raises a warning when a .txt is empty
+    assert message == record[1].message.args[0]
