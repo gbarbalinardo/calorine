@@ -132,6 +132,8 @@ def read_thermo(filename: str, natoms: int = 1) -> DataFrame:
         Number of atoms; used to normalize energies.
     """
     data = np.loadtxt(filename)
+    if len(data) == 0:
+        return DataFrame(data=data)
     if isinstance(data[0], np.float64):
         # If only a single row in loss.out, append a dimension
         data = data.reshape(1, -1)
@@ -483,6 +485,11 @@ def read_thermodynamic_data(
     if len(df) > expected_rows:
         raise ValueError(f'Too many rows in `thermo.out` file ({len(df)}) compared to'
                          f' expectation based on `run.in` file ({expected_rows}).')
+    if len(df) == 0:
+        # Could be the case when a run has just started and thermo.out has been created
+        # but not populated yet
+        warn('`thermo.out` is empty')
+        return df
 
     # Fewer rows than expected should be ok, since the run may have crashed/not completed yet.
     times = []
