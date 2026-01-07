@@ -757,11 +757,11 @@ def _predict_dipole_batch(
             mode=1,
             version=model.version,
             n_max=[model.n_max_radial, model.n_max_angular],
+            type=[len(model.types), *model.types],
             cutoff=[model.radial_cutoff, model.angular_cutoff],
             basis_size=[model.n_basis_radial, model.n_basis_radial],
             l_max=[model.l_max_3b, model.l_max_4b, model.l_max_5b],
             neuron=model.n_neuron,
-            type=[len(model.types), *model.types],
         )
 
         write_nepfile(parameters, directory)
