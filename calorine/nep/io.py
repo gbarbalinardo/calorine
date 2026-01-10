@@ -34,6 +34,10 @@ def read_loss(filename: str) -> DataFrame:
         tags = 'total_loss L1 L2'
         tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
         tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    elif len(data[0]) == 14:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train RMSE_Q_train RMSE_Z_train'
+        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test RMSE_Q_test RMSE_Z_test'
     else:
         raise ValueError(
             f'Input file contains {len(data[0])} data columns. Expected 6 or 10 columns.'
