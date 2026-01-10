@@ -135,7 +135,6 @@ def test_read_loss():
     assert len(loss) == 95
 
 
-# --- read_loss ---
 def test_read_loss_polarizability():
     """Reads a loss.out file"""
     loss = read_loss('tests/example_files/loss_polarizability.out')
@@ -150,6 +149,30 @@ def test_read_loss_polarizability():
     assert isinstance(loss.index[0], int)
     assert loss.index[0] == 100
     assert len(loss) == 95
+
+
+def test_read_loss_qnep():
+    """Reads a loss.out file"""
+    loss = read_loss('tests/example_files/loss_qnep.out')
+    columns_check = loss.columns == [
+        'total_loss',
+        'L1',
+        'L2',
+        'RMSE_E_train',
+        'RMSE_F_train',
+        'RMSE_V_train',
+        'RMSE_Q_train',
+        'RMSE_Z_train',
+        'RMSE_E_test',
+        'RMSE_F_test',
+        'RMSE_V_test',
+        'RMSE_Q_test',
+        'RMSE_Z_test',
+    ]
+    assert columns_check.all()
+    assert isinstance(loss.index[0], int)
+    assert loss.index[0] == 100
+    assert len(loss) == 15
 
 
 def test_read_loss_single_row(tmpdir):
@@ -184,6 +207,31 @@ def test_read_loss_single_polarizability_row(tmpdir):
         'L2',
         'RMSE_P_train',
         'RMSE_P_test',
+    ]
+    assert columns_check.all()
+    assert isinstance(loss.index[0], int)
+    assert loss.index[0] == 100
+
+
+def test_read_loss_single_qnep_row(tmpdir):
+    """Tries to read a loss.out file that has only a single row"""
+    p = tmpdir.join('loss.out')
+    p.write('100 2 3 4 5 6 7 8 9 10 11 12 13 14\n')
+    loss = read_loss(str(p))
+    columns_check = loss.columns == [
+        'total_loss',
+        'L1',
+        'L2',
+        'RMSE_E_train',
+        'RMSE_F_train',
+        'RMSE_V_train',
+        'RMSE_Q_train',
+        'RMSE_Z_train',
+        'RMSE_E_test',
+        'RMSE_F_test',
+        'RMSE_V_test',
+        'RMSE_Q_test',
+        'RMSE_Z_test',
     ]
     assert columns_check.all()
     assert isinstance(loss.index[0], int)
