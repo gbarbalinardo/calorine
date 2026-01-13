@@ -177,25 +177,25 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
         charge_mode = int(nep_info.get('charge_mode', 0))
         if charge_mode not in [0, 1, 2]:
             raise ValueError(f'Unknown charge_mode: {charge_mode}')
-        # files to parse: (sname, size, includes_target, per_atom)
+        # files to parse: (sname, size, mandatory, includes_target, per_atom)
         files_to_parse = [
-            ('energy', 1, True, False),
-            ('force', 3, True, True),
-            ('virial', 6, True, False),
-            ('stress', 6, True, False),
+            ('energy', 1, True, True, False),
+            ('force', 3, True, True, True),
+            ('virial', 6, True, True, False),
+            ('stress', 6, True, True, False),
         ]
         if charge_mode in [1, 2]:
             # files to parse: (sname, size, includes_target, per_atom)
             files_to_parse += [
-                ('charge', 1, False, True),
-                ('bec', 9, True, True),
+                ('charge', 1, True, False, True),
+                ('bec', 9, False, True, True),
             ]
     elif model_type == 1:
         # files to parse: (sname, size, includes_target, per_atom)
-        files_to_parse = [('dipole', 3, True, False)]
+        files_to_parse = [('dipole', 3, True, True, False)]
     elif model_type == 2:
         # files to parse: (sname, size, includes_target, per_atom)
-        files_to_parse = [('polarizability', 6, True, False)]
+        files_to_parse = [('polarizability', 6, True, True, False)]
     else:
         raise ValueError(f'Unknown model_type: {model_type}')
 
@@ -213,9 +213,15 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
         n_structures = len(structures[stype])
 
         # loop over files from which to read target data and predictions
-        for sname, size, includes_target, per_atom in files_to_parse:
+        for sname, size, mandatory, includes_target, per_atom in files_to_parse:
             infile = f'{sname}_{stype}.out'
-            ts, ps = _read_data_file(path, infile, includes_target=includes_target)
+            path = join_path(dirname, infile)
+            if not exists(path):
+                if mandatory:
+                    raise FileNotFoundError(f'File {path} does not exist')
+                else:
+                    continue
+            ts, ps = _read_data_file(path, includes_target=includes_target)
 
             if ts is not None:
                 if ts.shape[1] != size:
@@ -268,13 +274,13 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     return structures['train'], structures['test']
 
 
-def _read_data_file(dirname: str, fname: str, includes_target: bool = True):
+def _read_data_file(
+    path: str,
+    includes_target: bool = True,
+):
     """Private function that parses *.out files and
     returns their content for further processing.
     """
-    path = join_path(dirname, fname)
-    if not exists(path):
-        raise FileNotFoundError(f'File {path} does not exist')
     with open(path, 'r') as f:
         lines = f.readlines()
     target, predicted = [], []

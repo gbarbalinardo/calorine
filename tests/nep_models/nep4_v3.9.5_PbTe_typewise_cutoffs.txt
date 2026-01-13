@@ -1,5 +1,5 @@
 nep4 2 Te Pb 
-cutoff 8 4 74 10 1.1 0.9
+cutoff 8 4 6 3 74 10
 n_max 4 4
 basis_size 8 8
 l_max 4 2 0

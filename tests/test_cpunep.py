@@ -8,6 +8,7 @@ from ase.build import bulk
 from ase.db import connect
 from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
+from ase.calculators.calculator import PropertyNotImplementedError
 
 from calorine.calculators import CPUNEP, GPUNEP
 from calorine.nep import get_dipole_gradient, get_polarizability_gradient, get_descriptors
@@ -44,6 +45,22 @@ def CON():
 
 
 @pytest.fixture
+def BTO():
+    positions = [[0, 0, 0], [0.5, 0.5, 0.5], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0]]
+    return Atoms('BaTiO3', positions=positions, pbc=True, cell=3 * [3.9])
+
+
+@pytest.fixture
+def BaZrO3():
+    return read('tests/example_files/polarizability/BaZrO3.xyz')
+
+
+@pytest.fixture
+def H2O():
+    return read('tests/example_files/polarizability/H2O.xyz')
+
+
+@pytest.fixture
 def PbTeBulk():
     PbTeBulk = bulk('PbTe', crystalstructure='rocksalt', a=4)
     PbTeBulk[0].position += np.array([0.03, 0.02, 0])
@@ -74,13 +91,9 @@ def DipoleCPUNEP(DipoleFile):
 
 
 @pytest.fixture
-def BaZrO3():
-    return read('tests/example_files/polarizability/BaZrO3.xyz')
-
-
-@pytest.fixture
-def H2O():
-    return read('tests/example_files/polarizability/H2O.xyz')
+def ChargeCPUNEP():
+    calc = CPUNEP('tests/nep_models/qnep_BTO.txt', debug=True)
+    return calc
 
 
 @pytest.fixture
@@ -204,7 +217,13 @@ def test_get_potential_forces_and_stress_NEP3_debug(tmpdir, PbTe):
     with open(p, 'r') as f:
         lines = p.readlines()
         assert lines[0] == 'Use the NEP3 potential with 2 atom types.\n'
-        assert len(lines) == 16
+        all_lines = ' '.join(lines)
+        assert 'type 1 (Pb with Z = 82) has cutoffs (8 A, 4 A).' in all_lines
+        assert 'n_max_radial' in all_lines
+        assert 'n_max_angular' in all_lines
+        assert 'l_max_5body = 0.' in all_lines
+        assert 'ANN = 30-30-1.' in all_lines
+        assert 'total number of parameters = 1321.' in all_lines
 
 
 def test_get_tress_non_voigt_NEP3(PbTe):
@@ -421,6 +440,25 @@ def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     # GPUMD forces are in single precision, meaning errors can add up to 1e-6
     assert np.allclose(cpu_forces, gpu_forces, atol=1e-5, rtol=1e-5)
     assert np.allclose(cpu_stress, gpu_stress, atol=1e-5, rtol=1e-5)
+
+
+@pytest.mark.parametrize(
+    'atom_index,displacement',
+    [
+        pytest.param(0, [0, 0, 0.1]),
+        pytest.param(1, [-0.05, 0, 0]),
+        pytest.param(2, [0, 0.1, -0.2]),
+        pytest.param(3, [-0.05, 0.05, 0]),
+    ],
+)
+def test_CPUNEP_GPUNEP_equivalent_qnep(atom_index, displacement, BTO):
+    conf = BTO
+    conf[atom_index].position += displacement
+    conf.calc = CPUNEP('tests/nep_models/qnep_BTO.txt')
+    energy_cpu = conf.get_potential_energy()
+    conf.calc = GPUNEP('tests/nep_models/qnep_BTO.txt')
+    energy_gpu = conf.get_potential_energy()
+    assert np.isclose(energy_gpu, energy_cpu)
 
 
 def test_cpunep_readwrite_dict(NEP3CPUNEP):
@@ -868,3 +906,47 @@ def test_CPUNEP_invalid_species(request, nep_file, atoms, raises):
         atoms.calc = calc
         species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
         assert species_in_atoms_object.issubset(calc.supported_species)
+
+
+# ---- get_charges ----
+def test_get_charges(ChargeCPUNEP):
+    """Compares results to predicted values from the NEP module."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    nep_charges = np.loadtxt('tests/example_files/qnep/charge_test.out')
+    ChargeCPUNEP.atoms = structure
+    charges = ChargeCPUNEP.get_charges()
+    assert charges.shape == (len(structure),)
+    assert np.allclose(charges, nep_charges, atol=1e-2, rtol=1e-2)
+
+
+def test_get_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
+    """Raises a ValueError if the model is not a charge model."""
+    NEP3CPUNEP.atoms = PbTeBulk
+    with pytest.raises(PropertyNotImplementedError) as e:
+        NEP3CPUNEP.get_charges()
+    assert 'charges property not implemented' in str(e)
+
+
+# ---- get_born_effective_charges ----
+def test_get_born_effective_charges(ChargeCPUNEP):
+    """Compares results to output from DFT and predicted values from the NEP module."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    becs_from_file = np.loadtxt('tests/example_files/qnep/bec_test.out')
+    nep_bec = becs_from_file[:, :9]  # BECs predicted during training
+    dft_bec = becs_from_file[:, 9:]  # BECs from DFT
+    ChargeCPUNEP.atoms = structure
+    bec = ChargeCPUNEP.get_born_effective_charges()
+    max_delta = np.abs(bec - dft_bec).max()
+
+    assert bec.shape == (len(structure), 9)
+    assert np.allclose(bec, nep_bec, atol=1e-6, rtol=1e-4)
+    # This check serves as another regression test
+    assert np.allclose(0.3432989861146245, max_delta, atol=1e-12, rtol=1e-5)
+
+
+def test_get_born_effective_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
+    """Raises a ValueError if the model is not a charge model."""
+    NEP3CPUNEP.atoms = PbTeBulk
+    with pytest.raises(ValueError) as e:
+        NEP3CPUNEP.get_born_effective_charges()
+    assert 'This model does not support the calculation of Born effective charges.' in str(e)

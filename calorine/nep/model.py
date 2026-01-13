@@ -259,10 +259,12 @@ class Model:
         One of ``potential``, ``dipole`` or ``polarizability``.
     types : tuple[str, ...]
         Chemical species that this model represents.
-    radial_cutoff : float
+    radial_cutoff : float | list[float]
         The radial cutoff parameter in Å.
-    angular_cutoff : float
+        Is a list of radial cutoffs ordered after ``types`` in the case of typewise cutoffs.
+    angular_cutoff : float | list[float]
         The angular cutoff parameter in Å.
+        Is a list of angular cutoffs ordered after ``types`` in the case of typewise cutoffs.
     max_neighbors_radial : int
         Maximum number of neighbors in neighbor list for radial terms.
     max_neighbors_angular : int
@@ -327,8 +329,8 @@ class Model:
     model_type: str
     types: tuple[str, ...]
 
-    radial_cutoff: float
-    angular_cutoff: float
+    radial_cutoff: float | list[float]
+    angular_cutoff: float | list[float]
 
     n_basis_radial: int
     n_basis_angular: int
@@ -513,16 +515,14 @@ class Model:
             f.write(f'{version_name} {len(self.types)} {" ".join(self.types)}\n')
             if self.zbl is not None:
                 f.write(f'zbl {" ".join(map(str, self.zbl))}\n')
-            f.write(f'cutoff {self.radial_cutoff} {self.angular_cutoff}')
+            f.write('cutoff')
+            if isinstance(self.radial_cutoff, float) and isinstance(self.angular_cutoff, float):
+                f.write(f' {self.radial_cutoff} {self.angular_cutoff}')
+            else:
+                # Typewise cutoffs: one set of cutoffs per type
+                for i in range(len(self.types)):
+                    f.write(f' {self.radial_cutoff[i]} {self.angular_cutoff[i]}')
             f.write(f' {self.max_neighbors_radial} {self.max_neighbors_angular}')
-            if (
-                self.radial_typewise_cutoff_factor is not None
-                and self.angular_typewise_cutoff_factor is not None
-            ):
-                f.write(f' {self.radial_typewise_cutoff_factor}'
-                        f' {self.angular_typewise_cutoff_factor}')
-            if self.zbl_typewise_cutoff_factor:
-                f.write(f' {self.zbl_typewise_cutoff_factor}')
             f.write('\n')
             f.write(f'n_max {self.n_max_radial} {self.n_max_angular}\n')
             f.write(f'basis_size {self.n_basis_radial} {self.n_basis_angular}\n')
@@ -709,16 +709,18 @@ def read_model(filename: str) -> Model:
     ], 'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
 
     # split up cutoff tuple
-    assert len(data['cutoff']) in [4, 6, 7]
-    data['radial_cutoff'] = data['cutoff'][0]
-    data['angular_cutoff'] = data['cutoff'][1]
-    data['max_neighbors_radial'] = int(data['cutoff'][2])
-    data['max_neighbors_angular'] = int(data['cutoff'][3])
-    if len(data['cutoff']) >= 6:
-        data['radial_typewise_cutoff_factor'] = data['cutoff'][4]
-        data['angular_typewise_cutoff_factor'] = data['cutoff'][5]
-    if len(data['cutoff']) == 7:
-        data['zbl_typewise_cutoff_factor'] = data['cutoff'][6]
+    N_types = len(data['types'])
+    # Either global cutoffs + max neighbirs, or typewise cutoffs + max_neighbors
+    assert len(data['cutoff']) in [4, 2*N_types+2]
+    data['max_neighbors_radial'] = int(data['cutoff'][-2])
+    data['max_neighbors_angular'] = int(data['cutoff'][-1])
+    if len(data['cutoff']) == 2*N_types+2:
+        # Typewise cutoffs: radial are even, angular are odd
+        data['radial_cutoff'] = [data['cutoff'][i*2] for i in range(N_types)]
+        data['angular_cutoff'] = [data['cutoff'][i*2+1] for i in range(N_types)]
+    else:
+        data['radial_cutoff'] = data['cutoff'][0]
+        data['angular_cutoff'] = data['cutoff'][1]
     del data['cutoff']
 
     # split up basis_size tuple
