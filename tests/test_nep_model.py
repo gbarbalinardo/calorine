@@ -81,27 +81,23 @@ def test_read_model_charge(charge_mode):
 
 @pytest.mark.parametrize(
     'nep_file,expected', [('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
-                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', [1.1, 0.9]),
+                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+                           ([8, 6], [4, 3])),
                           ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-                           [1.1, 0.9, 0.2])]
-                          )
+                           ([8, 6], [4, 3]))])
 def test_read_potential_typewise_cutoffs(nep_file, expected):
     """
     Reads NEP models with and without typewise cutoffs, both regular and zbl.
     """
     potential = read_model(nep_file)
     if expected is None:
-        assert potential.radial_typewise_cutoff_factor is None
-        assert potential.angular_typewise_cutoff_factor is None
-        assert potential.zbl_typewise_cutoff_factor is None
+        assert isinstance(potential.radial_cutoff, float)
+        assert isinstance(potential.angular_cutoff, float)
     else:
-        if len(expected) == 2:
-            assert potential.radial_typewise_cutoff_factor == expected[0]
-            assert potential.angular_typewise_cutoff_factor == expected[1]
-        if len(expected) == 3:
-            assert potential.radial_typewise_cutoff_factor == expected[0]
-            assert potential.angular_typewise_cutoff_factor == expected[1]
-            assert potential.zbl_typewise_cutoff_factor == expected[2]
+        assert isinstance(potential.radial_cutoff, list)
+        assert isinstance(potential.angular_cutoff, list)
+        assert np.all(potential.radial_cutoff == expected[0])
+        assert np.all(potential.angular_cutoff == expected[1])
 
 
 @pytest.mark.parametrize(
@@ -142,8 +138,13 @@ def test_potential_read_and_write_case1(nep_file):
     assert np.allclose(new_data, ref_data)
 
     # Reorder species, check if predictions are invariant
+    # Note that in the case of typewise cutoffs, this also
+    # requires flipping the cutoffs
     potential = read_model(fname)
     potential.types = np.flip(types)
+    if isinstance(potential.radial_cutoff, list):
+        potential.radial_cutoff = np.flip(potential.radial_cutoff)
+        potential.angular_cutoff = np.flip(potential.angular_cutoff)
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)
         new_data = get_energies(confs, tmp.name)
@@ -161,7 +162,7 @@ def test_potential_read_and_write_zero_parameters(nep_file):
     Reads a NEP.txt file and sets all parameters to zero.
     Verifies that the prediction is exactly zero.
 
-    Test is performed with a NEP3, a NEP4 and a NEP5 potential.
+    Test is performed with a NEP2, a NEP4 and a NEP5 potential.
     """
 
     def get_energies(confs, fname):

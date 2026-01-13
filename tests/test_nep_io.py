@@ -11,7 +11,6 @@ from ase.io import read
 from ase.stress import voigt_6_to_full_3x3_stress
 
 from calorine.nep import get_parity_data, read_loss, read_nepfile, read_structures, write_structures
-from calorine.nep.io import _read_data_file
 
 
 @pytest.fixture
@@ -816,18 +815,18 @@ def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
 
 
 @pytest.mark.parametrize(
-    'model_type,charge_mode,sname', [
-        (0, 0, 'energy'),
-        (0, 1, 'energy'),
-        (0, 1, 'charge'),
-        (0, 1, 'bec'),
-        (0, 1, 'charge'),
-        (0, 2, 'force'),
-        (1, 0, 'dipole'),
-        (2, 0, 'polarizability'),
+    'model_type,charge_mode,sname,mandatory', [
+        (0, 0, 'energy', True),
+        (0, 1, 'energy', True),
+        (0, 1, 'charge', True),
+        (0, 1, 'bec', False),
+        (0, 1, 'charge', True),
+        (0, 2, 'force', True),
+        (1, 0, 'dipole', True),
+        (2, 0, 'polarizability', True),
     ]
 )
-def test_read_structures_missing_nep_data(tmpdir, model_type, charge_mode, sname):
+def test_read_structures_missing_nep_data(tmpdir, model_type, charge_mode, sname, mandatory):
     """Check error is raised if an output file is missing."""
 
     # set up mock structures and output for testing
@@ -841,9 +840,13 @@ def test_read_structures_missing_nep_data(tmpdir, model_type, charge_mode, sname
         fname = f'{sname}_{stype}.out'
         f = tmpdir.join(fname)
         f.remove()
-        with pytest.raises(FileNotFoundError) as e:
+        if mandatory:
+            with pytest.raises(FileNotFoundError) as e:
+                _ = read_structures(tmpdir)
+            assert f'File {tmpdir}/{fname} does not exist' in str(e)
+        else:
+            # Ensure not throws if file is not mandatory
             _ = read_structures(tmpdir)
-        assert f'File {tmpdir}/{fname} does not exist' in str(e)
 
 
 @pytest.mark.parametrize(
@@ -892,15 +895,3 @@ def test_read_structures_malformed_nep_files(tmpdir, model_type, charge_mode, sn
         assert 'Number of' in str(e)
         assert fname in str(e)
         assert 'inconsistent' in str(e)
-
-
-def test_read_data_file_missing_directory():
-    """
-    Ideally we shouldn't test private functions explicitly,
-    but this case cannot happen when simple calling
-    read_structures, since the exact same thing is checked
-    in read_structures.
-    """
-    with pytest.raises(FileNotFoundError) as e:
-        _read_data_file('/lmao', 'hej.txt')
-    assert 'File /lmao/hej.txt does not exist' in str(e)
