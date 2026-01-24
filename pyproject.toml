@@ -23,8 +23,7 @@ authors = [
 maintainers = [
   {name = "The calorine developers team"}
 ]
-license = "MPL-2.0"
-license-files = ["LICENSE"]
+license = { file = "LICENSE" }
 readme = "README.rst"
 keywords = ["chemistry", "physics", "scientific"]
 classifiers = [
