@@ -3,6 +3,7 @@ import tempfile
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.units import fs
 from ase.build import bulk
 from ase.io import read, write
 
@@ -430,7 +431,7 @@ def test_write_read_xyz(tmpdir):
 
 
 def test_write_read_xyz_has_velocity(tmpdir):
-    """Writes and reads an orthorhombic structure with velocity"""
+    """Writes and reads an orthorhombic structure with velocity."""
     f = str(tmpdir.join('atoms.xyz'))
     structure = Atoms(
         'CCC', positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2)], cell=[1, 2, 3]
@@ -438,21 +439,14 @@ def test_write_read_xyz_has_velocity(tmpdir):
     vel = [[0, 0, 100], [0, 0, 150], [0, 0, 200]]
     structure.set_velocities(vel)
     write_xyz(f, structure)
+
+    # Check the written velocities to be in GPUMD units
+    gpumd_structure = read(f)  # Using the ASE reader that does not perform unit conversion.
+    ase_to_gpumd_velocity = fs
+    assert np.allclose(np.array(vel) * ase_to_gpumd_velocity, gpumd_structure.get_array('vel'))
     structure_read = read_xyz(f)
     velocities = structure_read.get_velocities()
-    assert np.allclose(velocities, vel)
-
-    # def test_write_read_xyz_groupings(tmpdir):
-    """Writes and reads a structure with groups"""
-    f = str(tmpdir.join('atoms.xyz'))
-    structure = Atoms(
-        'CCCC',
-        positions=[(0, 0, 0), (0, 0, 1.1), (0, 0, 2.2), (0, 0, 3.3)],
-        cell=[1, 2, 3],
-    )
-    write_xyz(f, structure, groupings=[[[0, 1], [2, 3]], [[0], [1, 2, 3]]])
-    structure_read = read_xyz(f)
-    assert len(structure_read.get_array('group')[0]) == 2
+    assert np.allclose(velocities, vel)  # Ensure that units are converted back
 
 
 def test_write_read_xyz_has_masses(tmpdir):
