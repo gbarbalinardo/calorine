@@ -6,6 +6,7 @@ from typing import List, Tuple, Union
 import numpy as np
 from ase import Atoms
 from ase.io import read, write
+from ase.units import fs
 from pandas import DataFrame
 
 
@@ -179,7 +180,8 @@ def read_xyz(filename: str) -> Atoms:
     structure.
 
     This is a wrapper function around :func:`ase.io.read_xyz` since the ASE implementation does
-    not read velocities properly.
+    not read velocities properly. Specifically, the velocity unit is converted from GPUMD units
+    (Å/fs) to ASE units (1/sqrt(u/eV)).
 
     Parameters
     ----------
@@ -193,7 +195,8 @@ def read_xyz(filename: str) -> Atoms:
     """
     structure = read(filename, format='extxyz')
     if structure.has('vel'):
-        structure.set_velocities(structure.get_array('vel'))
+        gpumd_to_ase_velocity = 1 / fs
+        structure.set_velocities(structure.get_array('vel') * gpumd_to_ase_velocity)
     return structure
 
 
@@ -263,6 +266,10 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
     """
     Writes a structure into GPUMD input format (`model.xyz`).
 
+    This is a wrapper function around :func:`ase.io.write_xyz` since the ASE implementation does
+    not write velocities properly. Specifically, the velocity unit is converted from ASE units
+    (1/sqrt(u/eV)) to GPUMD units (Å/fs).
+
     Parameters
     ----------
     filename
@@ -325,7 +332,8 @@ def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] 
         _structure.new_array('mass', _structure.get_masses())
 
     if has_velocity:
-        _structure.new_array('vel', _structure.get_velocities())
+        ase_to_gpumd_velocity = fs
+        _structure.new_array('vel', _structure.get_velocities() * ase_to_gpumd_velocity)
     if groupings is not None:
         group_indices = np.array(
             [
