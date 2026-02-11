@@ -22,4 +22,4 @@ GPU calculator
 --------------
 
 .. autoclass:: GPUNEP
-   :members: run_custom_md, set_atoms, set_directory, single_point_parameters, command
+   :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command

@@ -65,7 +65,7 @@ def setup_parameters(request):
 def test_nep_execution(nep_parameters, structures, setup_parameters):
     """This function tests running the nep executable with input generated
     by calorine. Since running the nep binary takes a couple of
-    seconds to produce parseable output. The function contains
+    seconds to produce parsable output. The function contains
     multiple tests (rather than splitting them up in several different
     functions.)
 
