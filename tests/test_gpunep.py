@@ -3,13 +3,15 @@ import os
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.io import read
 from ase.build import bulk
-from ase.calculators.calculator import CalculationFailed
+from ase.calculators.calculator import CalculationFailed, PropertyNotImplementedError
 
-from calorine.calculators import GPUNEP
+from calorine.calculators import GPUNEP, CPUNEP
 
 nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
 nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
+nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
 
 
 @pytest.fixture
@@ -46,6 +48,8 @@ def calculator(request, tmpdir) -> GPUNEP:
         fname = nep3_fname
     elif nep_version == 4:
         fname = nep4_fname
+    elif nep_version == '4_charge':
+        fname = nep4_charge_fname
     else:
         raise NotImplementedError('Only NEP3 and NEP4 are currently tested.')
     if specified_dir:
@@ -104,8 +108,8 @@ def runfile_matches_parameters(fname, parameters, model_filename):
 
 
 @pytest.mark.parametrize('fname, species',
-                         [(nep3_fname, ('Te', 'Pb')),
-                          (nep4_fname, ('Te', 'Pb'))])
+                         [(nep3_fname, set(['Te', 'Pb'])),
+                          (nep4_fname, set(['Te', 'Pb']))])
 def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
@@ -113,7 +117,7 @@ def test_init(fname, species):
     assert calc.command == 'gpumd > /dev/null'
     assert calc.model_filename == fname
     assert calc._use_temporary_directory
-    assert tuple(calc.species) == species
+    assert set(tuple(calc.supported_species)) == species
 
 
 @pytest.mark.parametrize('fname, directory, label, command',
@@ -484,3 +488,91 @@ def test_calculator_reuse(PbTe, calculator, expected_energy):
     new_structure.calc = calculator
     e = new_structure.get_potential_energy()
     assert abs(e - 8 * expected_energy) < 1e-5
+
+
+# ---- get_charges ----
+@pytest.mark.parametrize('calculator',
+                         [('4_charge', True)], indirect=['calculator'],
+                         )
+def test_get_charges(calculator):
+    """Compares results to predicted values from the NEP module."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    nep_charges = np.loadtxt('tests/example_files/qnep/charge_test.out')
+    calculator.atoms = structure
+    charges = calculator.get_charges()
+    assert charges.shape == (len(structure),)
+    assert np.allclose(charges, nep_charges, atol=1e-2, rtol=1e-2)
+
+
+@pytest.mark.parametrize('calculator',
+                         [('4_charge', True)], indirect=['calculator'],
+                         )
+def test_get_charges_consistent_with_CPUNEP(calculator):
+    """Compares results to predicted from the NEP_CPU-based CPU calculator."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    calculator.atoms = structure
+    charges = calculator.get_charges()
+    assert charges.shape == (len(structure),)
+    cpu_calculator = CPUNEP(nep4_charge_fname)
+    cpu_calculator.atoms = structure
+    cpu_charges = cpu_calculator.get_charges()
+    assert np.allclose(cpu_charges, charges)
+
+
+@pytest.mark.parametrize('calculator',
+                         [(3, True),
+                          (4, True)], indirect=['calculator'],
+                         )
+def test_get_charges_invalid_potential(calculator, PbTe):
+    """Raises a ValueError if the model is not a charge model."""
+    calculator.atoms = PbTe
+    with pytest.raises(PropertyNotImplementedError) as e:
+        calculator.get_charges()
+    assert 'charges property not implemented' in str(e)
+
+
+# ---- get_born_effective_charges ----
+@pytest.mark.parametrize('calculator',
+                         [('4_charge', True)], indirect=['calculator'],
+                         )
+def test_get_born_effective_charges(calculator):
+    """Compares results to output from DFT and predicted values from the NEP module."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    becs_from_file = np.loadtxt('tests/example_files/qnep/bec_test.out')
+    nep_bec = becs_from_file[:, :9]  # BECs predicted during training
+    dft_bec = becs_from_file[:, 9:]  # BECs from DFT
+    calculator.atoms = structure
+    bec = calculator.get_born_effective_charges()
+    max_delta = np.abs(bec - dft_bec).max()
+
+    assert bec.shape == (len(structure), 9)
+    assert np.allclose(bec, nep_bec, atol=1e-6, rtol=1e-4)
+    # This check serves as another regression test
+    assert np.allclose(0.3432989861146245, max_delta, atol=1e-12, rtol=1e-5)
+
+
+@pytest.mark.parametrize('calculator',
+                         [('4_charge', True)], indirect=['calculator'],
+                         )
+def test_get_bec_consistent_with_CPUNEP(calculator):
+    """Compares results to predicted from the NEP_CPU-based CPU calculator."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    calculator.atoms = structure
+    bec = calculator.get_born_effective_charges()
+    assert bec.shape == (len(structure), 9)
+    cpu_calculator = CPUNEP(nep4_charge_fname)
+    cpu_calculator.atoms = structure
+    cpu_bec = cpu_calculator.get_born_effective_charges()
+    assert np.allclose(cpu_bec, bec, atol=1e-6, rtol=1e-6)
+
+
+@pytest.mark.parametrize('calculator',
+                         [(3, True),
+                          (4, True)], indirect=['calculator'],
+                         )
+def test_get_born_effective_charges_invalid_potential(calculator, PbTe):
+    """Raises a ValueError if the model is not a charge model."""
+    calculator.atoms = PbTe
+    with pytest.raises(ValueError) as e:
+        calculator.get_born_effective_charges()
+    assert 'This model does not support the calculation of Born effective charges.' in str(e)
