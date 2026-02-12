@@ -63,7 +63,8 @@ RUN pip3 install --no-cache-dir --break-system-packages git+https://github.com/p
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v4.7 && \
+  # git checkout v4.8 && \
+  git checkout da61b818e1552649fcf7d22aa9e6a50008c841ae && \
   cd src && \
   make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
