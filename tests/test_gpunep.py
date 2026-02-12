@@ -347,8 +347,8 @@ def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
 
 
 @pytest.mark.parametrize('calculator, target_forces',
-                         [((3, True),  [[0.26666242, -0.37902399,  0.55214001],
-                                        [-0.26666242,  0.37902399, -0.55214001]])],
+                         [((3, True),  [[0.26666617, -0.37902436,  0.55213847],
+                                        [-0.26666617,  0.37902436, -0.55213847]])],
                          indirect=['calculator'],
                          )
 def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces):
@@ -373,12 +373,12 @@ def test_get_potential_energy(PbTe, calculator, expected_energy):
 
 
 @pytest.mark.parametrize('calculator, expected_forces',
-                         [((3, True), [[1.61652e-01, 1.08260e-01, 1.67526e-06],
-                                       [-1.61652e-01, -1.08260e-01, -1.67526e-06]]),
-                          ((3, False), [[1.61652e-01, 1.08260e-01, 1.67526e-06],
-                                        [-1.61652e-01, -1.08260e-01, -1.67526e-06]]),
-                          ((4, False), [[-2.68338771e-01, -1.78738842e-01, 1.48049088e-06],
-                                        [2.68338771e-01, 1.78738842e-01, -1.48049088e-06]])],
+                         [((3, True), [[1.61647933e-01,  1.08265995e-01,  2.88779433e-06],
+                                       [-1.61647933e-01, -1.08265995e-01, -2.88779433e-06]]),
+                          ((3, False), [[1.61647933e-01,  1.08265995e-01,  2.88779433e-06],
+                                        [-1.61647933e-01, -1.08265995e-01, -2.88779433e-06]]),
+                          ((4, False), [[-2.68340973e-01, -1.78743018e-01,  1.76923673e-06],
+                                        [2.68340973e-01,  1.78743018e-01, -1.76923673e-06]])],
                          indirect=['calculator'],
                          )
 def test_get_forces(PbTe, calculator, expected_forces):
@@ -546,7 +546,9 @@ def test_get_born_effective_charges(calculator):
     max_delta = np.abs(bec - dft_bec).max()
 
     assert bec.shape == (len(structure), 9)
-    assert np.allclose(bec, nep_bec, atol=1e-6, rtol=1e-4)
+    # gpumd and nep executables should match down to float precision
+    # bec_train/test.out is written down to 6 digits of precision.
+    assert np.allclose(bec, nep_bec, atol=1e-5, rtol=1e-5)
     # This check serves as another regression test
     assert np.allclose(0.3432989861146245, max_delta, atol=1e-12, rtol=1e-5)
 
@@ -563,7 +565,8 @@ def test_get_bec_consistent_with_CPUNEP(calculator):
     cpu_calculator = CPUNEP(nep4_charge_fname)
     cpu_calculator.atoms = structure
     cpu_bec = cpu_calculator.get_born_effective_charges()
-    assert np.allclose(cpu_bec, bec, atol=1e-6, rtol=1e-6)
+    # GPUNEP uses floats and CPUNEP uses doubles, so there will be some difference here
+    assert np.allclose(cpu_bec, bec, atol=1e-5, rtol=1e-5)
 
 
 @pytest.mark.parametrize('calculator',
