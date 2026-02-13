@@ -67,11 +67,25 @@ def _write_structure_in_nep_format(structure: Atoms, f: TextIO) -> None:
     #       species:S:1                      (mandatory)
     #       pos:R:3                          (mandatory)
     #       force:R:3 or forces:R:3          (mandatory)
+
+    # If a structure is to be used for training, it needs to either have target
+    #   1. energies and forces,
+    #   2. dipole, denoted `dipole="dx dy dz"` in the info string, or
+    #   3. polarizability/susceptibility, denoted `pol="pxx pxy pxz pyx pyy pyz pzx pzy pzz"`
+    #      in the info string.
+    has_energies_and_forces = True
     try:
         structure.get_potential_energy()
         structure.get_forces()  # calculate forces to have them on the Atoms object
     except RuntimeError:
-        raise RuntimeError('Failed to retrieve energy and/or forces for structure')
+        has_energies_and_forces = False
+
+    has_dipole = 'dipole' in structure.info.keys()
+    has_pol = 'pol' in structure.info.keys()
+
+    if not has_energies_and_forces and not has_dipole and not has_pol:
+        raise RuntimeError('Failed to retrieve target energies/forces,'
+                           ' dipoles, or polarizabilities for structure')
     if np.isclose(structure.get_volume(), 0):
         raise ValueError('Structure cell must have a non-zero volume!')
     try:

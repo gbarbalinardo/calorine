@@ -306,7 +306,9 @@ def test_write_structure_without_energy_or_forces(tmpdir):
     C = Atoms('C', positions=[(0, 0, 0)])
     with pytest.raises(RuntimeError) as e:
         write_structures(str(p), [C])
-    assert 'Failed to retrieve energy and/or forces for structure' in str(e)
+    expected = str('Failed to retrieve target energies/forces,'
+                   ' dipoles, or polarizabilities for structure')
+    assert expected in str(e)
 
 
 def test_write_structure_without_cell(tmpdir):
