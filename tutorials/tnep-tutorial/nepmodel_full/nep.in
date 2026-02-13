@@ -1,0 +1,14 @@
+version  4
+type  2 O H
+model_type  1
+cutoff  6 4
+n_max  6 6
+basis_size  10 10
+l_max  4 2 1
+neuron  10
+population  80
+lambda_1  0.0005
+lambda_2  0.0005
+generation  50000
+save_potential  5000 0 1
+batch  500
