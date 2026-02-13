@@ -7,7 +7,7 @@ from ase.build import bulk
 from ase.calculators.emt import EMT
 from ase.io import read
 
-from calorine.nep import read_nepfile, setup_training
+from calorine.nep import read_nepfile, setup_training, setup_fine_tuning_nep89
 
 
 @pytest.fixture
@@ -53,6 +53,30 @@ def setup_parameters(request):
                     seed=42,
                     n_splits=3,
                     overwrite=True)
+
+
+@pytest.fixture
+def finetuning_parameters():
+    return dict(
+        type=[2, 'Au', 'Cu'],
+        lambda_1=0.1,
+        lambda_2=0.2,
+        lambda_e=1,
+        lambda_f=5,
+        lambda_v=0.2,
+        generation=1000,
+        population=50,
+        batch=10,
+    )
+
+
+@pytest.fixture
+def dummy_nep_files(tmp_path):
+    nep = tmp_path / 'nep.txt'
+    restart = tmp_path / 'nep.restart'
+    nep.write_text('dummy nep file')
+    restart.write_text('dummy restart file')
+    return nep, restart
 
 
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
@@ -209,3 +233,105 @@ def test_setup_training_with_enforced(nep_parameters, structures, setup_paramete
             # Assert that the structure appears exactly once
             # in the training set
             assert np.sum([s.info['index'] == enforced_index for s in train_structures]) == 1
+
+
+# --- Setup fine tuning ---
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_success(finetuning_parameters,
+                                         dummy_nep_files,
+                                         structures,
+                                         setup_parameters):
+    nep, restart = dummy_nep_files
+
+    setup_fine_tuning_nep89(
+        nep=nep,
+        restart=restart,
+        parameters=finetuning_parameters,
+        structures=structures,
+        **setup_parameters
+    )
+
+    path = join_path(setup_parameters['rootdir'], 'nepmodel_full')
+    read_parameters = read_nepfile(join_path(path, 'nep.in'))
+
+    # Check that fine_tune flag is written
+    assert 'fine_tune' in read_parameters
+    assert nep.as_posix() in read_parameters['fine_tune']
+    assert restart.as_posix() in read_parameters['fine_tune']
+
+    for key, val in finetuning_parameters.items():
+        assert key in read_parameters.keys()
+        assert np.all(read_parameters[key] == val)
+
+    # Ensure NEP89 parameters are set
+    nep89_defaults = dict(
+        version=4,
+        zbl=2,
+        cutoff=[6, 5],
+        n_max=[4, 4],
+        basis_size=[8, 8],
+        l_max=[4, 2, 1],
+        neuron=80,
+    )
+
+    for key, val in nep89_defaults.items():
+        assert key in read_parameters.keys()
+        assert np.all(read_parameters[key] == val)
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_invalid_parameter(dummy_nep_files,
+                                                   structures,
+                                                   setup_parameters):
+    nep, restart = dummy_nep_files
+
+    invalid_parameters = dict(cutoff=[8, 4])
+
+    with pytest.raises(ValueError) as e:
+        setup_fine_tuning_nep89(
+            nep=nep,
+            restart=restart,
+            parameters=invalid_parameters,
+            structures=structures,
+            **setup_parameters
+        )
+
+    assert 'not allowed when fine-tuning' in str(e.value)
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_missing_nep_file(dummy_nep_files,
+                                                  structures,
+                                                  setup_parameters):
+    nep, restart = dummy_nep_files
+    nep.unlink()  # remove file
+
+    with pytest.raises(FileNotFoundError):
+        setup_fine_tuning_nep89(
+            nep=nep,
+            restart=restart,
+            parameters=dict(),
+            structures=structures,
+            **setup_parameters
+        )
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_missing_restart_file(dummy_nep_files,
+                                                      structures,
+                                                      setup_parameters):
+    nep, restart = dummy_nep_files
+    restart.unlink()  # remove file
+
+    with pytest.raises(FileNotFoundError):
+        setup_fine_tuning_nep89(
+            nep=nep,
+            restart=restart,
+            parameters=dict(),
+            structures=structures,
+            **setup_parameters
+        )
