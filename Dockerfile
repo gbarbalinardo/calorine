@@ -19,6 +19,10 @@ RUN \
     zip && \
   rm -rf /var/lib/apt/lists/*
 
+# Setup venv - avoid using numpy and scipy from system python
+RUN python3 -m venv /venv
+ENV PATH=/venv/bin:$PATH
+
 # One layer, no cache kept
 RUN pip3 install --no-cache-dir --break-system-packages \
     build \
@@ -33,16 +37,15 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     \
     sphinx \
     sphinx_autodoc_typehints \
-    sphinx-rtd-theme \
     pydata-sphinx-theme \
     sphinx_sitemap \
-    sphinxcontrib-bibtex \
+    "sphinxcontrib-bibtex>=2.6" \
     sphinx-design \
     nbsphinx \
     nbmake \
     \
     ase \
-    numpy \
+    "numpy<=2.3" \
     pandas \
     pybind11 \
     scikit-learn \

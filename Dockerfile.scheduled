@@ -16,11 +16,16 @@ RUN \
     pandoc \
     python3-pip \
     python3-dev \
+    python3.12-venv \
     zip && \
   rm -rf /var/lib/apt/lists/*
 
+# Setup venv - avoid using numpy and scipy from system python
+RUN python3 -m venv /venv
+ENV PATH=/venv/bin:$PATH
+
 # One layer, no cache kept
-RUN pip3 install --no-cache-dir --break-system-packages \
+RUN pip3 install --no-cache-dir --break-system-packages --timeout 1000 \
     build \
     coverage \
     flake8 \
@@ -33,16 +38,15 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     \
     sphinx \
     sphinx_autodoc_typehints \
-    sphinx-rtd-theme \
     pydata-sphinx-theme \
     sphinx_sitemap \
-    sphinxcontrib-bibtex \
+    "sphinxcontrib-bibtex>=2.6" \
     sphinx-design \
     nbsphinx \
     nbmake \
     \
     ase \
-    numpy \
+    "numpy<=2.3" \
     pandas \
     pybind11 \
     scikit-learn \
@@ -54,10 +58,8 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     hiphive \
     matplotlib \
     phonopy \
-    seekpath
-
-# Install resINS for the INS tutorial notebook
-RUN pip3 install --no-cache-dir --break-system-packages git+https://github.com/pace-neutrons/resins.git
+    seekpath \
+    git+https://github.com/pace-neutrons/resins.git
 
 # Install GPUMD
 RUN \
