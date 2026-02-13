@@ -127,7 +127,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
                 'mode', 'model_type', 'charge_mode']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
-                  'lambda_q', 'lambda_shear', 'force_delta']
+                  'lambda_q', 'lambda_shear', 'force_delta', 'zbl']
     settings = {}
     with open(filename) as f:
         for line in f.readlines():
@@ -142,7 +142,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
             settings[key] = int(val)
         elif key in float_vals:
             settings[key] = float(val)
-        elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'zbl', 'type_weight']:
+        elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'type_weight']:
             settings[key] = [float(v) for v in val.split()]
         elif key == 'type':
             types = val.split()
