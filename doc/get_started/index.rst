@@ -24,6 +24,7 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :maxdepth: 2
 
    generate_training_structures_and_training
+   tnep
 
 .. _phonons_tutorial:
 .. _free_energy_tutorial:
