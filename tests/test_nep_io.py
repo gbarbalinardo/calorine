@@ -30,23 +30,27 @@ def TenPbTeWithInfo(PbTe):
         natoms = len(atoms)
         atoms.info['energy_target'] = float(i)
         atoms.info['energy_predicted'] = float(i)
-        atoms.info['force_target'] = np.arange(i, natoms * 3 + i).reshape((natoms, 3))
-        atoms.info['force_predicted'] = np.arange(i, natoms * 3 + i).reshape(
-            (natoms, 3)
-        )
-        atoms.info['bec_target'] = np.arange(i, natoms * 9 + i).reshape((natoms, 9))
-        atoms.info['bec_predicted'] = np.arange(i, natoms * 9 + i).reshape(
-            (natoms, 9)
-        )
-        atoms.info['virial_target'] = -np.arange(i, 6 + i).reshape(6)
-        atoms.info['virial_predicted'] = -np.arange(i, 6 + i).reshape(6)
-        atoms.info['stress_target'] = -np.arange(i, 6 + i).reshape(6)
-        atoms.info['stress_predicted'] = -np.arange(i, 6 + i).reshape(6)
-
-        atoms.info['polarizability_target'] = -np.arange(i + 1, 6 + i + 1).reshape(6)
-        atoms.info['polarizability_predicted'] = -np.arange(i + 1, 6 + i + 1).reshape(6)
-        atoms.info['dipole_target'] = -np.arange(i + 2, 3 + i + 2).reshape(3)
-        atoms.info['dipole_predicted'] = -np.arange(i + 2, 3 + i + 2).reshape(3)
+        v = np.arange(i, natoms * 3 + i).reshape((natoms, 3))
+        atoms.new_array('force_target', v)
+        atoms.new_array('force_predicted', v)
+        v = np.arange(i, natoms * 9 + i).reshape((natoms, 9))
+        atoms.new_array('bec_target', v)
+        atoms.new_array('bec_predicted', v)
+        v = np.arange(i, natoms * 6 + i).reshape((natoms, 6))
+        atoms.new_array('atomic_v_target', v)
+        atoms.new_array('atomic_v_predicted', v)
+        v = -np.arange(i, 6 + i).reshape(6)
+        atoms.info['virial_target'] = v
+        atoms.info['virial_predicted'] = v
+        v = -np.arange(i, 6 + i).reshape(6)
+        atoms.info['stress_target'] = v
+        atoms.info['stress_predicted'] = v
+        v = -np.arange(i + 1, 6 + i + 1).reshape(6)
+        atoms.info['polarizability_target'] = v
+        atoms.info['polarizability_predicted'] = v
+        v = -np.arange(i + 2, 3 + i + 2).reshape(3)
+        atoms.info['dipole_target'] = v
+        atoms.info['dipole_predicted'] = v
         structures.append(atoms)
     return structures
 
@@ -111,6 +115,13 @@ def test_read_nepfile_nep_blank_line(tmpdir):
     p.write('\n')
     settings = read_nepfile(str(p))
     assert settings == {}
+
+
+def test_read_nepfile_atomic_v():
+    """Reads atomic_v and model_type from nep.in file"""
+    settings = read_nepfile('tests/example_files/atomic_polarizability/nep.in')
+    assert settings['model_type'] == 2
+    assert settings['atomic_v'] == 1
 
 
 # --- read_loss ---
@@ -332,7 +343,7 @@ def test_write_structure_with_zero_cell_volume(tmpdir):
 
 
 # get_parity_data
-@pytest.mark.parametrize('property', ['energy', 'force', 'virial', 'stress'])
+@pytest.mark.parametrize('property', ['energy', 'force', 'atomic_v', 'virial', 'stress'])
 def test_get_parity_data(property, TenPbTeWithInfo):
     """Extracts parity data from a list of structures"""
     df = get_parity_data(structures=TenPbTeWithInfo, property=property, flatten=False)
@@ -345,7 +356,10 @@ def test_get_parity_data(property, TenPbTeWithInfo):
 
 @pytest.mark.parametrize(
     'property, selection',
-    [('force', ['x']), ('virial', ['x', 'y', 'z']), ('stress', ['xx', 'yy', 'zz'])],
+    [('force', ['x']),
+     ('atomic_v', ['xx']),
+     ('virial', ['x', 'y', 'z']),
+     ('stress', ['xx', 'yy', 'zz'])],
 )
 def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, selecting properties on the diagonal."""
@@ -356,11 +370,11 @@ def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selectio
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, select in enumerate(selection):
-            if property == 'force':
-                expected_target = structure.info[f'{property}_target'][
+            if property in ('force', 'atomic_v'):
+                expected_target = structure.arrays[f'{property}_target'][
                     :, sel2idx(select)
                 ]
-                expected_predicted = structure.info[f'{property}_predicted'][
+                expected_predicted = structure.arrays[f'{property}_predicted'][
                     :, sel2idx(select)
                 ]
             elif property in ('virial', 'stress'):
@@ -439,7 +453,11 @@ def test_get_parity_data_dipole_components(TenPbTeWithInfo, property, selection)
 
 @pytest.mark.parametrize(
     'property, selection',
-    [('force', ['norm']), ('virial', ['norm']), ('stress', ['norm']), ('dipole', ['norm'])],
+    [('force', ['norm']),
+     ('atomic_v', ['norm']),
+     ('virial', ['norm']),
+     ('stress', ['norm']),
+     ('dipole', ['norm'])],
 )
 def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, calculating the absolute value"""
@@ -450,12 +468,12 @@ def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, _ in enumerate(selection):
-            if property == 'force':
+            if property in ('force', 'atomic_v'):
                 expected_target = np.linalg.norm(
-                    structure.info[f'{property}_target'], axis=1
+                    structure.arrays[f'{property}_target'], axis=1
                 )
                 expected_predicted = np.linalg.norm(
-                    structure.info[f'{property}_predicted'], axis=1
+                    structure.arrays[f'{property}_predicted'], axis=1
                 )
             elif property in ('virial', 'stress'):
                 expected_target = np.linalg.norm(
@@ -527,8 +545,7 @@ def test_get_parity_data_invalid_selection(
     [
         (
             'bounciness',
-            "`property` must be one of 'energy', 'force', 'virial', 'stress',"
-            " 'polarizability', 'dipole'",
+            '`property` must be one of the following',
         ),
     ],
 )
@@ -552,6 +569,9 @@ def test_get_parity_data_missing_info():
     with pytest.raises(KeyError) as e:
         get_parity_data(structures, property='energy', flatten=True)
     assert 'energy_predicted not available in info field of structure' in str(e)
+    with pytest.raises(KeyError) as e:
+        get_parity_data(structures, property='force', flatten=True)
+    assert 'force_predicted not available in arrays of structure' in str(e)
 
 
 @pytest.mark.parametrize(
@@ -736,14 +756,50 @@ def test_read_structures_virials_3v7():
     for i, structure in enumerate(total):
         assert structure.info['energy_predicted'] is not None
         assert structure.info['energy_target'] is not None
-        assert structure.info['force_predicted'].shape == (2, 3)
-        assert structure.info['force_target'].shape == (2, 3)
+        assert structure.arrays['force_predicted'].shape == (2, 3)
+        assert structure.arrays['force_target'].shape == (2, 3)
         assert structure.info['virial_predicted'].shape == (6,)
         assert structure.info['virial_target'].shape == (6,)
         assert structure.info['stress_predicted'].shape == (6,)
         assert structure.info['stress_target'].shape == (6,)
         assert np.allclose(structure.info['virial_predicted'], virials[i, :6])
         assert np.allclose(structure.info['virial_target'], virials[i, 6:])
+
+
+def test_read_structures_atomic_v_mode_2():
+    """Read atomic polarizability"""
+    folder = './tests/example_files/atomic_polarizability'
+    train, test = read_structures(folder)
+    assert len(train) == 2
+    assert len(test) == 1
+
+    apol_train = np.loadtxt(f'{folder}/polarizability_train.out').reshape((-1, 12))
+    apol_test = np.loadtxt(f'{folder}/polarizability_test.out').reshape((-1, 12))
+    total = train + test
+    apol = np.concatenate((apol_train, apol_test), axis=0)
+    for i, structure in enumerate(total):
+        assert structure.arrays['atomic_v_predicted'].shape == (2, 6)
+        assert structure.arrays['atomic_v_target'].shape == (2, 6)
+    assert np.allclose(train[0].arrays['atomic_v_predicted'][0], apol[0, :6])
+    assert np.allclose(test[0].arrays['atomic_v_target'][0], apol[i, 6:])
+
+
+def test_read_structures_atomic_v_mode_1():
+    """Read atomic dipole"""
+    folder = './tests/example_files/atomic_dipole'
+    train, test = read_structures(folder)
+    assert len(train) == 2
+    assert len(test) == 1
+
+    adip_train = np.loadtxt(f'{folder}/dipole_train.out').reshape((-1, 6))
+    adip_test = np.loadtxt(f'{folder}/dipole_test.out').reshape((-1, 6))
+    total = train + test
+    adip = np.concatenate((adip_train, adip_test), axis=0)
+    for i, structure in enumerate(total):
+        assert structure.arrays['atomic_v_predicted'].shape == (2, 3)
+        assert structure.arrays['atomic_v_target'].shape == (2, 3)
+    assert np.allclose(train[0].arrays['atomic_v_predicted'][0], adip[0, :3])
+    assert np.allclose(test[0].arrays['atomic_v_target'][0], adip[i, 3:])
 
 
 def test_read_structures_virials_invalid_virial_shape(tmp_path):

@@ -141,7 +141,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
                 'mode', 'model_type', 'charge_mode']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
-                  'lambda_q', 'lambda_shear', 'force_delta', 'zbl']
+                  'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl']
     settings = {}
     with open(filename) as f:
         for line in f.readlines():
@@ -207,9 +207,13 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     elif model_type == 1:
         # files to parse: (sname, size, includes_target, per_atom)
         files_to_parse = [('dipole', 3, True, True, False)]
+        if nep_info.get('atomic_v', 0) == 1:
+            files_to_parse = [('dipole', 3, True, True, True)]
     elif model_type == 2:
         # files to parse: (sname, size, includes_target, per_atom)
         files_to_parse = [('polarizability', 6, True, True, False)]
+        if nep_info.get('atomic_v', 0) == 1:
+            files_to_parse = [('polarizability', 6, True, True, True)]
     else:
         raise ValueError(f'Unknown model_type: {model_type}')
 
@@ -255,10 +259,10 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
                 for structure in structures[stype]:
                     nat = len(structure)
                     if ts is not None:
-                        structure.info[f'{sname}_target'] = \
-                            np.array(ts[n: n + nat]).reshape(nat, size)
-                    structure.info[f'{sname}_predicted'] = \
-                        np.array(ps[n: n + nat]).reshape(nat, size)
+                        t = np.array(ts[n: n + nat]).reshape(nat, size)
+                        structure.new_array(f'{sname}_target', t)
+                    p = np.array(ps[n: n + nat]).reshape(nat, size)
+                    structure.new_array(f'{sname}_predicted', p)
                     n += nat
             else:
                 # data per structure, e.g., energy, virials, stress
@@ -284,6 +288,21 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
                 nat = len(s)
                 size = 9
                 s.info['bec_target'] = np.array(size * nat * [np.nan]).reshape(nat, size)
+
+            # special handling of per-atom TNEP
+            # Data has to be loaded as dipole/polarizability since NEP saves them in dipole_*.out
+            # Dipole/polarizability arrays are therefore moved to atomic_v here
+            if nep_info.get('atomic_v', 0) == 1:
+                if model_type == 1:
+                    s.new_array('atomic_v_target', s.arrays['dipole_target'])
+                    s.new_array('atomic_v_predicted', s.arrays['dipole_predicted'])
+                    del s.arrays['dipole_target']
+                    del s.arrays['dipole_predicted']
+                if model_type == 2:
+                    s.new_array('atomic_v_target', s.arrays['polarizability_target'])
+                    s.new_array('atomic_v_predicted', s.arrays['polarizability_predicted'])
+                    del s.arrays['polarizability_target']
+                    del s.arrays['polarizability_predicted']
 
     return structures['train'], structures['test']
 
@@ -337,7 +356,8 @@ def get_parity_data(
     structures
         List of structures as read with :func:`read_structures <calorine.nep.read_structures>`.
     property
-        One of `energy`, `force`, `virial`, `stress`, `bec`, `dipole`, or `polarizability`.
+        One of `energy`, `force`, `virial`, `stress`, `bec`, `dipole`,
+        `polarizability`, or `atomic_v`.
     selection
         A list containing which components to return, and/or the norm.
         Possible values are `x`, `y`, `z`, `xx`, `yy`,
@@ -349,10 +369,12 @@ def get_parity_data(
     voigt_mapping = {
         'x': 0, 'y': 1, 'z': 2, 'xx': 0, 'yy': 1, 'zz': 2,  'yz': 3, 'xz': 4, 'xy': 5,
     }
-    if property not in ('energy', 'force', 'virial', 'stress', 'polarizability', 'dipole', 'bec'):
+    global_properties = ['energy', 'virial', 'stress', 'polarizability', 'dipole']
+    per_atom_properties = ['force', 'bec', 'atomic_v']
+    if property not in global_properties + per_atom_properties:
         raise ValueError(
-            "`property` must be one of 'energy', 'force', 'virial', 'stress',"
-            " 'polarizability', 'dipole', or 'bec'."
+            '`property` must be one of the following:'
+            + ', '.join(global_properties + per_atom_properties)
         )
     if property in ['energy'] and selection:
         raise ValueError('Selection cannot be applied to scalars.')
@@ -368,9 +390,15 @@ def get_parity_data(
             data['species'].extend(np.repeat(structure.symbols, size).tolist())
         for stype in ['predicted', 'target']:
             property_with_stype = f'{property}_{stype}'
-            if property_with_stype not in structure.info.keys():
-                raise KeyError(f'{property_with_stype} not available in info field of structure')
-            extracted_property = np.array(structure.info[property_with_stype])
+            if property in global_properties:
+                if property_with_stype not in structure.info.keys():
+                    raise KeyError(f'{property_with_stype} not'
+                                   ' available in info field of structure')
+                extracted_property = np.array(structure.info[property_with_stype])
+            else:
+                if property_with_stype not in structure.arrays:
+                    raise KeyError(f'{property_with_stype} not available in arrays of structure')
+                extracted_property = np.array(structure.arrays[property_with_stype])
 
             if selection is None or len(selection) == 0:
                 data[stype].append(extracted_property)
@@ -378,11 +406,11 @@ def get_parity_data(
 
             selected_values = []
             for select in selection:
-                if property in ['force', 'bec']:
+                if property in ['force', 'bec', 'atomic_v']:
                     # flip to get (n_components, n_structures)
                     extracted_property = extracted_property.T
                 if select == 'norm':
-                    if property == 'force':
+                    if property in ['force', 'atomic_v']:
                         selected_values.append(np.linalg.norm(extracted_property, axis=0))
                     elif property in ['virial', 'stress']:
                         full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
@@ -414,7 +442,7 @@ def get_parity_data(
             value = data[stype]
             if len(np.shape(value[0])) > 0:
                 data[stype] = np.concatenate(value).ravel().tolist()
-        if property in ['force']:
+        if property in ['force', 'atomic_v']:
             n = len(data['target']) // 3
             data['component'] = ['x', 'y', 'z'] * n
         elif property in ['virial', 'stress']:
