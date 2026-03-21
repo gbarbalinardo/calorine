@@ -103,12 +103,13 @@ def test_nep_execution(nep_parameters, structures, setup_parameters):
             assert np.all(sref.symbols == s.symbols)
 
             for key in ['energy_predicted', 'energy_target',
-                        'force_predicted', 'force_target',
                         'virial_predicted', 'virial_target',
                         'stress_predicted', 'stress_target']:
                 assert key in s.info
+            for key in ['force_predicted', 'force_target']:
+                assert key in s.arrays
 
-            assert np.allclose(sref.get_forces(), s.info['force_target'], atol=1e-6)
+            assert np.allclose(sref.get_forces(), s.arrays['force_target'], atol=1e-6)
             assert np.isclose(sref.get_potential_energy() / len(sref),
                               s.info['energy_target'], atol=1e-6)
             stress = -sref.get_stress() / GPa
