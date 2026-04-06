@@ -335,8 +335,7 @@ def test_potential_read_and_write_case2():
 )
 def test_read_nep_restart(nep_file, nep_restart, expected_keys):
     """Reads a nep.restart file"""
-    potential = read_model(nep_file)
-    potential.read_restart(nep_restart)
+    potential = read_model(nep_file, restart_file=nep_restart)
     restart = potential.restart_parameters
     assert set(restart.keys()) == set(
             ['ann_mu',
@@ -356,11 +355,11 @@ def test_read_nep_restart(nep_file, nep_restart, expected_keys):
 )
 def test_write_nep_restart(tmp_path, nep_file, nep_restart):
     """Reads and writes a nep.restart file"""
-    potential = read_model(nep_file)
-    potential.read_restart(nep_restart)
+    potential = read_model(nep_file, restart_file=nep_restart)
 
+    new_nep = tmp_path / 'nep.txt'
     new_restart = tmp_path / 'nep.restart'
-    potential.write_restart(new_restart)
+    potential.write(new_nep, restart_file=new_restart)
     with open(nep_restart, 'r') as f:
         with open(new_restart, 'r') as n:
             original_lines = f.readlines()
@@ -378,15 +377,15 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
 def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
     """Sets the standard deviation for the radial
     descriptor parameters to zero."""
-    potential = read_model(nep_file)
-    potential.read_restart(nep_restart)
+    potential = read_model(nep_file, restart_file=nep_restart)
     # Set radial descriptor standard deviation to zero
     new_sigma = {}
     for key, vals in potential.restart_parameters['radial_descriptor_sigma'].items():
         new_sigma[key] = np.zeros(vals.shape)
     potential.restart_parameters['radial_descriptor_sigma'] = new_sigma
+    new_nep = tmp_path / 'nep.txt'
     new_restart = tmp_path / 'nep.restart'
-    potential.write_restart(new_restart)
+    potential.write(new_nep, restart_file=new_restart)
     # Parameters are written in the order of ann_params, then descriptor params
     # the descriptor params are in the following order for species s1 to sN:
     # radial_s1_s1, radial_s1_s2, ..., angular_s1_s1, ..., angular_sN_sN
@@ -444,9 +443,7 @@ def test_modify_species(tmp_path,
     the corresponding parameters from the ANN and restart data.
     """
     # 1. Load the initial model and restart data if provided
-    model = read_model(nep_file)
-    if nep_restart:
-        model.read_restart(nep_restart)
+    model = read_model(nep_file, restart_file=nep_restart if nep_restart else None)
 
     species_to_remove = [to_remove]
 
@@ -508,14 +505,9 @@ def test_modify_species(tmp_path,
     # --- Test writing and re-reading the modified model ---
     # This ensures the model is still in a consistent state
     modified_nep = tmp_path / 'modified.txt'
-    model.write(modified_nep)
-    reloaded_model = read_model(modified_nep)
-
-    if nep_restart:
-        # Also write/read restart file
-        modified_restart = tmp_path / 'modified.restart'
-        model.write_restart(modified_restart)
-        reloaded_model.read_restart(modified_restart)
+    modified_restart = (tmp_path / 'modified.restart') if nep_restart else None
+    model.write(modified_nep, restart_file=modified_restart)
+    reloaded_model = read_model(modified_nep, restart_file=modified_restart)
 
     assert reloaded_model.types == model.types
     assert reloaded_model.n_parameters == model.n_parameters

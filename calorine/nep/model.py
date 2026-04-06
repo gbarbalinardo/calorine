@@ -503,8 +503,17 @@ class Model:
         if self.model_type == 'polarizability':
             self.n_parameters += self.n_ann_parameters
 
-    def write(self, filename: str) -> None:
-        """Write NEP model to file in `nep.txt` format."""
+    def write(self, filename: str, restart_file: str = None) -> None:
+        """Write NEP model to file in `nep.txt` format.
+
+        Parameters
+        ----------
+        filename
+            Output file name for the NEP model.
+        restart_file
+            If provided, also write restart parameters to this file in
+            `nep.restart` format. Defaults to None.
+        """
         with open(filename, 'w') as f:
             # header
             version_name = f'nep{self.version}'
@@ -573,6 +582,9 @@ class Model:
             # scaler
             for v in self.q_scaler:
                 f.write(f'{v:15.7e}\n')
+
+        if restart_file is not None:
+            self.write_restart(restart_file)
 
     def read_restart(self, filename: str):
         """Parses a file in `nep.restart` format and saves the
@@ -687,7 +699,7 @@ class Model:
             f.writelines(joined)
 
 
-def read_model(filename: str) -> Model:
+def read_model(filename: str, restart_file: str = None) -> Model:
     """Parses a file in ``nep.txt`` format and returns the
     content in the form of a :class:`Model <calorine.nep.model.Model>`
     object.
@@ -696,6 +708,10 @@ def read_model(filename: str) -> Model:
     ----------
     filename
         Input file name.
+    restart_file
+        If provided, also read restart parameters from this file in
+        `nep.restart` format and attach them to the returned model.
+        Defaults to None.
     """
     data, parameters = _get_nep_contents(filename)
 
@@ -835,4 +851,7 @@ def read_model(filename: str) -> Model:
     data['radial_descriptor_weights'] = radial
     data['angular_descriptor_weights'] = angular
 
-    return Model(**data)
+    model = Model(**data)
+    if restart_file is not None:
+        model.read_restart(restart_file)
+    return model
