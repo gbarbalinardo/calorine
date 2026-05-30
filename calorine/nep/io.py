@@ -279,15 +279,14 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
                     structure.info[f'{sname}_predicted'] = p
 
         # special handling of target data for BECs
-        # The target data for BECs need not be complete. In this case nep writes
-        # zeros for every component (not optimal). If we encounter such a case we set
-        # all components to nan instead in order to be able to quickly filter for
-        # this case when analyzing data.
+        # If a structure has no 'bec' array in the xyz file, no target BEC data was provided.
+        # In that case nep writes zeros for both predicted and target columns. Replace both
+        # with NaN so callers can easily identify and filter out structures without BEC targets.
         for s in structures[stype]:
-            if 'bec_target' in s.info and np.allclose(s.info['bec_target'], 0):
+            if 'bec_target' in s.arrays and 'bec' not in s.arrays:
                 nat = len(s)
-                size = 9
-                s.info['bec_target'] = np.array(size * nat * [np.nan]).reshape(nat, size)
+                s.arrays['bec_target'] = np.full((nat, 9), np.nan)
+                s.arrays['bec_predicted'] = np.full((nat, 9), np.nan)
 
             # special handling of per-atom TNEP
             # Data has to be loaded as dipole/polarizability since NEP saves them in dipole_*.out
