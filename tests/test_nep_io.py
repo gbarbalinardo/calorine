@@ -643,11 +643,13 @@ def set_up_output_for_testing(reference_structures, model_type, charge_mode, tmp
                 if charge_mode > 0:
                     data['charge_target'] = np.random.random(size=(len(structure), 1))
                     if k == 0:
-                        # BEC data need to be complete; this is simulated here
+                        # No BEC target data — GPUMD writes zeros in bec_*.out in this case
                         becs = np.zeros((len(structure), 9))
                     else:
                         becs = np.random.random(size=(len(structure), 9))
-                    data['bec_target'] = becs
+                        # Presence of 'bec' in arrays signals BEC target data is available
+                        structure.arrays['bec'] = becs
+                    data['bec_target'] = becs  # used only for generating bec_*.out
             elif model_type == 1:
                 data['dipole_target'] = np.random.random(size=(3))
             elif model_type == 2:
@@ -735,10 +737,18 @@ def test_read_structures_potential(tmpdir, model_type, charge_mode):
             s_read = ss_read[0]
             for key, val_ref in s_ref.info.items():
                 if key.endswith('_target') or key.endswith('_predicted'):
-                    if key == 'bec_target' and np.allclose(val_ref, 0):
-                        assert np.isnan(s_read.info[key]).all()
-                    else:
-                        assert np.allclose(val_ref, s_read.info[key], atol=1e-5)
+                    if key in ('bec_target', 'bec_predicted'):
+                        continue  # checked separately below via s_read.arrays
+                    assert np.allclose(val_ref, s_read.info[key], atol=1e-5)
+            if 'bec_target' in s_read.arrays:
+                if 'bec' not in s_ref.arrays:
+                    assert np.isnan(s_read.arrays['bec_target']).all()
+                    assert np.isnan(s_read.arrays['bec_predicted']).all()
+                else:
+                    assert np.allclose(s_ref.info['bec_target'],
+                                       s_read.arrays['bec_target'], atol=1e-5)
+                    assert np.allclose(s_ref.info['bec_predicted'],
+                                       s_read.arrays['bec_predicted'], atol=1e-5)
 
 
 # --- read_structures
