@@ -123,7 +123,7 @@ def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
     with open(join_path(dirname, 'nep.in'), 'w') as f:
         for key, val in parameters.items():
             f.write(f'{key}  ')
-            if isinstance(val, Iterable):
+            if isinstance(val, Iterable) and not isinstance(val, str):
                 f.write(' '.join([f'{v}' for v in val]))
             else:
                 f.write(f'{val}')

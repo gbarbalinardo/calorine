@@ -10,7 +10,8 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from ase.io import read
 from ase.stress import voigt_6_to_full_3x3_stress
 
-from calorine.nep import get_parity_data, read_loss, read_nepfile, read_structures, write_structures
+from calorine.nep import (get_parity_data, read_loss, read_nepfile, read_structures, write_nepfile,
+                          write_structures)
 
 
 @pytest.fixture
@@ -963,3 +964,10 @@ def test_read_structures_malformed_nep_files(tmpdir, model_type, charge_mode, sn
         assert 'Number of' in str(e)
         assert fname in str(e)
         assert 'inconsistent' in str(e)
+
+
+def test_write_nepfile_string_value(tmp_path):
+    params = {'save_potential': '5000 0 0'}
+    write_nepfile(params, str(tmp_path))
+    result = read_nepfile(str(tmp_path / 'nep.in'))
+    assert result['save_potential'] == '5000 0 0'
