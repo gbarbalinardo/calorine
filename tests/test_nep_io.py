@@ -600,6 +600,29 @@ def test_get_parity_data_flatten(
     assert df_with_flatten['predicted'].dtype == 'float64'
 
 
+@pytest.mark.parametrize(
+    'property, selection',
+    [
+        ('stress', ['xx', 'yy', 'zz']),
+        ('stress', ['yz', 'xz', 'xy']),
+        ('virial', ['xx', 'yy', 'zz']),
+    ],
+)
+def test_get_parity_data_flatten_with_selection(property, selection, TenPbTeWithInfo):
+    """flatten=True with a partial selection must not raise and must produce a
+    component column whose length matches the flattened target/predicted columns."""
+    df = get_parity_data(
+        structures=TenPbTeWithInfo, property=property, selection=selection, flatten=True
+    )
+    n_structures = len(TenPbTeWithInfo)
+    assert len(df) == n_structures * len(selection)
+    assert len(df['target']) == len(df['component'])
+    assert len(df['predicted']) == len(df['component'])
+    assert list(df['component']) == list(selection) * n_structures
+    assert df['target'].dtype == 'float64'
+    assert df['predicted'].dtype == 'float64'
+
+
 def write_mock_nep_files(fname, data):
     with open(fname, 'w') as fd:
         data = np.array(data)
