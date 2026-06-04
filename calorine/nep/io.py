@@ -442,14 +442,20 @@ def get_parity_data(
             if len(np.shape(value[0])) > 0:
                 data[stype] = np.concatenate(value).ravel().tolist()
         if property in ['force', 'atomic_v']:
-            n = len(data['target']) // 3
-            data['component'] = ['x', 'y', 'z'] * n
+            default_labels = ['x', 'y', 'z']
+            labels = selection if selection else default_labels
+            n = len(data['target']) // len(labels)
+            data['component'] = list(labels) * n
         elif property in ['virial', 'stress']:
-            n = len(data['target']) // 6
-            data['component'] = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy'] * n
+            default_labels = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']
+            labels = selection if selection else default_labels
+            n = len(data['target']) // len(labels)
+            data['component'] = list(labels) * n
         elif property in ['bec']:
-            n = len(data['target']) // 9
-            data['component'] = ['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz'] * n
+            default_labels = ['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz']
+            labels = selection if selection else default_labels
+            n = len(data['target']) // len(labels)
+            data['component'] = list(labels) * n
     df = DataFrame(data)
     # In case of flatten, cast to float64 for compatibility
     # with e.g. seaborn.
