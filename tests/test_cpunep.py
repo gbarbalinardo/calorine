@@ -221,7 +221,7 @@ def test_get_potential_forces_and_stress_NEP3_debug(tmpdir, PbTe):
         assert 'type 1 (Pb with Z = 82) has cutoffs (8 A, 4 A).' in all_lines
         assert 'n_max_radial' in all_lines
         assert 'n_max_angular' in all_lines
-        assert 'l_max_5body = 0.' in all_lines
+        assert 'has_q_1111 = 0.' in all_lines
         assert 'ANN = 30-30-1.' in all_lines
         assert 'total number of parameters = 1321.' in all_lines
 
@@ -401,6 +401,38 @@ def test_get_potential_and_forces_no_atoms():
     with pytest.raises(ValueError) as e:
         calc.calculate()
     assert 'Atoms must be defined when calculating properties.' in str(e)
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+    'tests/nep_models/nep4_v3.9.5_PbTe.txt',
+    'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+    'tests/nep_models/nep5_PbTe.txt',
+])
+def test_forces_agree_with_finite_differences(nep_file):
+    """Analytic forces from CPUNEP must match central-difference numerical forces."""
+    atoms = bulk('PbTe', crystalstructure='rocksalt', a=4)
+    atoms.positions[0] += [0.03, 0.02, 0.01]
+    atoms.calc = CPUNEP(nep_file)
+    forces_analytic = atoms.get_forces()
+
+    delta = 1e-3
+    forces_numerical = np.zeros_like(forces_analytic)
+    original_positions = atoms.positions.copy()
+    for i in range(len(atoms)):
+        for j in range(3):
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] += delta
+            E_fwd = atoms.get_potential_energy()
+
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] -= delta
+            E_bwd = atoms.get_potential_energy()
+
+            forces_numerical[i, j] = -(E_fwd - E_bwd) / (2 * delta)
+
+    atoms.set_positions(original_positions)
+    np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-4, rtol=0)
 
 
 def test_CPU_GPU_equivalent(PbTe):

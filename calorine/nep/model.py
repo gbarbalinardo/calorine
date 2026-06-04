@@ -293,6 +293,14 @@ class Model:
         Maximum expansion order for four-body terms :math:`l_\mathrm{max}^\mathrm{4b}`.
     l_max_5b : int
         Maximum expansion order for five-body terms :math:`l_\mathrm{max}^\mathrm{5b}`.
+    has_q_112 : int
+        Flag enabling the 5-body :math:`q_{112}` descriptor (0 or 1).
+    has_q_123 : int
+        Flag enabling the 5-body :math:`q_{123}` descriptor (0 or 1).
+    has_q_233 : int
+        Flag enabling the 5-body :math:`q_{233}` descriptor (0 or 1).
+    has_q_134 : int
+        Flag enabling the higher-body :math:`q_{134}` descriptor (0 or 1).
     n_descriptor_radial : int
         Dimension of radial part of descriptor.
     n_descriptor_angular : int
@@ -339,6 +347,10 @@ class Model:
     l_max_3b: int
     l_max_4b: int
     l_max_5b: int
+    has_q_112: int
+    has_q_123: int
+    has_q_233: int
+    has_q_134: int
     n_descriptor_radial: int
     n_descriptor_angular: int
 
@@ -535,7 +547,16 @@ class Model:
             f.write('\n')
             f.write(f'n_max {self.n_max_radial} {self.n_max_angular}\n')
             f.write(f'basis_size {self.n_basis_radial} {self.n_basis_angular}\n')
-            f.write(f'l_max {self.l_max_3b} {self.l_max_4b} {self.l_max_5b}\n')
+            l_max_line = f'l_max {self.l_max_3b} {self.l_max_4b} {self.l_max_5b}'
+            if self.has_q_112 or self.has_q_123 or self.has_q_233 or self.has_q_134:
+                l_max_line += f' {self.has_q_112}'
+            if self.has_q_123 or self.has_q_233 or self.has_q_134:
+                l_max_line += f' {self.has_q_123}'
+            if self.has_q_233 or self.has_q_134:
+                l_max_line += f' {self.has_q_233}'
+            if self.has_q_134:
+                l_max_line += f' {self.has_q_134}'
+            f.write(l_max_line + '\n')
             f.write(f'ANN {self.n_neuron} 0\n')
 
             # neural network weights
@@ -753,15 +774,25 @@ def read_model(filename: str, restart_file: str = None) -> Model:
 
     # split up nl_max tuple
     len_l = len(data['l_max'])
-    assert len_l in [1, 2, 3]
+    assert len_l in [1, 2, 3, 4, 5, 6, 7]
     data['l_max_3b'] = data['l_max'][0]
     data['l_max_4b'] = data['l_max'][1] if len_l > 1 else 0
     data['l_max_5b'] = data['l_max'][2] if len_l > 2 else 0
+    data['has_q_112'] = data['l_max'][3] if len_l > 3 else 0
+    data['has_q_123'] = data['l_max'][4] if len_l > 4 else 0
+    data['has_q_233'] = data['l_max'][5] if len_l > 5 else 0
+    data['has_q_134'] = data['l_max'][6] if len_l > 6 else 0
     del data['l_max']
 
     # compute dimensions of descriptor components
     data['n_descriptor_radial'] = data['n_max_radial'] + 1
-    l_max_enh = data['l_max_3b'] + (data['l_max_4b'] > 0) + (data['l_max_5b'] > 0)
+    l_max_enh = (data['l_max_3b']
+                 + (data['l_max_4b'] > 0)
+                 + (data['l_max_5b'] > 0)
+                 + (data['has_q_112'] > 0)
+                 + (data['has_q_123'] > 0)
+                 + (data['has_q_233'] > 0)
+                 + (data['has_q_134'] > 0))
     data['n_descriptor_angular'] = (data['n_max_angular'] + 1) * l_max_enh
     n_descriptor = data['n_descriptor_radial'] + data['n_descriptor_angular']
 

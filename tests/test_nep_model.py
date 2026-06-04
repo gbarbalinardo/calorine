@@ -20,6 +20,10 @@ def test_read_potential_case1():
     assert potential.l_max_3b == 4
     assert potential.l_max_4b == 2
     assert potential.l_max_5b == 0
+    assert potential.has_q_112 == 0
+    assert potential.has_q_123 == 0
+    assert potential.has_q_233 == 0
+    assert potential.has_q_134 == 0
     assert potential.n_basis_radial == 12
     assert potential.n_basis_angular == 12
     assert potential.n_neuron == 50
@@ -37,6 +41,10 @@ def test_read_potential_case2():
     assert potential.l_max_3b == 4
     assert potential.l_max_4b == 0
     assert potential.l_max_5b == 0
+    assert potential.has_q_112 == 0
+    assert potential.has_q_123 == 0
+    assert potential.has_q_233 == 0
+    assert potential.has_q_134 == 0
     assert potential.n_basis_radial == 8
     assert potential.n_basis_angular == 8
     assert potential.n_neuron == 50
@@ -54,6 +62,10 @@ def test_read_potential_case3():
     assert potential.l_max_3b == 4
     assert potential.l_max_4b == 2
     assert potential.l_max_5b == 0
+    assert potential.has_q_112 == 0
+    assert potential.has_q_123 == 0
+    assert potential.has_q_233 == 0
+    assert potential.has_q_134 == 0
     assert potential.n_basis_radial == 8
     assert potential.n_basis_angular == 8
     assert potential.n_neuron == 30
@@ -74,6 +86,10 @@ def test_read_model_charge(charge_mode):
     assert potential.l_max_3b == 4
     assert potential.l_max_4b == 2
     assert potential.l_max_5b == 0
+    assert potential.has_q_112 == 0
+    assert potential.has_q_123 == 0
+    assert potential.has_q_233 == 0
+    assert potential.has_q_134 == 0
     assert potential.n_basis_radial == 8
     assert potential.n_basis_angular == 8
     assert potential.n_neuron == 30
@@ -647,3 +663,28 @@ def test_potential_read_and_write_old_polarizability_model():
     with pytest.raises(AssertionError) as e:
         read_model(fname)
     assert '`nep3_polarizability`' in str(e)
+
+
+@pytest.mark.parametrize('has_q_112,has_q_123,has_q_233,has_q_134,expected_line', [
+    (0, 0, 0, 0, 'l_max 4 2 0'),
+    (1, 0, 0, 0, 'l_max 4 2 0 1'),
+    (0, 1, 0, 0, 'l_max 4 2 0 0 1'),
+    (0, 0, 1, 0, 'l_max 4 2 0 0 0 1'),
+    (1, 1, 1, 0, 'l_max 4 2 0 1 1 1'),
+    (0, 0, 0, 1, 'l_max 4 2 0 0 0 0 1'),
+    (1, 1, 1, 1, 'l_max 4 2 0 1 1 1 1'),
+])
+def test_extended_l_max_write_format(tmp_path, has_q_112, has_q_123, has_q_233, has_q_134,
+                                     expected_line):
+    """Verify that has_q_* flags are written in the correct conditional format."""
+    model = read_model('tests/nep_models/nep4_PbTe.txt')
+    model.has_q_112 = has_q_112
+    model.has_q_123 = has_q_123
+    model.has_q_233 = has_q_233
+    model.has_q_134 = has_q_134
+
+    out = tmp_path / 'nep.txt'
+    model.write(str(out))
+    text = out.read_text()
+    l_max_line = [line for line in text.splitlines() if line.startswith('l_max')][0]
+    assert l_max_line == expected_line
