@@ -6,7 +6,7 @@ from ase.build import bulk
 from ase.io import read
 
 from calorine.calculators import CPUNEP
-from calorine.nep import get_dipole, get_polarizability, read_model
+from calorine.nep import get_dipole, get_polarizability, read_model, write_nepfile
 
 
 def test_read_potential_case1():
@@ -96,11 +96,16 @@ def test_read_model_charge(charge_mode):
 
 
 @pytest.mark.parametrize(
-    'nep_file,expected', [('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
-                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
-                           ([8, 6], [4, 3])),
-                          ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-                           ([8, 6], [4, 3]))])
+    'nep_file,expected',
+    [
+        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
+        ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', ([8, 6], [4, 3])),
+        (
+            'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+            ([8, 6], [4, 3]),
+        ),
+    ],
+)
 def test_read_potential_typewise_cutoffs(nep_file, expected):
     """
     Reads NEP models with and without typewise cutoffs, both regular and zbl.
@@ -117,11 +122,14 @@ def test_read_potential_typewise_cutoffs(nep_file, expected):
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-                 'tests/nep_models/nep4_PbTe.txt',
-                 'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-                 'tests/nep_models/nep5_PbTe.txt',
-                 'tests/nep_models/nep3_v3.8_CH_zbl.txt']
+    'nep_file',
+    [
+        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+        'tests/nep_models/nep4_PbTe.txt',
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+        'tests/nep_models/nep5_PbTe.txt',
+        'tests/nep_models/nep3_v3.8_CH_zbl.txt',
+    ],
 )
 def test_potential_read_and_write_case1(nep_file):
     """
@@ -168,10 +176,12 @@ def test_potential_read_and_write_case1(nep_file):
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-                 'tests/nep_models/nep4_PbTe.txt',
-                 'tests/nep_models/nep5_PbTe.txt'
-                 ]
+    'nep_file',
+    [
+        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+        'tests/nep_models/nep4_PbTe.txt',
+        'tests/nep_models/nep5_PbTe.txt',
+    ],
 )
 def test_potential_read_and_write_zero_parameters(nep_file):
     """
@@ -210,7 +220,9 @@ def test_potential_read_and_write_zero_parameters(nep_file):
     with tempfile.NamedTemporaryFile() as tmp:
         model.write(tmp.name)
         new_data = get_energies(confs, tmp.name)
-        read_model(tmp.name)  # Read the model again to ensure it is still properly formatted.
+        read_model(
+            tmp.name
+        )  # Read the model again to ensure it is still properly formatted.
     assert np.allclose(new_data, np.zeros(ref_data.shape))
 
 
@@ -340,34 +352,41 @@ def test_potential_read_and_write_case2():
 
 
 @pytest.mark.parametrize(
-    'nep_file,nep_restart,expected_keys', [
-        ('tests/nep_models/nep4_PbTe.txt',
-         'tests/nep_models/nep4_PbTe.restart',
-         ['Pb', 'Te', 'b1']),
-        ('tests/nep_models/nep3_benzene.txt',
-         'tests/nep_models/nep3_benzene.restart',
-         ['all_species', 'b1'])
-        ]
+    'nep_file,nep_restart,expected_keys',
+    [
+        (
+            'tests/nep_models/nep4_PbTe.txt',
+            'tests/nep_models/nep4_PbTe.restart',
+            ['Pb', 'Te', 'b1'],
+        ),
+        (
+            'tests/nep_models/nep3_benzene.txt',
+            'tests/nep_models/nep3_benzene.restart',
+            ['all_species', 'b1'],
+        ),
+    ],
 )
 def test_read_nep_restart(nep_file, nep_restart, expected_keys):
     """Reads a nep.restart file"""
     potential = read_model(nep_file, restart_file=nep_restart)
     restart = potential.restart_parameters
     assert set(restart.keys()) == set(
-            ['ann_mu',
-             'ann_sigma',
-             'radial_descriptor_mu',
-             'radial_descriptor_sigma',
-             'angular_descriptor_mu',
-             'angular_descriptor_sigma'])
+        [
+            'ann_mu',
+            'ann_sigma',
+            'radial_descriptor_mu',
+            'radial_descriptor_sigma',
+            'angular_descriptor_mu',
+            'angular_descriptor_sigma',
+        ]
+    )
     assert set(restart['ann_mu'].keys()) == set(expected_keys)
     assert set(potential.ann_parameters.keys()) == set(expected_keys)
 
 
 @pytest.mark.parametrize(
-    'nep_file,nep_restart', [
-        ('tests/nep_models/nep4_PbTe.txt',
-         'tests/nep_models/nep4_PbTe.restart')]
+    'nep_file,nep_restart',
+    [('tests/nep_models/nep4_PbTe.txt', 'tests/nep_models/nep4_PbTe.restart')],
 )
 def test_write_nep_restart(tmp_path, nep_file, nep_restart):
     """Reads and writes a nep.restart file"""
@@ -386,9 +405,8 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
 
 
 @pytest.mark.parametrize(
-    'nep_file,nep_restart', [
-        ('tests/nep_models/nep4_PbTe.txt',
-         'tests/nep_models/nep4_PbTe.restart')]
+    'nep_file,nep_restart',
+    [('tests/nep_models/nep4_PbTe.txt', 'tests/nep_models/nep4_PbTe.restart')],
 )
 def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
     """Sets the standard deviation for the radial
@@ -407,8 +425,9 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
     # radial_s1_s1, radial_s1_s2, ..., angular_s1_s1, ..., angular_sN_sN
     # for a total of (n_species)^2 * (n_radial + n_angular)
     descriptors_start = potential.n_ann_parameters
-    n_radial = len(potential.types)**2 * (
-            (potential.n_max_radial + 1) * (potential.n_basis_radial + 1))
+    n_radial = len(potential.types) ** 2 * (
+        (potential.n_max_radial + 1) * (potential.n_basis_radial + 1)
+    )
     angular_start = descriptors_start + n_radial
     with open(nep_restart, 'r') as f:
         with open(new_restart, 'r') as n:
@@ -429,32 +448,44 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
 
 
 @pytest.mark.parametrize(
-    'nep_file,nep_restart,n_parameters,to_remove,remaining', [
-        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-         None, 1081, 'Te', ['Pb']),  # Should be unmodified
-        ('tests/nep_models/nep4_PbTe.txt',
-         None, 1081, 'Te', ['Pb']),
-        ('tests/nep_models/nep3_polarizability_BaZrO3.txt',
-         None, 669, 'Zr', ['O', 'Ba']),
-        ('tests/nep_models/nep4_polarizability_water_tnep.txt',
-         None, 1225, 'H', ['O']),
-        ('tests/nep_models/nep5_PbTe.txt',
-         None,
-         1082, 'Te', ['Pb']),
-        ('tests/nep_models/nep3_benzene.txt',
-         'tests/nep_models/nep3_benzene.restart',
-         2196, 'H', ['C']),
-        ('tests/nep_models/nep4_PbTe.txt',
-         'tests/nep_models/nep4_PbTe.restart',
-         1081, 'Te', ['Pb']),
-        ]
+    'nep_file,nep_restart,n_parameters,to_remove,remaining',
+    [
+        (
+            'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+            None,
+            1081,
+            'Te',
+            ['Pb'],
+        ),  # Should be unmodified
+        ('tests/nep_models/nep4_PbTe.txt', None, 1081, 'Te', ['Pb']),
+        (
+            'tests/nep_models/nep3_polarizability_BaZrO3.txt',
+            None,
+            669,
+            'Zr',
+            ['O', 'Ba'],
+        ),
+        ('tests/nep_models/nep4_polarizability_water_tnep.txt', None, 1225, 'H', ['O']),
+        ('tests/nep_models/nep5_PbTe.txt', None, 1082, 'Te', ['Pb']),
+        (
+            'tests/nep_models/nep3_benzene.txt',
+            'tests/nep_models/nep3_benzene.restart',
+            2196,
+            'H',
+            ['C'],
+        ),
+        (
+            'tests/nep_models/nep4_PbTe.txt',
+            'tests/nep_models/nep4_PbTe.restart',
+            1081,
+            'Te',
+            ['Pb'],
+        ),
+    ],
 )
-def test_modify_species(tmp_path,
-                        nep_file,
-                        nep_restart,
-                        n_parameters,
-                        to_remove,
-                        remaining):
+def test_modify_species(
+    tmp_path, nep_file, nep_restart, n_parameters, to_remove, remaining
+):
     """Removing a species from the model should also remove
     the corresponding parameters from the ANN and restart data.
     """
@@ -470,7 +501,7 @@ def test_modify_species(tmp_path,
     original_n_desc_params = model.n_descriptor_parameters
 
     # 2. Call the function to remove the species
-    model.remove_species(species_to_remove)
+    model = model.remove_species(species_to_remove)
 
     # 3. Assertions to verify the changes
     # --- Check types tuple ---
@@ -532,24 +563,21 @@ def test_modify_species(tmp_path,
 
 
 @pytest.mark.parametrize(
-    'nep_file,to_remove', [
-        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-         'X'),  # Should be unmodified
-        ('tests/nep_models/nep4_PbTe.txt',
-         'Ha'),
-        ('tests/nep_models/nep3_polarizability_BaZrO3.txt',
-         'Te'),
-        ('tests/nep_models/nep4_polarizability_water_tnep.txt',
-         'P'),
-        ('tests/nep_models/nep4_PbTe.txt',
-         None),
-        ]
+    'nep_file,to_remove',
+    [
+        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 'X'),  # Should be unmodified
+        ('tests/nep_models/nep4_PbTe.txt', 'Ha'),
+        ('tests/nep_models/nep3_polarizability_BaZrO3.txt', 'Te'),
+        ('tests/nep_models/nep4_polarizability_water_tnep.txt', 'P'),
+        ('tests/nep_models/nep4_PbTe.txt', None),
+    ],
 )
 def test_remove_species_invalid_species(nep_file, to_remove):
     """Should throw when trying to remove an invalid species"""
     model = read_model(nep_file)
-    with pytest.raises(ValueError,
-                       match=f'{to_remove} is not a species supported by the NEP model'):
+    with pytest.raises(
+        ValueError, match=f'{to_remove} is not a species supported by the NEP model'
+    ):
         model.remove_species([to_remove])
 
 
@@ -570,9 +598,12 @@ def test_potential_str():
 
 
 @pytest.mark.parametrize(
-    'nep_file', ['tests/nep_models/CsPbI3-SCAN.txt',
-                 'tests/nep_models/nep4_PbTe.txt',
-                 'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt']
+    'nep_file',
+    [
+        'tests/nep_models/CsPbI3-SCAN.txt',
+        'tests/nep_models/nep4_PbTe.txt',
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+    ],
 )
 def test_potential_repr_html_(nep_file):
     fname = nep_file
@@ -619,19 +650,23 @@ def test_read_malformed_restart(tmp_path):
 def test_read_invalid_nep_version(tmp_path):
     """Should fail, raising an ValueError."""
     p = tmp_path / 'nep.txt'
-    rows = ['nep1337 2 C H',
-            'cutoff 8 4 12 12',
-            'n_max 8 6',
-            'basis_size 12 12',
-            'l_max 4 2 0',
-            'ANN 50 0'
-            '100']
+    rows = [
+        'nep1337 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
     rows.append('1.0')
     text = '\n'.join(rows)
     p.write_text(text)
     with pytest.raises(AssertionError) as e:
         read_model(p)
-    assert 'Invalid model file; only NEP versions 3, 4 and 5 are currently supported' in str(e)
+    assert (
+        'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
+        in str(e)
+    )
 
 
 def test_read_restart_invalid_nep_version(tmp_path):
@@ -665,17 +700,21 @@ def test_potential_read_and_write_old_polarizability_model():
     assert '`nep3_polarizability`' in str(e)
 
 
-@pytest.mark.parametrize('has_q_112,has_q_123,has_q_233,has_q_134,expected_line', [
-    (0, 0, 0, 0, 'l_max 4 2 0'),
-    (1, 0, 0, 0, 'l_max 4 2 0 1'),
-    (0, 1, 0, 0, 'l_max 4 2 0 0 1'),
-    (0, 0, 1, 0, 'l_max 4 2 0 0 0 1'),
-    (1, 1, 1, 0, 'l_max 4 2 0 1 1 1'),
-    (0, 0, 0, 1, 'l_max 4 2 0 0 0 0 1'),
-    (1, 1, 1, 1, 'l_max 4 2 0 1 1 1 1'),
-])
-def test_extended_l_max_write_format(tmp_path, has_q_112, has_q_123, has_q_233, has_q_134,
-                                     expected_line):
+@pytest.mark.parametrize(
+    'has_q_112,has_q_123,has_q_233,has_q_134,expected_line',
+    [
+        (0, 0, 0, 0, 'l_max 4 2 0'),
+        (1, 0, 0, 0, 'l_max 4 2 0 1'),
+        (0, 1, 0, 0, 'l_max 4 2 0 0 1'),
+        (0, 0, 1, 0, 'l_max 4 2 0 0 0 1'),
+        (1, 1, 1, 0, 'l_max 4 2 0 1 1 1'),
+        (0, 0, 0, 1, 'l_max 4 2 0 0 0 0 1'),
+        (1, 1, 1, 1, 'l_max 4 2 0 1 1 1 1'),
+    ],
+)
+def test_extended_l_max_write_format(
+    tmp_path, has_q_112, has_q_123, has_q_233, has_q_134, expected_line
+):
     """Verify that has_q_* flags are written in the correct conditional format."""
     model = read_model('tests/nep_models/nep4_PbTe.txt')
     model.has_q_112 = has_q_112
@@ -688,3 +727,1161 @@ def test_extended_l_max_write_format(tmp_path, has_q_112, has_q_123, has_q_233, 
     text = out.read_text()
     l_max_line = [line for line in text.splitlines() if line.startswith('l_max')][0]
     assert l_max_line == expected_line
+
+
+# ---------------------------------------------------------------------------
+# augment() tests
+# ---------------------------------------------------------------------------
+
+NEP4_FILE = 'tests/nep_models/nep4_PbTe.txt'
+NEP4_RESTART = 'tests/nep_models/nep4_PbTe.restart'
+NEP3_FILE = 'tests/nep_models/nep3_benzene.txt'
+NEP3_RESTART = 'tests/nep_models/nep3_benzene.restart'
+
+
+def _load_nep4():
+    return read_model(NEP4_FILE, restart_file=NEP4_RESTART)
+
+
+def _load_nep3():
+    return read_model(NEP3_FILE, restart_file=NEP3_RESTART)
+
+
+def test_augment_no_op():
+    """Calling augment() with no arguments should produce an identical model."""
+    m = _load_nep4()
+    aug = m.augment()
+    # Counts unchanged
+    assert aug.n_neuron == m.n_neuron
+    assert aug.n_parameters == m.n_parameters
+    assert aug.n_ann_parameters == m.n_ann_parameters
+    assert aug.n_descriptor_parameters == m.n_descriptor_parameters
+    # Descriptor shape unchanged
+    assert aug.n_descriptor_angular == m.n_descriptor_angular
+    # Sigma updated (adaptive), mu preserved
+    s = list(m.types)[0]
+    np.testing.assert_array_equal(
+        aug.restart_parameters['ann_mu'][s]['w0'],
+        m.restart_parameters['ann_mu'][s]['w0'],
+    )
+    sigma_factor, sigma_floor = 0.1, 1e-6  # augment() defaults
+    expected_sigma = np.maximum(
+        sigma_floor, sigma_factor * np.abs(m.restart_parameters['ann_mu'][s]['w0'])
+    )
+    np.testing.assert_allclose(aug.restart_parameters['ann_sigma'][s]['w0'], expected_sigma)
+
+
+def test_augment_expand_neurons_nep4():
+    """Expanding n_neuron should grow w0, b0, w1 and update parameter counts."""
+    m = _load_nep4()
+    old_n = m.n_neuron  # 30
+    new_n = old_n + 10  # 40
+    n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+
+    aug = m.augment(n_neuron=new_n)
+
+    assert aug.n_neuron == new_n
+    for s in m.types:
+        assert aug.ann_parameters[s]['w0'].shape == (new_n, n_desc)
+        assert aug.ann_parameters[s]['b0'].shape == (new_n, 1)
+        assert aug.ann_parameters[s]['w1'].shape == (1, new_n)
+        # Existing weights preserved in the first old_n rows/cols
+        np.testing.assert_array_equal(
+            aug.ann_parameters[s]['w0'][:old_n, :],
+            m.ann_parameters[s]['w0'],
+        )
+        np.testing.assert_array_equal(
+            aug.ann_parameters[s]['w1'][0, :old_n],
+            m.ann_parameters[s]['w1'][0, :],
+        )
+        # New rows/cols initialized to zero
+        assert np.all(aug.ann_parameters[s]['w0'][old_n:, :] == 0.0)
+        assert np.all(aug.ann_parameters[s]['b0'][old_n:, :] == 0.0)
+        assert np.all(aug.ann_parameters[s]['w1'][0, old_n:] == 0.0)
+
+    # Parameter counts
+    n_types = len(m.types)
+    expected_ann = ((n_desc + 1 + 1) * new_n) * n_types + 1
+    assert aug.n_ann_parameters == expected_ann
+    assert aug.n_parameters == expected_ann + m.n_descriptor_parameters + n_desc
+
+
+def test_augment_expand_neurons_nep3():
+    """Neuron expansion works for NEP3 (single shared network)."""
+    m = _load_nep3()
+    new_n = m.n_neuron + 5
+    aug = m.augment(n_neuron=new_n)
+    assert aug.n_neuron == new_n
+    assert aug.ann_parameters['all_species']['w0'].shape[0] == new_n
+
+
+def test_augment_expand_descriptors_enable_5b():
+    """Enabling l_max_5b from 0 adds one angular descriptor group and grows w0 columns."""
+    base = _load_nep4()  # l_max_4b=2, l_max_5b=0
+    assert base.l_max_5b == 0
+    old_n_desc = base.n_descriptor_radial + base.n_descriptor_angular
+    aug = base.augment(l_max_5b=1)
+    assert aug.l_max_5b == 1
+    new_n_desc = aug.n_descriptor_radial + aug.n_descriptor_angular
+    delta = base.n_max_angular + 1
+    assert new_n_desc == old_n_desc + delta
+    for s in base.types:
+        assert aug.ann_parameters[s]['w0'].shape[1] == new_n_desc
+
+
+def test_augment_increase_l_max_4b_no_new_descriptors():
+    """Increasing l_max_4b when already enabled only updates the header — no new descriptor dims."""
+    base = _load_nep4()  # l_max_4b=2
+    assert base.l_max_4b == 2
+    old_n_desc = base.n_descriptor_radial + base.n_descriptor_angular
+    aug = base.augment(l_max_4b=4)
+    assert aug.l_max_4b == 4
+    assert aug.n_descriptor_radial + aug.n_descriptor_angular == old_n_desc
+    assert aug.n_parameters == base.n_parameters
+
+
+def test_augment_expand_descriptors_has_q_112():
+    """Enabling has_q_112 adds one angular descriptor group."""
+    m = _load_nep4()
+    assert m.has_q_112 == 0
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    aug = m.augment(has_q_112=True)
+    assert aug.has_q_112 == 1
+    new_n_desc = aug.n_descriptor_radial + aug.n_descriptor_angular
+    assert new_n_desc == old_n_desc + (m.n_max_angular + 1)
+    assert len(aug.q_scaler) == new_n_desc
+    # Existing q_scaler values preserved
+    assert aug.q_scaler[:old_n_desc] == list(m.q_scaler)
+    # New q_scaler entries initialized to 1.0
+    assert all(v == 1.0 for v in aug.q_scaler[old_n_desc:])
+
+
+def test_augment_expand_descriptors_has_q_134():
+    """Enabling has_q_134 adds one angular descriptor group."""
+    m = _load_nep4()
+    assert m.has_q_134 == 0
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    aug = m.augment(has_q_134=True)
+    assert aug.has_q_134 == 1
+    new_n_desc = aug.n_descriptor_radial + aug.n_descriptor_angular
+    assert new_n_desc == old_n_desc + (m.n_max_angular + 1)
+    assert len(aug.q_scaler) == new_n_desc
+    assert aug.q_scaler[:old_n_desc] == list(m.q_scaler)
+    assert all(v == 1.0 for v in aug.q_scaler[old_n_desc:])
+
+
+def test_augment_add_charge_head():
+    """Adding a charge head changes model_type, adds w1_charge and sqrt_epsilon_infinity."""
+    m = _load_nep4()
+    aug = m.augment(charge_head=True)
+
+    assert aug.model_type == 'potential_with_charges'
+    assert aug.sqrt_epsilon_infinity == 1.0
+    for s in m.types:
+        # w1 is now 1D (energy head)
+        assert aug.ann_parameters[s]['w1'].ndim == 1
+        assert aug.ann_parameters[s]['w1'].shape == (m.n_neuron,)
+        # Charge head initialized to zero
+        assert aug.ann_parameters[s]['w1_charge'].shape == (m.n_neuron,)
+        assert np.all(aug.ann_parameters[s]['w1_charge'] == 0.0)
+        # Existing energy weights preserved
+        np.testing.assert_array_equal(
+            aug.ann_parameters[s]['w1'],
+            m.ann_parameters[s]['w1'][0, :],
+        )
+
+    n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    n_types = len(m.types)
+    expected_ann = ((n_desc + 1) * m.n_neuron + 2 * m.n_neuron) * n_types + 2
+    assert aug.n_ann_parameters == expected_ann
+
+
+def test_augment_combined_neurons_and_descriptors():
+    """Expanding neurons and descriptor simultaneously is consistent (w0 grows in both dims)."""
+    m = _load_nep4()
+    new_n = m.n_neuron + 10
+    aug = m.augment(n_neuron=new_n, has_q_112=True)
+
+    n_desc_new = aug.n_descriptor_radial + aug.n_descriptor_angular
+    for s in m.types:
+        assert aug.ann_parameters[s]['w0'].shape == (new_n, n_desc_new)
+
+
+def test_augment_preserves_source():
+    """augment() must not mutate the source model."""
+    m = _load_nep4()
+    old_n_neuron = m.n_neuron
+    old_params = m.n_parameters
+    _ = m.augment(n_neuron=m.n_neuron + 5, has_q_112=True, charge_head=True)
+    assert m.n_neuron == old_n_neuron
+    assert m.n_parameters == old_params
+    assert m.model_type == 'potential'
+    assert 'w1_charge' not in m.ann_parameters[m.types[0]]
+
+
+def test_augment_write_read_roundtrip(tmp_path):
+    """Writing an augmented model and reading it back gives consistent parameter counts."""
+    m = _load_nep4()
+    aug = m.augment(n_neuron=m.n_neuron + 5, has_q_112=True)
+
+    nep_out = str(tmp_path / 'aug.txt')
+    restart_out = str(tmp_path / 'aug.restart')
+    aug.write(nep_out)
+    aug.write_restart(restart_out)
+
+    m2 = read_model(nep_out, restart_file=restart_out)
+    assert m2.n_neuron == aug.n_neuron
+    assert m2.has_q_112 == 1
+    assert m2.n_parameters == aug.n_parameters
+    assert m2.n_ann_parameters == aug.n_ann_parameters
+    for s in aug.types:
+        np.testing.assert_array_equal(
+            m2.ann_parameters[s]['w0'],
+            aug.ann_parameters[s]['w0'],
+        )
+
+
+def test_augment_charge_head_write_read_roundtrip(tmp_path):
+    """Write and re-read a model augmented with a charge head."""
+    m = _load_nep4()
+    aug = m.augment(charge_head=True)
+
+    nep_out = str(tmp_path / 'aug_charge.txt')
+    restart_out = str(tmp_path / 'aug_charge.restart')
+    aug.write(nep_out)
+    aug.write_restart(restart_out)
+
+    m2 = read_model(nep_out, restart_file=restart_out)
+    assert m2.model_type == 'potential_with_charges'
+    assert m2.n_ann_parameters == aug.n_ann_parameters
+    assert m2.sqrt_epsilon_infinity == 1.0
+    for s in aug.types:
+        np.testing.assert_array_equal(
+            m2.ann_parameters[s]['w1'], aug.ann_parameters[s]['w1']
+        )
+        np.testing.assert_array_equal(
+            m2.ann_parameters[s]['w1_charge'], aug.ann_parameters[s]['w1_charge']
+        )
+
+
+def test_augment_restart_sigma_adaptive():
+    """Existing parameters get adaptive sigma; new parameters get sigma_new."""
+    sigma_factor = 0.1
+    sigma_floor = 1e-6
+    sigma_new = 0.01
+
+    m = _load_nep4()
+    aug = m.augment(
+        n_neuron=m.n_neuron + 2,
+        sigma_factor=sigma_factor,
+        sigma_floor=sigma_floor,
+        sigma_new=sigma_new,
+    )
+    s = m.types[0]
+    old_n = m.n_neuron
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+
+    mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
+    sigma_w0 = aug.restart_parameters['ann_sigma'][s]['w0']
+
+    # Existing block: adaptive sigma
+    expected_sigma_existing = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0))
+    np.testing.assert_allclose(sigma_w0[:old_n, :old_n_desc], expected_sigma_existing)
+    # New rows: sigma_new
+    np.testing.assert_array_equal(sigma_w0[old_n:, :], sigma_new)
+
+    # b0: old rows adaptive, new rows sigma_new
+    mu_b0 = m.restart_parameters['ann_mu'][s]['b0']
+    sigma_b0 = aug.restart_parameters['ann_sigma'][s]['b0']
+    np.testing.assert_allclose(sigma_b0[:old_n, :],
+                               np.maximum(sigma_floor, sigma_factor * np.abs(mu_b0)))
+    np.testing.assert_array_equal(sigma_b0[old_n:, :], sigma_new)
+
+    # w1: old cols adaptive, new cols sigma_new
+    mu_w1 = m.restart_parameters['ann_mu'][s]['w1']
+    sigma_w1 = aug.restart_parameters['ann_sigma'][s]['w1']
+    np.testing.assert_allclose(sigma_w1[:, :old_n],
+                               np.maximum(sigma_floor, sigma_factor * np.abs(mu_w1)))
+    np.testing.assert_array_equal(sigma_w1[:, old_n:], sigma_new)
+
+    # b1 scalar: adaptive
+    mu_b1 = m.restart_parameters['ann_mu']['b1']
+    sigma_b1 = aug.restart_parameters['ann_sigma']['b1']
+    assert sigma_b1 == pytest.approx(max(sigma_floor, sigma_factor * abs(mu_b1)))
+
+    # one radial descriptor pair: unchanged dimensions → fully adaptive
+    pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
+    mu_d = m.restart_parameters['radial_descriptor_mu'][pair]
+    sigma_d = aug.restart_parameters['radial_descriptor_sigma'][pair]
+    np.testing.assert_allclose(sigma_d, np.maximum(sigma_floor, sigma_factor * np.abs(mu_d)))
+
+
+def test_augment_errors_no_restart():
+    """augment() raises if restart is not loaded."""
+    m = read_model(NEP4_FILE)  # no restart
+    with pytest.raises(ValueError, match='restart_parameters'):
+        m.augment(n_neuron=40)
+
+
+def test_augment_errors_shrink_neurons():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='n_neuron'):
+        m.augment(n_neuron=m.n_neuron - 1)
+
+
+def test_augment_errors_disable_descriptor():
+    m = _load_nep4()
+    # l_max_4b is 2, so passing l_max_4b=1 (shrink) should raise
+    with pytest.raises(ValueError, match='l_max_4b'):
+        m.augment(l_max_4b=1)
+
+
+def test_augment_errors_disable_q_flag():
+    m = _load_nep4()
+    m.has_q_112 = 1  # manually enable it
+    with pytest.raises(ValueError, match='has_q_112'):
+        m.augment(has_q_112=False)
+
+
+def test_augment_errors_disable_q134_flag():
+    m = _load_nep4()
+    m.has_q_134 = 1
+    with pytest.raises(ValueError, match='has_q_134'):
+        m.augment(has_q_134=False)
+
+
+def test_augment_errors_charge_head_on_charge_model():
+    """Applying charge_head=True to an already-charged model raises."""
+    m = _load_nep4()
+    charge_model = m.augment(charge_head=True)
+    with pytest.raises(ValueError, match='potential_with_charges'):
+        charge_model.augment(charge_head=True)
+
+
+def test_augment_errors_wrong_version():
+    """augment() raises for models with version not in (3, 4)."""
+    m = read_model('tests/nep_models/nep5_PbTe.txt')
+    with pytest.raises(ValueError, match='version'):
+        m.augment(n_neuron=40)
+
+
+def test_augment_errors_shrink_l_max_5b():
+    """augment() raises when l_max_5b target is smaller than current."""
+    m = _load_nep4()
+    m_5b = m.augment(l_max_5b=1)
+    with pytest.raises(ValueError, match='l_max_5b'):
+        m_5b.augment(l_max_5b=0)
+
+
+def test_augment_expand_neurons_charge_model():
+    """Expanding neurons on an already-charged model covers the w1_charge code paths."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+    expanded = charge.augment(n_neuron=charge.n_neuron + 5)
+    assert expanded.n_neuron == charge.n_neuron + 5
+    for s in charge.types:
+        assert expanded.ann_parameters[s]['w1_charge'].shape == (expanded.n_neuron,)
+        assert np.all(expanded.ann_parameters[s]['w1_charge'][charge.n_neuron :] == 0.0)
+
+
+# ---------------------------------------------------------------------------
+# remove_species() — new behaviour tests
+# ---------------------------------------------------------------------------
+
+
+def test_remove_species_returns_new_model():
+    """remove_species() must not mutate the source model."""
+    m = _load_nep4()
+    old_types = m.types
+    result = m.remove_species(['Te'])
+    assert m.types == old_types  # source unchanged
+    assert 'Te' not in result.types
+
+
+def test_remove_species_charge_model_parameter_counts(tmp_path):
+    """remove_species() on a potential_with_charges model must use correct n_ann_parameters."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+
+    reduced = charge.remove_species(['Te'])
+
+    assert reduced.model_type == 'potential_with_charges'
+    n_types = len(reduced.types)
+    n_desc = reduced.n_descriptor_radial + reduced.n_descriptor_angular
+    expected_ann = (
+        (n_desc + 1) * reduced.n_neuron + 2 * reduced.n_neuron
+    ) * n_types + 2
+    assert reduced.n_ann_parameters == expected_ann
+    assert (
+        reduced.n_parameters == expected_ann + reduced.n_descriptor_parameters + n_desc
+    )
+
+    # roundtrip
+    nep_out = str(tmp_path / 'reduced_charge.txt')
+    restart_out = str(tmp_path / 'reduced_charge.restart')
+    reduced.write(nep_out)
+    reduced.write_restart(restart_out)
+    from calorine.nep import read_model as _rm
+
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.n_parameters == reduced.n_parameters
+    assert m2.model_type == 'potential_with_charges'
+
+
+def test_remove_species_typewise_cutoffs():
+    """remove_species() on a typewise-cutoff model must prune the cutoff lists."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    assert isinstance(m.radial_cutoff, list)
+    te_index = list(m.types).index('Te')
+    pb_index = list(m.types).index('Pb')
+    te_rc = m.radial_cutoff[te_index]
+    pb_rc = m.radial_cutoff[pb_index]
+
+    result = m.remove_species(['Te'])
+
+    assert isinstance(result.radial_cutoff, list)
+    assert len(result.radial_cutoff) == 1
+    assert result.radial_cutoff[0] == pb_rc  # Pb keeps its own cutoff, not Te's
+    assert result.radial_cutoff[0] != te_rc or te_rc == pb_rc
+
+
+def test_remove_species_typewise_cutoffs_roundtrip(tmp_path):
+    """Write and re-read a typewise-cutoff model after species removal."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    reduced = m.remove_species(['Te'])
+    nep_out = str(tmp_path / 'reduced_tw.txt')
+    reduced.write(nep_out)
+    from calorine.nep import read_model as _rm
+
+    m2 = _rm(nep_out)
+    assert m2.types == reduced.types
+    assert m2.radial_cutoff == reduced.radial_cutoff
+    assert m2.n_parameters == reduced.n_parameters
+
+
+def test_remove_species_restart_sigma_adaptive():
+    """Surviving parameters get adaptive sigma after remove_species with restart."""
+    sigma_factor, sigma_floor = 0.1, 1e-6
+    m = _load_nep4()
+    result = m.remove_species(
+        ['Te'], sigma_factor=sigma_factor, sigma_floor=sigma_floor
+    )
+    s = 'Pb'
+    mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
+    sigma_w0 = result.restart_parameters['ann_sigma'][s]['w0']
+    expected = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0))
+    np.testing.assert_allclose(sigma_w0, expected)
+
+
+# ---------------------------------------------------------------------------
+# keep_species() tests
+# ---------------------------------------------------------------------------
+
+
+def test_keep_species_basic():
+    """keep_species(['Te']) retains only Te, drops Pb; source is unchanged."""
+    m = _load_nep4()
+    result = m.keep_species(['Te'])
+
+    assert result.types == ('Te',)
+    assert result.n_parameters < m.n_parameters
+    # Source unchanged
+    assert m.types == ('Te', 'Pb')
+
+
+def test_keep_species_equivalent_to_remove():
+    """keep_species(['Te']) and remove_species(['Pb']) produce identical models."""
+    m = _load_nep4()
+    by_keep = m.keep_species(['Te'])
+    by_remove = m.remove_species(['Pb'])
+
+    assert by_keep.types == by_remove.types
+    assert by_keep.n_parameters == by_remove.n_parameters
+    assert set(by_keep.ann_parameters.keys()) == set(by_remove.ann_parameters.keys())
+
+
+def test_keep_species_invalid():
+    """Requesting a species not in the model raises ValueError."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='not in model'):
+        m.keep_species(['Au'])
+
+
+# ---------------------------------------------------------------------------
+# add_species() tests
+# ---------------------------------------------------------------------------
+
+
+def test_add_species_basic():
+    """Adding a species grows types, ANN, descriptor weights, and parameter counts."""
+    m = _load_nep4()
+    new = m.add_species(['Bi'])
+
+    assert 'Bi' in new.types
+    assert len(new.types) == len(m.types) + 1
+    assert 'Bi' in new.ann_parameters
+    n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    assert new.ann_parameters['Bi']['w0'].shape == (m.n_neuron, n_desc)
+    assert new.ann_parameters['Bi']['b0'].shape == (m.n_neuron, 1)
+    assert new.ann_parameters['Bi']['w1'].shape == (1, m.n_neuron)
+    # New weights are random in [-1, 1], not all zero
+    assert np.all(np.abs(new.ann_parameters['Bi']['w0']) <= 1.0)
+    assert not np.all(new.ann_parameters['Bi']['w0'] == 0.0)
+
+
+def test_add_species_descriptor_pairs():
+    """All new (species1, species2) descriptor pairs are created."""
+    m = _load_nep4()
+    new = m.add_species(['Bi'])
+
+    old_types = list(m.types)
+    all_types = old_types + ['Bi']
+    for s1 in all_types:
+        for s2 in all_types:
+            assert (s1, s2) in new.radial_descriptor_weights
+            assert (s1, s2) in new.angular_descriptor_weights
+    # Existing pairs unchanged
+    for s1 in old_types:
+        for s2 in old_types:
+            np.testing.assert_array_equal(
+                new.radial_descriptor_weights[(s1, s2)],
+                m.radial_descriptor_weights[(s1, s2)],
+            )
+
+
+def test_add_species_parameter_counts():
+    """n_ann_parameters and n_parameters are correct after adding a species."""
+    m = _load_nep4()
+    new = m.add_species(['Bi'])
+
+    n_types = len(new.types)
+    n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    expected_ann = ((n_desc + 1 + 1) * m.n_neuron) * n_types + 1
+    assert new.n_ann_parameters == expected_ann
+    expected_desc = n_types**2 * (
+        (m.n_max_radial + 1) * (m.n_basis_radial + 1)
+        + (m.n_max_angular + 1) * (m.n_basis_angular + 1)
+    )
+    assert new.n_descriptor_parameters == expected_desc
+    assert new.n_parameters == expected_ann + expected_desc + n_desc
+
+
+def test_add_species_restart_sigma():
+    """New species get sigma_new; existing get adaptive sigma."""
+    sigma_new, sigma_factor, sigma_floor = 0.05, 0.1, 1e-6
+    m = _load_nep4()
+    new = m.add_species(
+        ['Bi'], sigma_new=sigma_new, sigma_factor=sigma_factor, sigma_floor=sigma_floor
+    )
+
+    # New species gets sigma_new for all weights
+    assert np.all(new.restart_parameters['ann_sigma']['Bi']['w0'] == sigma_new)
+    assert np.all(new.restart_parameters['ann_sigma']['Bi']['w1'] == sigma_new)
+
+    # Existing species gets adaptive sigma
+    s = m.types[0]
+    mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
+    sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
+    expected = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0))
+    np.testing.assert_allclose(sigma_w0, expected)
+
+
+def test_add_species_mu_random():
+    """New species mu values are uniform in [-1, 1]; seed makes them reproducible."""
+    m = _load_nep4()
+
+    # With a fixed seed, two calls produce identical mu arrays
+    a = m.add_species(['Bi'], seed=42)
+    b = m.add_species(['Bi'], seed=42)
+    np.testing.assert_array_equal(
+        a.ann_parameters['Bi']['w0'],
+        b.ann_parameters['Bi']['w0'],
+    )
+
+    # With a different seed, values differ
+    c = m.add_species(['Bi'], seed=99)
+    assert not np.allclose(a.ann_parameters['Bi']['w0'], c.ann_parameters['Bi']['w0'])
+
+    # Values are in [-1, 1]
+    w0 = a.ann_parameters['Bi']['w0']
+    assert np.all(w0 >= -1.0) and np.all(w0 <= 1.0)
+
+    # mu and the parameter arrays are consistent
+    np.testing.assert_array_equal(
+        a.ann_parameters['Bi']['w0'],
+        a.restart_parameters['ann_mu']['Bi']['w0'],
+    )
+
+
+def test_add_species_preserves_source():
+    """add_species() must not mutate the source model."""
+    m = _load_nep4()
+    old_types = m.types
+    old_params = m.n_parameters
+    _ = m.add_species(['Bi'])
+    assert m.types == old_types
+    assert m.n_parameters == old_params
+    assert 'Bi' not in m.ann_parameters
+
+
+def test_add_species_write_read_roundtrip(tmp_path):
+    """Writing and re-reading an add_species model gives consistent counts."""
+    m = _load_nep4()
+    new = m.add_species(['Bi'])
+
+    nep_out = str(tmp_path / 'add.txt')
+    restart_out = str(tmp_path / 'add.restart')
+    new.write(nep_out)
+    new.write_restart(restart_out)
+
+    from calorine.nep import read_model as _rm
+
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.types == new.types
+    assert m2.n_parameters == new.n_parameters
+    assert m2.n_ann_parameters == new.n_ann_parameters
+    for s in new.types:
+        np.testing.assert_allclose(
+            m2.ann_parameters[s]['w0'],
+            new.ann_parameters[s]['w0'],
+            rtol=1e-6,
+        )
+
+
+def test_add_species_then_remove_roundtrip():
+    """add_species followed by remove_species restores the original counts."""
+    m = _load_nep4()
+    new = m.add_species(['Bi']).remove_species(['Bi'])
+    assert new.types == m.types
+    assert new.n_parameters == m.n_parameters
+    assert new.n_ann_parameters == m.n_ann_parameters
+
+
+def test_add_species_charge_model():
+    """Adding a species to a charge model creates w1_charge for the new species."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+    new = charge.add_species(['Bi'])
+
+    assert new.model_type == 'potential_with_charges'
+    assert 'w1_charge' in new.ann_parameters['Bi']
+    assert np.all(new.ann_parameters['Bi']['w1_charge'] == 0.0)
+    assert new.ann_parameters['Bi']['w1'].ndim == 1
+
+
+def test_add_species_typewise_cutoffs():
+    """add_species with typewise cutoffs appends the new cutoff correctly."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    assert isinstance(m.radial_cutoff, list)
+    new = m.add_species(['Bi'], radial_cutoff=7.5, angular_cutoff=5.0)
+    assert isinstance(new.radial_cutoff, list)
+    assert len(new.radial_cutoff) == len(m.types) + 1
+    assert new.radial_cutoff[-1] == 7.5
+    assert new.angular_cutoff[-1] == 5.0
+
+
+def test_add_species_errors_already_present():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='already in the model'):
+        m.add_species(['Te'])
+
+
+def test_add_species_errors_no_restart():
+    m = read_model(NEP4_FILE)  # no restart
+    with pytest.raises(ValueError, match='restart_parameters'):
+        m.add_species(['Bi'])
+
+
+def test_add_species_errors_wrong_version():
+    m = _load_nep3()
+    with pytest.raises(ValueError, match='NEP4'):
+        m.add_species(['Bi'])
+
+
+def test_add_species_errors_typewise_without_cutoffs():
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    with pytest.raises(ValueError, match='typewise cutoffs'):
+        m.add_species(['Bi'])
+
+
+def test_add_species_errors_typewise_wrong_length():
+    """add_species raises when cutoff list length does not match species count."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    with pytest.raises(ValueError, match='Length'):
+        m.add_species(['Bi', 'Sb'], radial_cutoff=[7.5], angular_cutoff=[5.0, 5.0])
+
+
+# ---------------------------------------------------------------------------
+# training_parameters() tests
+# ---------------------------------------------------------------------------
+
+
+def test_training_parameters_basic():
+    """training_parameters() returns correct architecture fields for a plain model."""
+    m = read_model(NEP4_FILE)
+    p = m.training_parameters
+    assert p['version'] == 4
+    assert p['neuron'] == m.n_neuron
+    assert p['n_max'] == [m.n_max_radial, m.n_max_angular]
+    assert p['basis_size'] == [m.n_basis_radial, m.n_basis_angular]
+    assert p['type'] == [len(m.types)] + list(m.types)
+    assert p['cutoff'] == [m.radial_cutoff, m.angular_cutoff]
+    assert p['l_max'][0] == m.l_max_3b
+    assert 'zbl' not in p
+
+
+def test_training_parameters_l_max_trailing_zeros():
+    """Trailing zeros in l_max are stripped (l_max_5b=0 and has_q_*=0 not emitted)."""
+    m = read_model(NEP4_FILE)  # l_max_4b=2, l_max_5b=0, has_q_*=0
+    p = m.training_parameters
+    assert p['l_max'] == [m.l_max_3b, m.l_max_4b]  # trailing zero stripped
+
+
+def test_training_parameters_after_augment():
+    """training_parameters() reflects augmented architecture."""
+    m = _load_nep4()
+    aug = m.augment(n_neuron=40, l_max_5b=1)
+    p = aug.training_parameters
+    assert p['neuron'] == 40
+    assert p['l_max'] == [aug.l_max_3b, aug.l_max_4b, 1]
+
+
+def test_training_parameters_has_q_flags():
+    """has_q_* flags appear in l_max when enabled."""
+    m = _load_nep4()
+    aug = m.augment(has_q_112=True)
+    p = aug.training_parameters
+    assert p['l_max'] == [aug.l_max_3b, aug.l_max_4b, aug.l_max_5b, 1]
+
+
+def test_training_parameters_after_add_species():
+    """training_parameters() reflects new species after add_species."""
+    m = _load_nep4()
+    new = m.add_species(['Bi'])
+    p = new.training_parameters
+    assert p['type'] == [3, 'Te', 'Pb', 'Bi']
+
+
+def test_training_parameters_typewise_cutoffs():
+    """training_parameters() returns interleaved per-type cutoffs for typewise models."""
+    m = read_model('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt')
+    p = m.training_parameters
+    expected = []
+    for rc, ac in zip(m.radial_cutoff, m.angular_cutoff):
+        expected += [rc, ac]
+    assert p['cutoff'] == expected
+
+
+def test_training_parameters_zbl():
+    """training_parameters() includes zbl when model has ZBL potential."""
+    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    p = m.training_parameters
+    assert 'zbl' in p
+    assert p['zbl'] == list(m.zbl)
+
+
+def test_training_parameters_roundtrip(tmp_path):
+    """Write nep.in via write_nepfile(training_parameters()), read back and compare."""
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    p = m.training_parameters
+    write_nepfile(p, str(tmp_path))
+    p2 = read_nepfile(str(tmp_path / 'nep.in'))
+    assert p2['neuron'] == m.n_neuron
+    assert p2['version'] == m.version
+    assert int(p2['type'][0]) == len(m.types)
+    assert p2['n_max'] == [m.n_max_radial, m.n_max_angular]
+
+
+# ---------------------------------------------------------------------------
+# prune() tests
+# ---------------------------------------------------------------------------
+
+def test_prune_neurons_basic():
+    """Pruning neurons reduces n_neuron, w0/b0/w1 shapes, and parameter counts."""
+    m = _load_nep4()
+    old_n = m.n_neuron          # 30
+    new_n = old_n - 10          # 20
+    n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+
+    pruned = m.prune(n_neuron=new_n)
+
+    assert pruned.n_neuron == new_n
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w0'].shape == (new_n, n_desc)
+        assert pruned.ann_parameters[s]['b0'].shape == (new_n, 1)
+        assert pruned.ann_parameters[s]['w1'].shape == (1, new_n)
+
+    n_types = len(m.types)
+    expected_ann = ((n_desc + 1 + 1) * new_n) * n_types + 1
+    assert pruned.n_ann_parameters == expected_ann
+    assert pruned.n_parameters == expected_ann + m.n_descriptor_parameters + n_desc
+
+
+def test_prune_neurons_keeps_most_important():
+    """Neurons are selected by importance score; least-important are dropped."""
+    m = _load_nep4()
+    # Zero out all weights, then give neuron 5 a dominant importance score
+    for s in m.types:
+        m.ann_parameters[s]['w0'][:] = 0.0
+        m.ann_parameters[s]['w1'][:] = 0.0
+        m.restart_parameters['ann_mu'][s]['w0'][:] = 0.0
+        m.restart_parameters['ann_mu'][s]['w1'][:] = 0.0
+    for s in m.types:
+        m.ann_parameters[s]['w0'][5, 0] = 100.0
+        m.ann_parameters[s]['w1'][0, 5] = 100.0
+        m.restart_parameters['ann_mu'][s]['w0'][5, 0] = 100.0
+        m.restart_parameters['ann_mu'][s]['w1'][0, 5] = 100.0
+
+    pruned = m.prune(n_neuron=1)
+
+    assert pruned.n_neuron == 1
+    for s in pruned.types:
+        assert pruned.ann_parameters[s]['w0'][0, 0] == 100.0
+
+
+def test_prune_neurons_nep3():
+    """Neuron pruning works for NEP3 (single shared network)."""
+    m = _load_nep3()
+    new_n = m.n_neuron - 5
+    pruned = m.prune(n_neuron=new_n)
+    assert pruned.n_neuron == new_n
+    assert pruned.ann_parameters['all_species']['w0'].shape[0] == new_n
+    assert pruned.ann_parameters['all_species']['b0'].shape[0] == new_n
+
+
+def test_prune_neurons_charge_model():
+    """w1_charge is sliced together with w1 during neuron pruning."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+    new_n = charge.n_neuron - 5
+    pruned = charge.prune(n_neuron=new_n)
+
+    assert pruned.n_neuron == new_n
+    for s in charge.types:
+        assert pruned.ann_parameters[s]['w1'].shape == (new_n,)
+        assert pruned.ann_parameters[s]['w1_charge'].shape == (new_n,)
+        assert pruned.restart_parameters['ann_mu'][s]['w1_charge'].shape == (new_n,)
+
+
+def test_prune_charge_model_importance_uses_w1_charge():
+    """Neuron selection uses |w1| + |w1_charge|; a neuron survives via w1_charge alone."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+
+    # Zero all weights; give neuron 7 a dominant score only through w1_charge
+    for s in charge.types:
+        charge.ann_parameters[s]['w0'][:] = 0.0
+        charge.ann_parameters[s]['w1'][:] = 0.0
+        charge.ann_parameters[s]['w1_charge'][:] = 0.0
+        charge.restart_parameters['ann_mu'][s]['w0'][:] = 0.0
+        charge.restart_parameters['ann_mu'][s]['w1'][:] = 0.0
+        charge.restart_parameters['ann_mu'][s]['w1_charge'][:] = 0.0
+    for s in charge.types:
+        charge.ann_parameters[s]['w0'][7, 0] = 1.0
+        charge.ann_parameters[s]['w1_charge'][7] = 100.0
+        charge.restart_parameters['ann_mu'][s]['w0'][7, 0] = 1.0
+        charge.restart_parameters['ann_mu'][s]['w1_charge'][7] = 100.0
+
+    pruned = charge.prune(n_neuron=1)
+
+    assert pruned.n_neuron == 1
+    for s in pruned.types:
+        assert pruned.ann_parameters[s]['w1_charge'][0] == 100.0
+
+
+def test_prune_disable_l_max_4b():
+    """Setting l_max_4b=0 removes the 4-body descriptor block from w0 and q_scaler."""
+    m = _load_nep4()   # l_max_4b=2
+    n_per = m.n_max_angular + 1
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+
+    pruned = m.prune(l_max_4b=0)
+
+    assert pruned.l_max_4b == 0
+    new_n_desc = pruned.n_descriptor_radial + pruned.n_descriptor_angular
+    assert new_n_desc == old_n_desc - n_per
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w0'].shape[1] == new_n_desc
+    assert len(pruned.q_scaler) == new_n_desc
+    # q_scaler values for kept columns (radial + 3b prefix) match originals
+    np.testing.assert_array_equal(pruned.q_scaler, list(m.q_scaler)[:new_n_desc])
+    assert pruned.n_parameters == (
+        pruned.n_ann_parameters + pruned.n_descriptor_parameters + new_n_desc
+    )
+
+
+def test_prune_reduce_l_max_4b_no_column_change():
+    """Reducing l_max_4b to a non-zero value is a header-only change."""
+    m = _load_nep4()   # l_max_4b=2
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+
+    pruned = m.prune(l_max_4b=1)
+
+    assert pruned.l_max_4b == 1
+    # Descriptor dimensions unchanged since 4b is still enabled
+    assert pruned.n_descriptor_radial + pruned.n_descriptor_angular == old_n_desc
+    assert pruned.n_parameters == m.n_parameters
+
+
+def test_prune_disable_has_q_134():
+    """Disabling has_q_134 removes the corresponding descriptor block."""
+    m = _load_nep4()
+    aug = m.augment(has_q_134=True)    # adds one descriptor block
+    n_per = m.n_max_angular + 1
+    old_n_desc = aug.n_descriptor_radial + aug.n_descriptor_angular
+
+    pruned = aug.prune(has_q_134=False)
+
+    assert pruned.has_q_134 == 0
+    new_n_desc = pruned.n_descriptor_radial + pruned.n_descriptor_angular
+    assert new_n_desc == old_n_desc - n_per
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w0'].shape[1] == new_n_desc
+    assert len(pruned.q_scaler) == new_n_desc
+
+
+def test_prune_disable_multiple_terms():
+    """Disabling 4b and has_q_134 simultaneously removes two descriptor blocks."""
+    m = _load_nep4()
+    aug = m.augment(has_q_134=True)    # m has l_max_4b=2; aug adds q134
+    n_per = m.n_max_angular + 1
+    old_n_desc = aug.n_descriptor_radial + aug.n_descriptor_angular
+
+    pruned = aug.prune(l_max_4b=0, has_q_134=False)
+
+    new_n_desc = pruned.n_descriptor_radial + pruned.n_descriptor_angular
+    assert new_n_desc == old_n_desc - 2 * n_per
+    assert pruned.l_max_4b == 0
+    assert pruned.has_q_134 == 0
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w0'].shape[1] == new_n_desc
+
+
+def test_prune_charge_head():
+    """Removing the charge head converts potential_with_charges -> potential."""
+    m = _load_nep4()
+    charge = m.augment(charge_head=True)
+
+    pruned = charge.prune(charge_head=True)
+
+    assert pruned.model_type == 'potential'
+    assert pruned.sqrt_epsilon_infinity is None
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w1'].ndim == 2
+        assert pruned.ann_parameters[s]['w1'].shape == (1, m.n_neuron)
+        assert 'w1_charge' not in pruned.ann_parameters[s]
+    assert 'sqrt_epsilon_infinity' not in pruned.restart_parameters['ann_mu']
+    assert 'sqrt_epsilon_infinity' not in pruned.restart_parameters['ann_sigma']
+
+
+def test_prune_charge_head_write_read_roundtrip(tmp_path):
+    """Writing and re-reading a charge-pruned model gives consistent parameter counts."""
+    m = _load_nep4()
+    pruned = m.augment(charge_head=True).prune(charge_head=True)
+
+    nep_out = str(tmp_path / 'pruned_ch.txt')
+    restart_out = str(tmp_path / 'pruned_ch.restart')
+    pruned.write(nep_out)
+    pruned.write_restart(restart_out)
+
+    from calorine.nep import read_model as _rm
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.model_type == 'potential'
+    assert m2.n_parameters == pruned.n_parameters
+    assert m2.n_ann_parameters == pruned.n_ann_parameters
+    for s in pruned.types:
+        np.testing.assert_array_equal(m2.ann_parameters[s]['w1'], pruned.ann_parameters[s]['w1'])
+
+
+def test_prune_source_immutable():
+    """prune() must not mutate the source model."""
+    m = _load_nep4()
+    old_n_neuron = m.n_neuron
+    old_params = m.n_parameters
+    old_desc = m.n_descriptor_angular
+    _ = m.prune(n_neuron=m.n_neuron - 5, l_max_4b=0)
+    assert m.n_neuron == old_n_neuron
+    assert m.n_parameters == old_params
+    assert m.n_descriptor_angular == old_desc
+    assert m.l_max_4b == 2
+
+
+def test_prune_adaptive_sigma():
+    """Surviving parameters get adaptive sigma; sigma = max(floor, factor * |mu|)."""
+    sigma_factor, sigma_floor = 0.1, 1e-6
+    m = _load_nep4()
+    new_n = m.n_neuron - 5
+
+    # Reproduce the importance calculation to find keep_idx
+    importances = []
+    for s in m.types:
+        w0 = m.ann_parameters[s]['w0']
+        w1_flat = m.ann_parameters[s]['w1'].ravel()
+        importances.append(np.linalg.norm(w0, axis=1) * np.abs(w1_flat))
+    keep_idx = np.sort(np.argsort(np.mean(importances, axis=0))[-new_n:])
+
+    pruned = m.prune(n_neuron=new_n, sigma_factor=sigma_factor, sigma_floor=sigma_floor)
+
+    s = m.types[0]
+    mu_w0_kept = m.restart_parameters['ann_mu'][s]['w0'][keep_idx, :]
+    sigma_w0 = pruned.restart_parameters['ann_sigma'][s]['w0']
+    expected = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0_kept))
+    np.testing.assert_allclose(sigma_w0, expected)
+
+    # b0: kept rows have adaptive sigma
+    mu_b0_kept = m.restart_parameters['ann_mu'][s]['b0'][keep_idx, :]
+    sigma_b0 = pruned.restart_parameters['ann_sigma'][s]['b0']
+    expected_b0 = np.maximum(sigma_floor, sigma_factor * np.abs(mu_b0_kept))
+    np.testing.assert_allclose(sigma_b0, expected_b0)
+
+    # w1: kept cols have adaptive sigma
+    mu_w1_kept = m.restart_parameters['ann_mu'][s]['w1'][:, keep_idx]
+    sigma_w1 = pruned.restart_parameters['ann_sigma'][s]['w1']
+    expected_w1 = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w1_kept))
+    np.testing.assert_allclose(sigma_w1, expected_w1)
+
+    # b1 scalar: unaffected by neuron pruning, still adaptive
+    mu_b1 = m.restart_parameters['ann_mu']['b1']
+    sigma_b1 = pruned.restart_parameters['ann_sigma']['b1']
+    assert sigma_b1 == pytest.approx(max(sigma_floor, sigma_factor * abs(mu_b1)))
+
+    # one radial descriptor pair: descriptors unchanged, fully adaptive
+    pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
+    mu_d = m.restart_parameters['radial_descriptor_mu'][pair]
+    sigma_d = pruned.restart_parameters['radial_descriptor_sigma'][pair]
+    np.testing.assert_allclose(sigma_d, np.maximum(sigma_floor, sigma_factor * np.abs(mu_d)))
+
+
+def test_prune_write_read_roundtrip(tmp_path):
+    """Writing and re-reading a neuron-pruned model gives consistent arrays."""
+    m = _load_nep4()
+    pruned = m.prune(n_neuron=m.n_neuron - 5)
+
+    nep_out = str(tmp_path / 'pruned.txt')
+    restart_out = str(tmp_path / 'pruned.restart')
+    pruned.write(nep_out)
+    pruned.write_restart(restart_out)
+
+    from calorine.nep import read_model as _rm
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.n_neuron == pruned.n_neuron
+    assert m2.n_parameters == pruned.n_parameters
+    for s in pruned.types:
+        np.testing.assert_array_equal(
+            m2.ann_parameters[s]['w0'], pruned.ann_parameters[s]['w0']
+        )
+
+
+def test_prune_descriptor_write_read_roundtrip(tmp_path):
+    """Write and re-read a descriptor-pruned model."""
+    m = _load_nep4()
+    pruned = m.prune(l_max_4b=0)
+
+    nep_out = str(tmp_path / 'pruned_desc.txt')
+    restart_out = str(tmp_path / 'pruned_desc.restart')
+    pruned.write(nep_out)
+    pruned.write_restart(restart_out)
+
+    from calorine.nep import read_model as _rm
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.l_max_4b == 0
+    assert m2.n_parameters == pruned.n_parameters
+    assert m2.n_descriptor_angular == pruned.n_descriptor_angular
+
+
+def test_prune_no_restart_raises():
+    """prune() raises if restart_parameters is not loaded."""
+    m = read_model(NEP4_FILE)
+    with pytest.raises(ValueError, match='restart_parameters'):
+        m.prune(n_neuron=20)
+
+
+def test_prune_expand_neurons_raises():
+    """prune() raises when n_neuron target exceeds current value."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='n_neuron'):
+        m.prune(n_neuron=m.n_neuron + 1)
+
+
+def test_prune_expand_l_max_4b_raises():
+    """prune() raises when l_max_4b target exceeds current value."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='l_max_4b'):
+        m.prune(l_max_4b=m.l_max_4b + 1)
+
+
+def test_prune_expand_l_max_5b_raises():
+    """prune() raises when l_max_5b target exceeds current value."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='l_max_5b'):
+        m.prune(l_max_5b=m.l_max_5b + 1)
+
+
+def test_prune_enable_descriptor_raises():
+    """prune() raises when has_q_* is set to True."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='has_q_112'):
+        m.prune(has_q_112=True)
+
+
+def test_prune_charge_head_on_noncharge_raises():
+    """prune(charge_head=True) on a plain potential model raises."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='potential_with_charges'):
+        m.prune(charge_head=True)
+
+
+def test_prune_wrong_version_raises():
+    """prune() raises for NEP5 models."""
+    m = read_model('tests/nep_models/nep5_PbTe.txt')
+    with pytest.raises(ValueError, match='version'):
+        m.prune(n_neuron=20)
+
+
+def test_prune_combined_neuron_and_descriptor(tmp_path):
+    """Combining n_neuron reduction with l_max_4b=0 applies both steps correctly."""
+    m = _load_nep4()
+    old_n = m.n_neuron
+    new_n = old_n - 5
+    n_per = m.n_max_angular + 1
+    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    new_n_desc = old_n_desc - n_per
+
+    pruned = m.prune(n_neuron=new_n, l_max_4b=0)
+
+    assert pruned.n_neuron == new_n
+    assert pruned.l_max_4b == 0
+    for s in m.types:
+        assert pruned.ann_parameters[s]['w0'].shape == (new_n, new_n_desc)
+        assert pruned.ann_parameters[s]['b0'].shape == (new_n, 1)
+        assert pruned.ann_parameters[s]['w1'].shape == (1, new_n)
+    assert len(pruned.q_scaler) == new_n_desc
+
+    # Round-trip: write and re-read
+    nep_out = str(tmp_path / 'pruned.txt')
+    restart_out = str(tmp_path / 'pruned.restart')
+    pruned.write(nep_out)
+    pruned.write_restart(restart_out)
+    from calorine.nep import read_model as _rm
+    m2 = _rm(nep_out, restart_file=restart_out)
+    assert m2.n_neuron == new_n
+    assert m2.n_parameters == pruned.n_parameters
+    for s in pruned.types:
+        np.testing.assert_array_equal(m2.ann_parameters[s]['w0'], pruned.ann_parameters[s]['w0'])

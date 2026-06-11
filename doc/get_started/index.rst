@@ -25,6 +25,7 @@ The tutorials below illustrate various functionalities and workflows enabled by 
 
    generate_training_structures_and_training
    tnep
+   modifying_models
 
 .. _phonons_tutorial:
 .. _free_energy_tutorial:

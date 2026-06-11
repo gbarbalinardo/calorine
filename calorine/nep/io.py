@@ -403,11 +403,10 @@ def get_parity_data(
                 data[stype].append(extracted_property)
                 continue
 
+            if property in ['force', 'bec', 'atomic_v']:
+                extracted_property = extracted_property.T
             selected_values = []
             for select in selection:
-                if property in ['force', 'bec', 'atomic_v']:
-                    # flip to get (n_components, n_structures)
-                    extracted_property = extracted_property.T
                 if select == 'norm':
                     if property in ['force', 'atomic_v']:
                         selected_values.append(np.linalg.norm(extracted_property, axis=0))
