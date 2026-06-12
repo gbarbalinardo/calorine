@@ -1,7 +1,11 @@
+import unittest.mock as mock
+
 import numpy as np
 import pytest
 from ase.build import bulk, nanotube
 from ase.calculators.emt import EMT
+from spglib._spglib import SpglibCppError
+
 from calorine.tools import relax_structure, get_spacegroup, \
         get_primitive_structure, get_wyckoff_sites
 
@@ -234,6 +238,19 @@ def test_get_primitive_structure(no_idealize, to_primitive, symprec, conventiona
                                             symprec=symprec)
         assert np.allclose(primitive.cell, expected.cell)
         assert np.allclose(primitive.positions, expected.positions)
+
+
+@pytest.mark.parametrize('side_effect', [
+    None,                   # old spglib: standardize_cell returns None
+    SpglibCppError('cell standardization failed'),  # new spglib (>=2.7): raises
+])
+def test_get_primitive_structure_spglib_failure_modes(side_effect):
+    """Both None return (old spglib) and SpglibCppError (>=2.7) map to ValueError."""
+    structure = bulk('Cu', 'fcc', a=3.6, cubic=True)
+    with mock.patch('spglib.standardize_cell', return_value=None if side_effect is None
+                    else mock.DEFAULT, side_effect=side_effect):
+        with pytest.raises(ValueError, match='spglib failed to find the primitive cell'):
+            get_primitive_structure(structure)
 
 
 def GaAlAsAlloy():
