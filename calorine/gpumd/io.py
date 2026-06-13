@@ -532,3 +532,25 @@ def read_thermodynamic_data(
         df.volume /= natoms
 
     return df
+
+
+def read_dpdt(fname: str) -> DataFrame:
+    """ Read a GPUMD ``dpdt.out`` file into a :class:`pandas.DataFrame`.
+
+    The time column is converted from fs (as written by GPUMD) to ps.
+
+    Parameters
+    ----------
+    fname
+        Path to the ``dpdt.out`` file.
+
+    Returns
+    -------
+    pandas.DataFrame
+        DataFrame with columns ``time`` (ps), ``dPx``, ``dPy``, ``dPz``
+        (time derivatives of the polarization in eÅ/fs), and ``Px``, ``Py``,
+        ``Pz`` (polarization components in eÅ).
+    """
+    df = DataFrame(np.loadtxt(fname), columns='time dPx dPy dPz Px Py Pz'.split())
+    df.time *= 1e-3
+    return df

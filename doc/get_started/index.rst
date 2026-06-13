@@ -40,6 +40,7 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    free_energy_tutorial
    thermal_conductivity_from_bte
    simulating_ins
+   dielectric_function
 
 .. _nep_analysis_tutorial:
 
