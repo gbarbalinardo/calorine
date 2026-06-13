@@ -16,6 +16,9 @@ reference-data/
 benchmark/logs*
 *.fcp
 phono3py_workdir
+tutorials/dpdt*.txt
+tutorials/nep.*
+tutorials/nep*.in
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
