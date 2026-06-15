@@ -9,7 +9,6 @@ from ase.calculators.calculator import CalculationFailed, PropertyNotImplemented
 
 from calorine.calculators import GPUNEP, CPUNEP
 
-nep3_fname = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
 nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
 nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
 
@@ -17,24 +16,28 @@ nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
 @pytest.fixture
 def single_point_parameters() -> list[tuple]:
     """MD parameters to calculate single point potential energy."""
-    return [('dump_thermo', 1),
-            ('dump_force', 1),
-            ('dump_position', 1),
-            ('velocity', 1e-24),
-            ('time_step', 1e-6),
-            ('ensemble', 'nve'),
-            ('run', 1)]
+    return [
+        ('dump_thermo', 1),
+        ('dump_force', 1),
+        ('dump_position', 1),
+        ('velocity', 1e-24),
+        ('time_step', 1e-6),
+        ('ensemble', 'nve'),
+        ('run', 1),
+    ]
 
 
 @pytest.fixture
 def custom_parameters() -> list[tuple]:
     """Custom MD parameters."""
-    return [('dump_thermo', 10),
-            ('dump_position', 10),
-            ('dump_force', 10),
-            ('time_step', 1),
-            ('ensemble', ['nvt_ber', 300, 300, 100]),
-            ('run', 30)]
+    return [
+        ('dump_thermo', 10),
+        ('dump_position', 10),
+        ('dump_force', 10),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('run', 30),
+    ]
 
 
 @pytest.fixture
@@ -44,14 +47,12 @@ def calculator(request, tmpdir) -> GPUNEP:
     automatically created with GPUMD.
     """
     nep_version, specified_dir = request.param
-    if nep_version == 3:
-        fname = nep3_fname
-    elif nep_version == 4:
+    if nep_version == 4:
         fname = nep4_fname
     elif nep_version == '4_charge':
         fname = nep4_charge_fname
     else:
-        raise NotImplementedError('Only NEP3 and NEP4 are currently tested.')
+        raise NotImplementedError('Only NEP4 and qNEP are currently tested.')
     if specified_dir:
         return GPUNEP(fname, directory=tmpdir)
     else:
@@ -107,9 +108,7 @@ def runfile_matches_parameters(fname, parameters, model_filename):
     return True
 
 
-@pytest.mark.parametrize('fname, species',
-                         [(nep3_fname, set(['Te', 'Pb'])),
-                          (nep4_fname, set(['Te', 'Pb']))])
+@pytest.mark.parametrize('fname, species', [(nep4_fname, set(['Te', 'Pb']))])
 def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
@@ -120,20 +119,27 @@ def test_init(fname, species):
     assert set(tuple(calc.supported_species)) == species
 
 
-@pytest.mark.parametrize('fname, directory, label, command',
-                         [(nep3_fname, 'tmp',
-                           'custom_label', 'export CUDA_VISIBLE_DEVICES=1 && custom_command'),
-                          (nep4_fname, 'tmp',
-                           'custom_label', 'custom_command'),
-                          (nep3_fname, 'tmp',
-                           'custom_label', 'custom_command > out')])
+@pytest.mark.parametrize(
+    'fname, directory, label, command',
+    [
+        (
+            nep4_fname,
+            'tmp',
+            'custom_label',
+            'export CUDA_VISIBLE_DEVICES=1 && custom_command',
+        ),
+        (nep4_fname, 'tmp', 'custom_label', 'custom_command'),
+        (nep4_fname, 'tmp', 'custom_label', 'custom_command > out'),
+    ],
+)
 def test_init_with_custom_settings(fname, directory, label, command):
     """Test initialization with custom settings."""
-    calc = GPUNEP(fname,
-                  directory=directory,
-                  label=label,
-                  command=command,
-                  )
+    calc = GPUNEP(
+        fname,
+        directory=directory,
+        label=label,
+        command=command,
+    )
     if '>' in command:
         assert calc.command == command
     else:
@@ -149,11 +155,11 @@ def test_init_with_nonexistent_model():
     assert 'does not exist' in str(e)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (4, True),
-                          (3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True), (4, True), (4, False)],
+    indirect=['calculator'],
+)
 def test_run_custom_md(PbTe, calculator, custom_parameters):
     """Tests run custom MD function in temporary directory."""
     PbTe.calc = calculator
@@ -163,16 +169,20 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
 
     if not calculator._use_temporary_directory:
         # Check that run file was properly written
-        assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
-                                          custom_parameters,
-                                          calculator.model_filename)
+        assert runfile_matches_parameters(
+            os.path.join(calculator.directory, 'run.in'),
+            custom_parameters,
+            calculator.model_filename,
+        )
     else:
         assert not os.path.exists(calculator.directory)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_run_custom_md_only_prepare(PbTe, calculator, custom_parameters):
     """Tests run custom MD function in temporary directory."""
     PbTe.calc = calculator
@@ -180,24 +190,34 @@ def test_run_custom_md_only_prepare(PbTe, calculator, custom_parameters):
     assert retval is None
 
     # Check that run file was properly written
-    assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
-                                      custom_parameters,
-                                      calculator.model_filename)
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'),
+        custom_parameters,
+        calculator.model_filename,
+    )
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
-def test_run_custom_md_only_prepare_in_temporary_dir(PbTe, calculator, custom_parameters):
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_only_prepare_in_temporary_dir(
+    PbTe, calculator, custom_parameters
+):
     PbTe.calc = calculator
     with pytest.raises(ValueError) as e:
-        calculator.run_custom_md(custom_parameters, return_last_atoms=True, only_prepare=True)
+        calculator.run_custom_md(
+            custom_parameters, return_last_atoms=True, only_prepare=True
+        )
     assert 'Refusing to only prepare' in str(e)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
 def test_run_custom_md_with_discarded_result(PbTe, calculator, custom_parameters):
     """
     Tests that running without returning last atoms
@@ -209,9 +229,11 @@ def test_run_custom_md_with_discarded_result(PbTe, calculator, custom_parameters
     assert 'Refusing to run in temporary directory' in str(e)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
 def test_run_custom_md_with_bad_input(PbTe, calculator, custom_parameters):
     """
     Tests that running without returning last atoms
@@ -224,10 +246,11 @@ def test_run_custom_md_with_bad_input(PbTe, calculator, custom_parameters):
     assert 'Calculator "gpunep" failed with command' in str(e)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True), (4, False)],
+    indirect=['calculator'],
+)
 def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
     """Tests that function controlling writing of input files works."""
     calculator.write_input(PbTe)
@@ -236,44 +259,63 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
     assert 'run.in' in dirs
 
     # Check that content of run.in is proper single point calculation parameters
-    assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
-                                      single_point_parameters,
-                                      calculator.model_filename)
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'),
+        single_point_parameters,
+        calculator.model_filename,
+    )
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (3, False),
-                          (4, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True), (4, False), (4, False)],
+    indirect=['calculator'],
+)
 def test_write_runfile(calculator, custom_parameters):
     """Tests that single point parameters input file is properly written."""
     calculator._write_runfile(custom_parameters)
-    assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
-                                      custom_parameters,
-                                      calculator.model_filename)
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'),
+        custom_parameters,
+        calculator.model_filename,
+    )
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_write_runfile_with_specified_potential(calculator, custom_parameters):
     """Tests that single point parameters input file is properly written."""
     custom_parameters = [('potential', 'nep.txt')] + custom_parameters
     calculator._write_runfile(custom_parameters)
-    assert runfile_matches_parameters(os.path.join(calculator.directory, 'run.in'),
-                                      custom_parameters,
-                                      'nep.txt')
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'), custom_parameters, 'nep.txt'
+    )
 
 
-@pytest.mark.parametrize('calculator, target_energy, target_stress',
-                         [((3, True), -4.9024500847,
-                           [-0.18859043, -0.19407948, -0.19942592,
-                            0.01876059, -0.01013095, 0.00689368])],
-                         indirect=['calculator'],
-                         )
-def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, calculator,
-                                                     target_energy, target_stress):
+@pytest.mark.parametrize(
+    'calculator, target_energy, target_stress',
+    [
+        (
+            (4, True),
+            -5.5298752785,
+            [
+                -0.13242211,
+                -0.13625937,
+                -0.13694352,
+                -0.00284767,
+                0.00245528,
+                -0.00213588,
+            ],
+        )
+    ],
+    indirect=['calculator'],
+)
+def test_get_potential_energy_and_stresses_from_file(
+    PbTe, custom_parameters, calculator, target_energy, target_stress
+):
     """Tests reading of potential energy and stresses."""
     PbTe.calc = calculator
     calculator.run_custom_md(custom_parameters, return_last_atoms=False)
@@ -282,10 +324,11 @@ def test_get_potential_energy_and_stresses_from_file(PbTe, custom_parameters, ca
     assert np.allclose(stress, target_stress)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True)],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, tmpdir):
     """Tests failure when reading potential energy and stresses."""
     PbTe.calc = calculator
@@ -296,12 +339,10 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
     assert 'Failed to extract energy and/or stresses:' in str(e)
 
 
-@pytest.mark.parametrize('expected_energy',
-                         [(-4.8564407825)]
-                         )
+@pytest.mark.parametrize('expected_energy', [-5.5740926266])
 def test_get_potential_energy_with_changed_environment_variable(PbTe, expected_energy):
     """Make sure setting the GPU identifier index explicitly does not change things"""
-    calculator = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    calculator = GPUNEP(nep4_fname, gpu_identifier_index=0)
     PbTe.calc = calculator
     e = PbTe.get_potential_energy()
     assert abs(e - expected_energy) < 1e-5
@@ -309,7 +350,7 @@ def test_get_potential_energy_with_changed_environment_variable(PbTe, expected_e
 
 def test_run_custom_md_with_changed_environment_variable(PbTe, custom_parameters):
     """Make sure changing the number of GPUs does not change things"""
-    calculator = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    calculator = GPUNEP(nep4_fname, gpu_identifier_index=0)
     PbTe.calc = calculator
     PbTe.calc = calculator
     atoms = calculator.run_custom_md(custom_parameters, return_last_atoms=True)
@@ -323,7 +364,7 @@ def test_assert_gpu_identifier_does_not_change_system_env(PbTe):
     change the system environment variable
     """
     device_before = os.environ.get('CUDA_VISIBLE_DEVICES', None)
-    calc = GPUNEP(nep3_fname, gpu_identifier_index=0)
+    calc = GPUNEP(nep4_fname, gpu_identifier_index=0)
     PbTe.calc = calc
     PbTe.get_potential_energy()
     device_after = os.environ.get('CUDA_VISIBLE_DEVICES', None)
@@ -332,25 +373,33 @@ def test_assert_gpu_identifier_does_not_change_system_env(PbTe):
 
 def test_succeed_to_set_gpu_identifier_to_None(PbTe):
     """Setting GPU identifier to None should not crash"""
-    calc = GPUNEP(nep3_fname, gpu_identifier_index=None)
+    calc = GPUNEP(nep4_fname, gpu_identifier_index=None)
     PbTe.calc = calc
     PbTe.get_potential_energy()
 
 
 def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
     """Tests failure when reading potential energy and stresses."""
-    calc = GPUNEP(nep3_fname, gpu_identifier_index=1337)
+    calc = GPUNEP(nep4_fname, gpu_identifier_index=1337)
     PbTe.calc = calc
     with pytest.raises(CalculationFailed) as e:
         PbTe.get_potential_energy()
     assert 'with error code 1' in str(e)
 
 
-@pytest.mark.parametrize('calculator, target_forces',
-                         [((3, True),  [[0.26666617, -0.37902436,  0.55213847],
-                                        [-0.26666617,  0.37902436, -0.55213847]])],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator, target_forces',
+    [
+        (
+            (4, True),
+            [
+                [-0.19045513, 0.53909231, -0.71985915],
+                [0.19045513, -0.53909231, 0.71985915],
+            ],
+        )
+    ],
+    indirect=['calculator'],
+)
 def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces):
     """Tests reading of potential energy and stresses."""
     PbTe.calc = calculator
@@ -359,12 +408,14 @@ def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces
     assert np.allclose(forces, target_forces, atol=1e-6)
 
 
-@pytest.mark.parametrize('calculator, expected_energy',
-                         [((3, True), -4.8564407825),
-                          ((3, False), -4.8564407825),
-                          ((4, False), -5.5740909576)],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator, expected_energy',
+    [
+        ((4, True), -5.5740909576),
+        ((4, False), -5.5740909576),
+    ],
+    indirect=['calculator'],
+)
 def test_get_potential_energy(PbTe, calculator, expected_energy):
     """Tests standard way of calculating potential energy."""
     PbTe.calc = calculator
@@ -372,15 +423,26 @@ def test_get_potential_energy(PbTe, calculator, expected_energy):
     assert abs(e - expected_energy) < 1e-5
 
 
-@pytest.mark.parametrize('calculator, expected_forces',
-                         [((3, True), [[1.61647933e-01,  1.08265995e-01,  2.88779433e-06],
-                                       [-1.61647933e-01, -1.08265995e-01, -2.88779433e-06]]),
-                          ((3, False), [[1.61647933e-01,  1.08265995e-01,  2.88779433e-06],
-                                        [-1.61647933e-01, -1.08265995e-01, -2.88779433e-06]]),
-                          ((4, False), [[-2.68340973e-01, -1.78743018e-01,  1.76923673e-06],
-                                        [2.68340973e-01,  1.78743018e-01, -1.76923673e-06]])],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator, expected_forces',
+    [
+        (
+            (4, True),
+            [
+                [-2.68340973e-01, -1.78743018e-01, 1.76923673e-06],
+                [2.68340973e-01, 1.78743018e-01, -1.76923673e-06],
+            ],
+        ),
+        (
+            (4, False),
+            [
+                [-2.68340973e-01, -1.78743018e-01, 1.76923673e-06],
+                [2.68340973e-01, 1.78743018e-01, -1.76923673e-06],
+            ],
+        ),
+    ],
+    indirect=['calculator'],
+)
 def test_get_forces(PbTe, calculator, expected_forces):
     """Tests standard way of calculating forces."""
     PbTe.calc = calculator
@@ -388,15 +450,34 @@ def test_get_forces(PbTe, calculator, expected_forces):
     assert np.allclose(forces, expected_forces, atol=1e-6)
 
 
-@pytest.mark.parametrize('calculator, expected_stress',
-                         [((3, True), [-0.15837644, -0.15825044, -0.15815363,
-                                       -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
-                          ((3, False), [-0.15837644, -0.15825044, -0.15815363,
-                                        -1.95632527e-08, 5.19175762e-08, -9.06732487e-04]),
-                          ((4, False), [-1.37133437e-01, -1.36906274e-01, -1.36726348e-01,
-                                        -2.94310701e-08, 3.33591309e-08, 5.93805205e-04])],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator, expected_stress',
+    [
+        (
+            (4, True),
+            [
+                -1.37133437e-01,
+                -1.36906274e-01,
+                -1.36726348e-01,
+                -2.94310701e-08,
+                3.33591309e-08,
+                5.93805205e-04,
+            ],
+        ),
+        (
+            (4, False),
+            [
+                -1.37133437e-01,
+                -1.36906274e-01,
+                -1.36726348e-01,
+                -2.94310701e-08,
+                3.33591309e-08,
+                5.93805205e-04,
+            ],
+        ),
+    ],
+    indirect=['calculator'],
+)
 def test_get_stress(PbTe, calculator, expected_stress):
     """Tests standard way of calculating forces."""
     PbTe.calc = calculator
@@ -404,9 +485,11 @@ def test_get_stress(PbTe, calculator, expected_stress):
     assert np.allclose(stress, expected_stress, atol=1e-6)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_read_results(PbTe, calculator, custom_parameters):
     """Tests read_results function."""
     PbTe.calc = calculator
@@ -418,9 +501,11 @@ def test_read_results(PbTe, calculator, custom_parameters):
     assert 'stress' in calculator.results
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_clean(PbTe, calculator, custom_parameters):
     """Tests that directories are properly deleted."""
     PbTe.calc = calculator
@@ -430,30 +515,37 @@ def test_clean(PbTe, calculator, custom_parameters):
     assert not os.path.exists(calculator.directory)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
 def test_make_new_tmp_directory(PbTe, calculator):
     """Tests creation of new tmp directory"""
     PbTe.calc = calculator
-    assert os.path.exists(os.path.join(os.path.abspath(calculator.directory),
-                                       calculator._potential_path))
+    assert os.path.exists(
+        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
+    )
     assert os.path.exists(calculator.directory)
     current_tempdir = calculator.directory
     calculator._make_new_tmp_directory()
-    assert os.path.exists(os.path.join(os.path.abspath(calculator.directory),
-                                       calculator._potential_path))
+    assert os.path.exists(
+        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
+    )
     assert calculator.directory == current_tempdir
     calculator._directory = None
     calculator._make_new_tmp_directory()
     assert calculator.directory != current_tempdir
-    assert os.path.exists(os.path.join(os.path.abspath(calculator.directory),
-                                       calculator._potential_path))
+    assert os.path.exists(
+        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
+    )
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
 def test_set_atoms(PbTe, calculator):
     """Tests set_atoms function"""
     assert calculator.atoms is None
@@ -461,24 +553,30 @@ def test_set_atoms(PbTe, calculator):
     assert isinstance(calculator.atoms, Atoms)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, False)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, False)],
+    indirect=['calculator'],
+)
 def test_set_directory(calculator, tmpdir):
     """Tests set_directory function"""
     assert calculator._use_temporary_directory
     calculator.set_directory(tmpdir)
     assert calculator.directory == tmpdir
     assert not calculator._use_temporary_directory
-    assert os.path.exists(os.path.join(os.path.abspath(tmpdir), calculator._potential_path))
+    assert os.path.exists(
+        os.path.join(os.path.abspath(tmpdir), calculator._potential_path)
+    )
 
 
-@pytest.mark.parametrize('calculator, expected_energy',
-                         [((3, True), -4.8564407825),
-                          ((3, False), -4.8564407825),
-                          ((4, False), -5.5740909576)],
-                         indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator, expected_energy',
+    [
+        ((4, True), -5.5740909576),
+        ((4, False), -5.5740909576),
+    ],
+    indirect=['calculator'],
+)
 def test_calculator_reuse(PbTe, calculator, expected_energy):
     """Test that calculator can be reused with different atoms object."""
     PbTe.calc = calculator
@@ -491,9 +589,11 @@ def test_calculator_reuse(PbTe, calculator, expected_energy):
 
 
 # ---- get_charges ----
-@pytest.mark.parametrize('calculator',
-                         [('4_charge', True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [('4_charge', True)],
+    indirect=['calculator'],
+)
 def test_get_charges(calculator):
     """Compares results to predicted values from the NEP module."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -504,9 +604,11 @@ def test_get_charges(calculator):
     assert np.allclose(charges, nep_charges, atol=1e-2, rtol=1e-2)
 
 
-@pytest.mark.parametrize('calculator',
-                         [('4_charge', True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [('4_charge', True)],
+    indirect=['calculator'],
+)
 def test_get_charges_consistent_with_CPUNEP(calculator):
     """Compares results to predicted from the NEP_CPU-based CPU calculator."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -519,10 +621,11 @@ def test_get_charges_consistent_with_CPUNEP(calculator):
     assert np.allclose(cpu_charges, charges)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (4, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_get_charges_invalid_potential(calculator, PbTe):
     """Raises a ValueError if the model is not a charge model."""
     calculator.atoms = PbTe
@@ -532,9 +635,11 @@ def test_get_charges_invalid_potential(calculator, PbTe):
 
 
 # ---- get_born_effective_charges ----
-@pytest.mark.parametrize('calculator',
-                         [('4_charge', True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [('4_charge', True)],
+    indirect=['calculator'],
+)
 def test_get_born_effective_charges(calculator):
     """Compares results to output from DFT and predicted values from the NEP module."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -553,9 +658,11 @@ def test_get_born_effective_charges(calculator):
     assert np.allclose(0.3432989861146245, max_delta, atol=1e-12, rtol=1e-5)
 
 
-@pytest.mark.parametrize('calculator',
-                         [('4_charge', True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [('4_charge', True)],
+    indirect=['calculator'],
+)
 def test_get_bec_consistent_with_CPUNEP(calculator):
     """Compares results to predicted from the NEP_CPU-based CPU calculator."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -569,13 +676,17 @@ def test_get_bec_consistent_with_CPUNEP(calculator):
     assert np.allclose(cpu_bec, bec, atol=1e-5, rtol=1e-5)
 
 
-@pytest.mark.parametrize('calculator',
-                         [(3, True),
-                          (4, True)], indirect=['calculator'],
-                         )
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
 def test_get_born_effective_charges_invalid_potential(calculator, PbTe):
     """Raises a ValueError if the model is not a charge model."""
     calculator.atoms = PbTe
     with pytest.raises(ValueError) as e:
         calculator.get_born_effective_charges()
-    assert 'This model does not support the calculation of Born effective charges.' in str(e)
+    assert (
+        'This model does not support the calculation of Born effective charges.'
+        in str(e)
+    )

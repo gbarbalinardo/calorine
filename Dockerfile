@@ -16,7 +16,10 @@ RUN \
     pandoc \
     python3-pip \
     python3-dev \
-    zip && \
+    python3.12-venv \
+    wget \
+    zip \
+    unzip && \
   rm -rf /var/lib/apt/lists/*
 
 # Setup venv - avoid using numpy and scipy from system python
@@ -52,24 +55,22 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     tqdm \
     torch \
     \
-    dynasor \
     euphonic \
     hiphive \
     matplotlib \
     phonopy \
-    seekpath
-
-# Install resINS for the INS tutorial notebook
-RUN pip3 install --no-cache-dir --break-system-packages git+https://github.com/pace-neutrons/resins.git
+    seekpath \
+    git+https://github.com/pace-neutrons/resins.git \
+    git+https://gitlab.com/materials-modeling/dynasor.git
 
 # Install GPUMD
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  # git checkout v4.8 && \
+  git checkout v5.5 && \
   git checkout da61b818e1552649fcf7d22aa9e6a50008c841ae && \
   cd src && \
-  make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
+  make CFLAGS="-std=c++14 -O3 -arch=sm_80 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
   cd ../.. && \
   rm -fr GPUMD
