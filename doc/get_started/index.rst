@@ -24,7 +24,8 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :maxdepth: 2
 
    generate_training_structures_and_training
-   tnep
+   tnep_polarization
+   tnep_susceptibility
    modifying_models
 
 .. _phonons_tutorial:
@@ -41,6 +42,8 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    thermal_conductivity_from_bte
    simulating_ins
    dielectric_function
+   predicting_ir_spectrum
+   predicting_raman_spectrum
 
 .. _nep_analysis_tutorial:
 

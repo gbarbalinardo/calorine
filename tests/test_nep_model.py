@@ -830,7 +830,7 @@ def test_augment_expand_descriptors_enable_5b():
 
 
 def test_augment_increase_l_max_4b_no_new_descriptors():
-    """Increasing l_max_4b when already enabled only updates the header — no new descriptor dims."""
+    """Increasing l_max_4b when already enabled only updates the header; no new descriptor dims."""
     base = _load_nep4()  # l_max_4b=2
     assert base.l_max_4b == 2
     old_n_desc = base.n_descriptor_radial + base.n_descriptor_angular

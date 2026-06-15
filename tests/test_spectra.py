@@ -1,0 +1,464 @@
+import os
+
+import numpy as np
+import pytest
+from pandas import DataFrame
+
+from calorine.gpumd import read_dipole, read_polarizability
+from calorine.tools import (apply_quantum_correction, get_ir_spectrum, get_raman_spectrum)
+
+cwd = os.path.dirname(os.path.abspath(__file__))
+dipole_file = os.path.join(cwd, 'example_files', 'dipole.out')
+polarizability_file = os.path.join(cwd, 'example_files', 'polarizability.out')
+
+_DT = 0.001          # 1 fs = 0.001 ps
+_VOL = 5e4           # Å³ (representative cell)
+_TEMP = 300          # K
+_N = 10000           # frames for synthetic data
+
+
+# ── Synthetic fixtures ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def sinusoidal_dipole():
+    """Isotropic 3-component dipole with a clear 5 THz peak (≈167 cm⁻¹)."""
+    t = np.arange(_N) * _DT
+    sig = np.sin(2 * np.pi * 5e-3 * t)  # 5 THz in THz·ps units
+    return DataFrame({'time': t, 'mu_x': sig, 'mu_y': sig, 'mu_z': sig})
+
+
+@pytest.fixture
+def sinusoidal_polarizability():
+    """Polarizability with a clear 3 THz peak (≈100 cm⁻¹) in the trace only."""
+    t = np.arange(_N) * _DT
+    signal = np.sin(2 * np.pi * 3e-3 * t)
+    pol = np.zeros((_N, 6))
+    pol[:, 0] = pol[:, 1] = pol[:, 2] = signal   # pure isotropic (gamma non-zero, beta=0)
+    return DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
+
+
+@pytest.fixture
+def anisotropic_polarizability():
+    """Polarizability with signal only in the off-diagonal (pure anisotropic)."""
+    t = np.arange(_N) * _DT
+    signal = np.sin(2 * np.pi * 4e-3 * t)
+    pol = np.zeros((_N, 6))
+    pol[:, 3] = signal   # only alpha_xy: traceless, so gamma=0
+    return DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
+
+
+# ── IO: read_dipole ───────────────────────────────────────────────────────────
+
+@pytest.fixture
+def dipole_df():
+    return read_dipole(dipole_file)
+
+
+def test_read_dipole_columns(dipole_df):
+    assert list(dipole_df.columns) == ['step', 'mu_x', 'mu_y', 'mu_z']
+
+
+def test_read_dipole_step_dtype(dipole_df):
+    assert dipole_df['step'].dtype in (np.int32, np.int64)
+
+
+def test_read_dipole_shape(dipole_df):
+    assert dipole_df.shape == (5, 4)
+
+
+def test_read_dipole_values(dipole_df):
+    assert np.isclose(dipole_df['mu_x'].iloc[0], -9.10887, rtol=0, atol=1e-5)
+    assert np.isclose(dipole_df['mu_z'].iloc[0], -4.08236, rtol=0, atol=1e-5)
+    assert dipole_df['step'].iloc[0] == 1
+
+
+def test_read_dipole_dtypes(dipole_df):
+    for col in ['mu_x', 'mu_y', 'mu_z']:
+        assert dipole_df[col].dtype == np.float64
+
+
+def test_read_dipole_file_not_found():
+    with pytest.raises(Exception):
+        read_dipole('nonexistent_dipole.out')
+
+
+# ── IO: read_polarizability ───────────────────────────────────────────────────
+
+@pytest.fixture
+def polarizability_df():
+    return read_polarizability(polarizability_file)
+
+
+def test_read_polarizability_columns(polarizability_df):
+    assert list(polarizability_df.columns) == ['step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+
+
+def test_read_polarizability_step_dtype(polarizability_df):
+    assert polarizability_df['step'].dtype in (np.int32, np.int64)
+
+
+def test_read_polarizability_shape(polarizability_df):
+    assert polarizability_df.shape == (5, 7)
+
+
+def test_read_polarizability_values(polarizability_df):
+    assert np.isclose(polarizability_df['xx'].iloc[0], 1.23456789e+01, rtol=1e-6)
+    assert np.isclose(polarizability_df['xy'].iloc[0], 2.34567890e-01, rtol=1e-6)
+    assert polarizability_df['step'].iloc[4] == 5
+
+
+def test_read_polarizability_dtypes(polarizability_df):
+    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
+        assert polarizability_df[col].dtype == np.float64
+
+
+def test_read_polarizability_file_not_found():
+    with pytest.raises(Exception):
+        read_polarizability('nonexistent_polarizability.out')
+
+
+def test_read_polarizability_scale():
+    """scale divides signal columns by the given factor; step is unaffected."""
+    df_raw = read_polarizability(polarizability_file)
+    df_scaled = read_polarizability(polarizability_file, scale=2.0)
+    assert df_scaled['step'].equals(df_raw['step'])
+    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
+        np.testing.assert_allclose(df_scaled[col].to_numpy(),
+                                   df_raw[col].to_numpy() / 2.0, rtol=1e-12)
+
+
+# ── get_ir_spectrum ───────────────────────────────────────────────────────────
+
+@pytest.fixture
+def ir_with_volume(sinusoidal_dipole):
+    return get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+
+
+@pytest.fixture
+def ir_no_volume(sinusoidal_dipole):
+    return get_ir_spectrum(sinusoidal_dipole, column='mu')
+
+
+def test_ir_with_volume_columns(ir_with_volume):
+    assert set(ir_with_volume.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'epsilon_imag', 'conductivity'
+    }
+
+
+def test_ir_no_volume_columns(ir_no_volume):
+    assert set(ir_no_volume.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'ir_intensity'
+    }
+    assert 'epsilon_imag' not in ir_no_volume.columns
+
+
+def test_ir_3d_columns(sinusoidal_dipole):
+    df = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    assert set(df.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'epsilon_imag', 'conductivity'
+    }
+
+
+def test_ir_all_finite(ir_with_volume):
+    assert ir_with_volume.notna().all().all()
+    assert np.isfinite(ir_with_volume.values).all()
+
+
+def test_ir_positive_peak(ir_with_volume):
+    assert ir_with_volume['epsilon_imag'].max() > 0
+
+
+def test_ir_wavenumber_increasing(ir_with_volume):
+    wn = ir_with_volume['wavenumber_invcm'].to_numpy()
+    assert (np.diff(wn) > 0).all()
+
+
+def test_ir_t_sigma_changes_result(sinusoidal_dipole):
+    df_base = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    df_win = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                             column='mu', t_sigma=1.0)
+    assert not np.allclose(df_base['epsilon_imag'].to_numpy(),
+                           df_win['epsilon_imag'].to_numpy())
+
+
+def test_ir_max_lag_reduces_points(ir_with_volume, sinusoidal_dipole):
+    df_short = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                               column='mu', max_lag=0.1)
+    assert len(df_short) < len(ir_with_volume)
+
+
+def test_ir_column_mu_vs_dP_differ(sinusoidal_dipole):
+    """column='mu' (derivative=False) and column='dP' (derivative=True) should differ."""
+    df_mu = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    dP_df = sinusoidal_dipole.rename(columns={'mu_x': 'dPx', 'mu_y': 'dPy', 'mu_z': 'dPz'})
+    df_dP = get_ir_spectrum(dP_df, volume=_VOL, temperature=_TEMP, column='dP')
+    assert not np.allclose(df_mu['epsilon_imag'].to_numpy(),
+                           df_dP['epsilon_imag'].to_numpy())
+
+
+def test_ir_requires_temperature_when_volume_given(sinusoidal_dipole):
+    with pytest.raises(ValueError, match='temperature'):
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, column='mu')
+
+
+def test_ir_unknown_column(sinusoidal_dipole):
+    with pytest.raises(ValueError, match='column'):
+        get_ir_spectrum(sinusoidal_dipole, column='bad')
+
+
+def test_ir_missing_time_no_dt(sinusoidal_dipole):
+    """Step-indexed signal without explicit dt should raise ValueError."""
+    step_df = sinusoidal_dipole.rename(columns={'time': 'step'})
+    with pytest.raises(ValueError, match='dt must be provided'):
+        get_ir_spectrum(step_df, column='mu')
+
+
+# ── get_raman_spectrum ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def raman_df(sinusoidal_polarizability):
+    return get_raman_spectrum(_DT, sinusoidal_polarizability)
+
+
+def test_raman_columns_default(raman_df):
+    assert set(raman_df.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'raman_isotropic', 'raman_anisotropic'
+    }
+
+
+def test_raman_all_finite(raman_df):
+    assert raman_df.notna().all().all()
+    assert np.isfinite(raman_df.values).all()
+
+
+def test_raman_positive_peak(raman_df):
+    assert raman_df['raman_isotropic'].max() > 0
+
+
+def test_raman_wavenumber_increasing(raman_df):
+    wn = raman_df['wavenumber_invcm'].to_numpy()
+    assert (np.diff(wn) > 0).all()
+
+
+def test_raman_isotropic_zero_for_traceless(anisotropic_polarizability):
+    """Pure off-diagonal (traceless) alpha should give near-zero isotropic spectrum."""
+    df = get_raman_spectrum(_DT, anisotropic_polarizability)
+    assert df['raman_isotropic'].max() < 1e-20
+
+
+def test_raman_anisotropic_zero_for_pure_isotropic(sinusoidal_polarizability):
+    """Pure trace (alpha = gamma*I) has beta = 0, so anisotropic spectrum should be zero."""
+    df = get_raman_spectrum(_DT, sinusoidal_polarizability)
+    assert df['raman_anisotropic'].max() < 1e-20
+
+
+def test_raman_polarized_column_added(sinusoidal_polarizability):
+    n_in = np.array([1.0, 0.0, 0.0])
+    n_out = np.array([1.0, 0.0, 0.0])
+    df = get_raman_spectrum(_DT, sinusoidal_polarizability,
+                            polarization_in=n_in, polarization_out=n_out)
+    assert 'raman_polarized' in df.columns
+    assert np.isfinite(df['raman_polarized'].to_numpy()).all()
+
+
+def test_raman_polarized_column_absent_without_vectors(raman_df):
+    assert 'raman_polarized' not in raman_df.columns
+
+
+def test_raman_t_sigma_changes_result(sinusoidal_polarizability):
+    df_base = get_raman_spectrum(_DT, sinusoidal_polarizability)
+    df_win = get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0)
+    assert not np.allclose(df_base['raman_isotropic'].to_numpy(),
+                           df_win['raman_isotropic'].to_numpy(), atol=0, rtol=1e-3)
+
+
+def test_raman_missing_columns():
+    """DataFrame missing required columns should raise ValueError."""
+    with pytest.raises(ValueError, match='missing columns'):
+        get_raman_spectrum(_DT, DataFrame({'xx': np.ones(100), 'yy': np.ones(100)}))
+
+
+def test_raman_invalid_polarization_shape(sinusoidal_polarizability):
+    with pytest.raises(ValueError):
+        get_raman_spectrum(_DT, sinusoidal_polarizability,
+                           polarization_in=np.array([1.0, 0.0]),
+                           polarization_out=np.array([1.0, 0.0, 0.0]))
+
+
+# ── apply_quantum_correction ──────────────────────────────────────────────────
+
+@pytest.fixture
+def raman_for_qc(sinusoidal_polarizability):
+    return get_raman_spectrum(_DT, sinusoidal_polarizability)
+
+
+def test_qc_adds_qm_column(raman_for_qc):
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic')
+    assert 'raman_isotropic_qm' in result.columns
+
+
+def test_qc_no_mutation(raman_for_qc):
+    cols_before = list(raman_for_qc.columns)
+    apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic')
+    assert list(raman_for_qc.columns) == cols_before
+
+
+def test_qc_first_order_increases_intensity(raman_for_qc):
+    """For T < ∞ the quantum correction factor ≥ 1, so positive intensities grow."""
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='first')
+    orig = raman_for_qc['raman_isotropic'].to_numpy()
+    corrected = result['raman_isotropic_qm'].to_numpy()
+    # Only check where the original intensity is positive (PSD can have tiny negative artefacts).
+    positive = orig > 0
+    assert (corrected[positive] >= orig[positive]).all()
+
+
+def test_qc_first_order_formula(raman_for_qc):
+    """Spot-check the first-order factor at a specific frequency."""
+    from ase.units import _k as kB, _hbar as hbar
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='first')
+    # Pick one interior frequency point.
+    idx = len(raman_for_qc) // 3
+    w = raman_for_qc['angular_frequency'].iloc[idx] * 1e12  # THz → rad/s
+    x = hbar * w / (kB * _TEMP)
+    expected_factor = x / (1.0 - np.exp(-x))
+    actual_factor = (result['raman_isotropic_qm'].iloc[idx]
+                     / raman_for_qc['raman_isotropic'].iloc[idx])
+    assert np.isclose(actual_factor, expected_factor, rtol=1e-10)
+
+
+def test_qc_orders_differ(raman_for_qc):
+    """The three correction orders should give different results."""
+    r1 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='first')
+    r2 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='overtone')
+    r3 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='combination')
+    # Use atol=0 so tiny spectral values are compared relatively, not swamped by default atol.
+    assert not np.allclose(r1['raman_isotropic_qm'].to_numpy(),
+                           r2['raman_isotropic_qm'].to_numpy(), atol=0, rtol=1e-3)
+    assert not np.allclose(r2['raman_isotropic_qm'].to_numpy(),
+                           r3['raman_isotropic_qm'].to_numpy(), atol=0, rtol=1e-3)
+
+
+def test_qc_invalid_order_raises(raman_for_qc):
+    with pytest.raises(ValueError, match='order'):
+        apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='bad')
+
+
+def test_qc_works_on_ir(sinusoidal_dipole):
+    df = get_ir_spectrum(sinusoidal_dipole, column='mu')
+    result = apply_quantum_correction(df, _TEMP, 'ir_intensity')
+    assert 'ir_intensity_qm' in result.columns
+    assert np.isfinite(result['ir_intensity_qm'].to_numpy()).all()
+
+
+def test_qc_raises_if_already_corrected(raman_for_qc):
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic')
+    with pytest.raises(ValueError, match='already exists'):
+        apply_quantum_correction(result, _TEMP, 'raman_isotropic')
+
+
+def test_qc_force_override(raman_for_qc):
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='first')
+    result2 = apply_quantum_correction(result, _TEMP, 'raman_isotropic', order='overtone',
+                                       force=True)
+    assert 'raman_isotropic_qm' in result2.columns
+    assert not np.array_equal(result['raman_isotropic_qm'].to_numpy(),
+                              result2['raman_isotropic_qm'].to_numpy())
+
+
+# ── Additional coverage ───────────────────────────────────────────────────────
+
+def test_raman_only_polarization_in_raises(sinusoidal_polarizability):
+    with pytest.raises(ValueError):
+        get_raman_spectrum(_DT, sinusoidal_polarizability,
+                           polarization_in=np.array([1.0, 0.0, 0.0]))
+
+
+def test_raman_only_polarization_out_raises(sinusoidal_polarizability):
+    with pytest.raises(ValueError):
+        get_raman_spectrum(_DT, sinusoidal_polarizability,
+                           polarization_out=np.array([1.0, 0.0, 0.0]))
+
+
+def test_raman_max_lag_reduces_points(raman_df, sinusoidal_polarizability):
+    df_short = get_raman_spectrum(_DT, sinusoidal_polarizability, max_lag=0.1)
+    assert len(df_short) < len(raman_df)
+
+
+def test_qc_works_on_epsilon_imag(sinusoidal_dipole):
+    df = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    result = apply_quantum_correction(df, _TEMP, 'epsilon_imag')
+    assert 'epsilon_imag_qm' in result.columns
+    assert np.isfinite(result['epsilon_imag_qm'].to_numpy()).all()
+
+
+def test_qc_overtone_formula(raman_for_qc):
+    from ase.units import _k as kB, _hbar as hbar
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='overtone')
+    idx = len(raman_for_qc) // 3
+    w = raman_for_qc['angular_frequency'].iloc[idx] * 1e12  # THz → rad/s
+    y = hbar * w / (2 * kB * _TEMP)
+    base = y / (1.0 - np.exp(-y))
+    expected = base ** 2 * (2.0 - np.exp(-y))
+    actual = (result['raman_isotropic_qm'].iloc[idx]
+              / raman_for_qc['raman_isotropic'].iloc[idx])
+    assert np.isclose(actual, expected, rtol=1e-10)
+
+
+def test_qc_combination_formula(raman_for_qc):
+    from ase.units import _k as kB, _hbar as hbar
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic',
+                                      order='combination')
+    idx = len(raman_for_qc) // 3
+    w = raman_for_qc['angular_frequency'].iloc[idx] * 1e12  # THz → rad/s
+    y = hbar * w / (2 * kB * _TEMP)
+    expected = (y / (1.0 - np.exp(-y))) ** 2
+    actual = (result['raman_isotropic_qm'].iloc[idx]
+              / raman_for_qc['raman_isotropic'].iloc[idx])
+    assert np.isclose(actual, expected, rtol=1e-10)
+
+
+def test_ir_3d_derivative_true():
+    t = np.arange(_N) * _DT
+    sig = np.sin(2 * np.pi * 5e-3 * t)
+    dP_df = DataFrame({'time': t, 'dPx': sig, 'dPy': sig, 'dPz': sig})
+    df = get_ir_spectrum(dP_df, volume=_VOL, temperature=_TEMP, column='dP')
+    assert set(df.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'epsilon_imag', 'conductivity'
+    }
+    assert np.isfinite(df.values).all()
+
+
+def test_ir_polarized_isotropic_matches_average(sinusoidal_dipole):
+    """Identical signal in all directions: any polarization gives the isotropic result."""
+    df_iso = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    df_pol = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                             column='mu', polarization=np.array([1.0, 0.0, 0.0]))
+    np.testing.assert_allclose(df_iso['epsilon_imag'].to_numpy(),
+                               df_pol['epsilon_imag'].to_numpy(), rtol=1e-10)
+
+
+def test_ir_polarized_anisotropic_selects_component():
+    """Polarization along x selects the x component; y gives near-zero for an x-only signal."""
+    t = np.arange(_N) * _DT
+    sig_x = np.sin(2 * np.pi * 5e-3 * t)
+    signal_df = DataFrame({'time': t, 'mu_x': sig_x, 'mu_y': np.zeros(_N), 'mu_z': np.zeros(_N)})
+    df_x = get_ir_spectrum(signal_df, volume=_VOL, temperature=_TEMP,
+                           column='mu', polarization=np.array([1.0, 0.0, 0.0]))
+    df_y = get_ir_spectrum(signal_df, volume=_VOL, temperature=_TEMP,
+                           column='mu', polarization=np.array([0.0, 1.0, 0.0]))
+    assert df_x['epsilon_imag'].max() > df_y['epsilon_imag'].max() * 100
+
+
+def test_ir_polarized_same_columns(sinusoidal_dipole):
+    df = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                         column='mu', polarization=np.array([1.0, 0.0, 0.0]))
+    assert set(df.columns) == {
+        'angular_frequency', 'wavenumber_invcm', 'epsilon_imag', 'conductivity'
+    }
+
+
+def test_ir_polarized_invalid_shape(sinusoidal_dipole):
+    with pytest.raises(ValueError, match='shape'):
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                        column='mu', polarization=np.array([1.0, 0.0]))

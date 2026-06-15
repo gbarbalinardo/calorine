@@ -1,8 +1,8 @@
 import os
 
 import numpy as np
-import pandas as pd
 import pytest
+from pandas import DataFrame
 
 from calorine.gpumd import read_dpdt
 from calorine.tools import get_dielectric_function
@@ -87,9 +87,8 @@ def test_hilbert_odd_length():
 
 def test_apply_kramers_kronig_zero_input():
     """apply_kramers_kronig: zero epsilon_imag should produce zero epsilon_real."""
-    import pandas as pd
     omega = np.linspace(0, 5, 200)
-    df = pd.DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
     result = apply_kramers_kronig(df)
     assert 'epsilon_real' in result.columns
     assert np.allclose(result['epsilon_real'], 0.0, rtol=0.0, atol=1e-10)
@@ -114,7 +113,7 @@ def test_vectorized_recovers_lorentzian(lorentzian_grid):
 def test_apply_kramers_kronig_recovers_lorentzian(lorentzian_grid):
     """apply_kramers_kronig should recover Re[chi] from Im[chi] for a Lorentzian."""
     omega, chi_real_exact, chi_imag = lorentzian_grid
-    df = pd.DataFrame({'angular_frequency': omega, 'epsilon_imag': chi_imag})
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': chi_imag})
     result = apply_kramers_kronig(df)
     mask = (omega > 0.5) & (np.abs(omega - 2.0) > 0.3) & (omega < 9.0)
     assert np.allclose(result['epsilon_real'].to_numpy()[mask], chi_real_exact[mask],
@@ -124,7 +123,7 @@ def test_apply_kramers_kronig_recovers_lorentzian(lorentzian_grid):
 def test_apply_kramers_kronig_fft_method(lorentzian_grid):
     """apply_kramers_kronig with method='fft' should add epsilon_real."""
     omega, _, chi_imag = lorentzian_grid
-    df = pd.DataFrame({'angular_frequency': omega, 'epsilon_imag': chi_imag})
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': chi_imag})
     result = apply_kramers_kronig(df, method='fft')
     assert 'epsilon_real' in result.columns
     assert result['epsilon_real'].dtype == np.float64
@@ -133,7 +132,7 @@ def test_apply_kramers_kronig_fft_method(lorentzian_grid):
 def test_apply_kramers_kronig_invalid_method():
     """apply_kramers_kronig should raise ValueError for an unknown method."""
     omega = np.linspace(0, 5, 100)
-    df = pd.DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
     with pytest.raises(ValueError, match="method must be 'fft' or 'vectorized'"):
         apply_kramers_kronig(df, method='bad')
 
@@ -141,7 +140,7 @@ def test_apply_kramers_kronig_invalid_method():
 def test_apply_kramers_kronig_no_mutation():
     """apply_kramers_kronig should not mutate the input DataFrame."""
     omega = np.linspace(0, 5, 200)
-    df = pd.DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
     cols_before = list(df.columns)
     apply_kramers_kronig(df)
     assert list(df.columns) == cols_before
@@ -161,14 +160,19 @@ def test_read_dpdt_file_not_found():
         read_dpdt('nonexistent_file.txt')
 
 
-# ── get_dielectric_function ───────────────────────────────────────────────────
+# ── get_dielectric_function ─────────────────────────────────────────────────────
 
 _VOLUME = 531196.7   # Å³ (representative BaTiO3 supercell)
 _TEMPERATURE = 450   # K
 
-
 _VOIGT_LABELS = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']
 _EXPECTED_COLUMNS = (
+    ['angular_frequency', 'wavenumber_invcm']
+    + [f'epsilon_imag_{lbl}' for lbl in _VOIGT_LABELS]
+    + [f'conductivity_{lbl}' for lbl in _VOIGT_LABELS]
+    + [f'epsilon_real_{lbl}' for lbl in _VOIGT_LABELS]
+)
+_EXPECTED_COLUMNS_IMAG_ONLY = (
     ['angular_frequency', 'wavenumber_invcm']
     + [f'epsilon_imag_{lbl}' for lbl in _VOIGT_LABELS]
     + [f'conductivity_{lbl}' for lbl in _VOIGT_LABELS]
@@ -179,9 +183,7 @@ _EXPECTED_COLUMNS = (
 def dielectric_df():
     """Dielectric tensor computed from the example dpdt.out fixture."""
     raw = read_dpdt(dpdt_file)
-    dt = raw['time'].diff().dropna().iloc[0]
-    return get_dielectric_function(dt, raw[['dPx', 'dPy', 'dPz']].to_numpy(),
-                                   _VOLUME, _TEMPERATURE)
+    return get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP')
 
 
 def test_get_dielectric_function_columns(dielectric_df):
@@ -195,8 +197,8 @@ def test_get_dielectric_function_all_finite(dielectric_df):
     assert np.isfinite(dielectric_df.values).all()
 
 
-def test_get_dielectric_function_positive_peak(dielectric_df):
-    """The dominant diagonal peak of epsilon_imag and conductivity should be positive."""
+def test_get_dielectric_function_diagonal_positive_peak(dielectric_df):
+    """The dominant diagonal epsilon_imag and conductivity peaks should be positive."""
     for lbl in ['xx', 'yy', 'zz']:
         assert dielectric_df[f'epsilon_imag_{lbl}'].max() > 0
         assert dielectric_df[f'conductivity_{lbl}'].max() > 0
@@ -208,20 +210,79 @@ def test_get_dielectric_function_wavenumber_increasing(dielectric_df):
     assert (np.diff(wn) > 0).all()
 
 
-def test_get_dielectric_function_t_sigma(dielectric_df):
+def test_get_dielectric_function_t_sigma_changes_result(dielectric_df):
     """Applying a Gaussian window (t_sigma) should change the spectrum."""
     raw = read_dpdt(dpdt_file)
-    dt = raw['time'].diff().dropna().iloc[0]
-    df_windowed = get_dielectric_function(dt, raw[['dPx', 'dPy', 'dPz']].to_numpy(),
-                                          _VOLUME, _TEMPERATURE, t_sigma=1.0)
+    df_windowed = get_dielectric_function(raw, _VOLUME, _TEMPERATURE,
+                                          column='dP', t_sigma=1e-12)
     assert not np.allclose(df_windowed['epsilon_imag_zz'].to_numpy(),
                            dielectric_df['epsilon_imag_zz'].to_numpy())
 
 
-def test_get_dielectric_function_n_max(dielectric_df):
-    """Specifying n_max should reduce the number of output frequency points."""
+def test_get_dielectric_function_max_lag_reduces_points(dielectric_df):
+    """Specifying max_lag should reduce the number of output frequency points."""
     raw = read_dpdt(dpdt_file)
-    dt = raw['time'].diff().dropna().iloc[0]
-    df_short = get_dielectric_function(dt, raw[['dPx', 'dPy', 'dPz']].to_numpy(),
-                                       _VOLUME, _TEMPERATURE, n_max=20)
+    df_short = get_dielectric_function(raw, _VOLUME, _TEMPERATURE,
+                                       column='dP', max_lag=0.1)
     assert len(df_short) < len(dielectric_df)
+
+
+def test_get_dielectric_function_column_P():
+    """column='P' should also produce valid output with real and imaginary parts."""
+    raw = read_dpdt(dpdt_file)
+    df = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='P')
+    assert list(df.columns) == _EXPECTED_COLUMNS
+    assert np.isfinite(df.values).all()
+    for lbl in ['xx', 'yy', 'zz']:
+        assert df[f'epsilon_imag_{lbl}'].max() > 0
+
+
+def test_get_dielectric_function_missing_columns():
+    """Signal missing required columns should raise ValueError."""
+    from pandas import DataFrame as DF
+    with pytest.raises(ValueError, match='missing columns'):
+        get_dielectric_function(DF({'time': [0.02, 0.04], 'dPx': [0.0, 1.0]}),
+                                _VOLUME, _TEMPERATURE, column='dP')
+
+
+def test_get_dielectric_function_unknown_column():
+    """Unknown column value should raise ValueError."""
+    raw = read_dpdt(dpdt_file)
+    with pytest.raises(ValueError, match='column'):
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='bad')
+
+
+def test_get_dielectric_function_missing_time_no_dt():
+    """Step-indexed signal without explicit dt should raise ValueError."""
+    from pandas import DataFrame as DF
+    step_df = DF({'dPx': np.zeros(10), 'dPy': np.zeros(10), 'dPz': np.zeros(10)})
+    with pytest.raises(ValueError, match='dt must be provided'):
+        get_dielectric_function(step_df, _VOLUME, _TEMPERATURE, column='dP')
+
+
+def test_get_dielectric_function_return_real_part_false():
+    """return_real_part=False should omit epsilon_real_* columns."""
+    raw = read_dpdt(dpdt_file)
+    df = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, return_real_part=False)
+    assert list(df.columns) == _EXPECTED_COLUMNS_IMAG_ONLY
+    assert not any(c.startswith('epsilon_real') for c in df.columns)
+
+
+def test_get_dielectric_function_kk_method_fft():
+    """kk_method='fft' should produce finite epsilon_real_* columns."""
+    raw = read_dpdt(dpdt_file)
+    df = get_dielectric_function(raw, _VOLUME, _TEMPERATURE,
+                                 return_real_part=True, kk_method='fft')
+    for lbl in _VOIGT_LABELS:
+        assert f'epsilon_real_{lbl}' in df.columns
+        assert np.isfinite(df[f'epsilon_real_{lbl}'].to_numpy()).all()
+
+
+def test_apply_kramers_kronig_tensor():
+    """apply_kramers_kronig should add 6 epsilon_real_* columns for a tensor DataFrame."""
+    raw = read_dpdt(dpdt_file)
+    df_imag = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, return_real_part=False)
+    result = apply_kramers_kronig(df_imag)
+    for lbl in _VOIGT_LABELS:
+        assert f'epsilon_real_{lbl}' in result.columns
+        assert np.isfinite(result[f'epsilon_real_{lbl}'].to_numpy()).all()
