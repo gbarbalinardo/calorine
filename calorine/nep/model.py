@@ -675,7 +675,7 @@ class Model:
 
         Returns a new :class:`Model` with the requested species added. New ANN
         sub-networks and descriptor weight pairs are initialised by drawing
-        ``mu`` uniformly from [-1, 1] (matching GPUMD's fresh-model
+        ``mu`` uniformly from [-1, 1] (matching the GPUMD fresh-model
         initialisation), with ``sigma = sigma_new`` in the restart.
         Charge-specific parameters (``w1_charge``) are kept at ``mu = 0`` to
         preserve stability, also matching GPUMD.
@@ -699,7 +699,7 @@ class Model:
             ``radial_cutoff``.
         sigma_new
             SNES sigma assigned to all newly created parameters. Defaults to
-            ``0.1``, matching GPUMD's ``sigma0`` default.
+            ``0.1``, matching the GPUMD ``sigma0`` default.
         sigma_factor
             Controls sigma for *existing* parameters:
             ``sigma = max(sigma_floor, sigma_factor * |mu|)``.

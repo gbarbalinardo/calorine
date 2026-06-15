@@ -8,11 +8,12 @@ Kramers-Kronig relation:
     {\omega'^2 - \omega^2} \, d\omega'
 
 Two private implementations are provided for validation purposes.
-The public entry point is :func:`apply_kramers_kronig`, which uses the O(n log n) FFT variant.
+The public entry point is :func:`apply_kramers_kronig`, which defaults to the O(n²) vectorized
+variant for accuracy; pass ``method='fft'`` for the O(n log n) approximation.
 """
 
 import numpy as np
-import pandas as pd
+from pandas import DataFrame
 
 
 def _hilbert(x):
@@ -41,12 +42,12 @@ def _kramers_kronig_vectorized(omega: np.ndarray, chi_imag: np.ndarray) -> np.nd
 
     Returns
     -------
-    numpy.ndarray
+    np.ndarray
         Real part of the susceptibility at each point in :attr:`omega`.
 
     Notes
     -----
-    Complexity: O(n^2) time, O(n^2) memory.
+    Complexity: O(n²) time, O(n²) memory.
     Accuracy: exact trapezoid rule over the supplied angular frequency grid.
     """
     omega = np.asarray(omega, dtype=float)
@@ -76,7 +77,7 @@ def _kramers_kronig_fft(omega: np.ndarray, chi_imag: np.ndarray) -> np.ndarray:
 
     Returns
     -------
-    numpy.ndarray
+    np.ndarray
         Real part of the susceptibility at each point in :attr:`omega`.
 
     Notes
@@ -91,7 +92,7 @@ def _kramers_kronig_fft(omega: np.ndarray, chi_imag: np.ndarray) -> np.ndarray:
     return -_hilbert(chi_full).imag[len(omega):]
 
 
-def apply_kramers_kronig(df: pd.DataFrame, method: str = 'vectorized') -> pd.DataFrame:
+def apply_kramers_kronig(df: DataFrame, method: str = 'vectorized') -> DataFrame:
     r""" Apply the Kramers-Kronig relation to add the real part of the dielectric function.
 
     Takes the output of :func:`~calorine.tools.get_dielectric_function`, computes
@@ -104,7 +105,8 @@ def apply_kramers_kronig(df: pd.DataFrame, method: str = 'vectorized') -> pd.Dat
     Parameters
     ----------
     df
-        DataFrame as returned by :func:`~calorine.tools.get_dielectric_function`;
+        DataFrame as returned by :func:`~calorine.tools.get_dielectric_function` or
+        :func:`~calorine.tools.get_ir_spectrum`;
         must contain ``angular_frequency`` and at least one column whose name starts
         with ``epsilon_imag``.
     method
@@ -116,7 +118,7 @@ def apply_kramers_kronig(df: pd.DataFrame, method: str = 'vectorized') -> pd.Dat
 
     Returns
     -------
-    pandas.DataFrame
+    DataFrame
         Input DataFrame with additional ``epsilon_real*`` columns.
     """
     if method not in ('fft', 'vectorized'):
