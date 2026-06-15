@@ -17,7 +17,9 @@ RUN \
     python3-pip \
     python3-dev \
     python3.12-venv \
-    zip && \
+    wget \
+    zip \
+    unzip && \
   rm -rf /var/lib/apt/lists/*
 
 # Setup venv - avoid using numpy and scipy from system python
@@ -53,13 +55,13 @@ RUN pip3 install --no-cache-dir --break-system-packages --timeout 1000 \
     tqdm \
     torch \
     \
-    dynasor \
     euphonic \
     hiphive \
     matplotlib \
     phonopy \
     seekpath \
-    git+https://github.com/pace-neutrons/resins.git
+    git+https://github.com/pace-neutrons/resins.git \
+    git+https://gitlab.com/materials-modeling/dynasor.git
 
 # Install GPUMD
 RUN \
@@ -67,7 +69,7 @@ RUN \
   cd GPUMD && \
   git checkout master && \
   cd src && \
-  make CFLAGS="-std=c++14 -O3 -arch=sm_72 -DDEBUG" -j4 && \
+  make CFLAGS="-std=c++14 -O3 -arch=sm_80 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
   cd ../.. && \
   rm -fr GPUMD

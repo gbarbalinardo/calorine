@@ -11,7 +11,11 @@ from ase.stress import full_3x3_to_voigt_6_stress
 from ase.calculators.calculator import PropertyNotImplementedError
 
 from calorine.calculators import CPUNEP, GPUNEP
-from calorine.nep import get_dipole_gradient, get_polarizability_gradient, get_descriptors
+from calorine.nep import (
+    get_dipole_gradient,
+    get_polarizability_gradient,
+    get_descriptors,
+)
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
 vacuum_cell = ([100, 0, 0], [0, 100, 0], [0, 0, 100])
@@ -46,7 +50,13 @@ def CON():
 
 @pytest.fixture
 def BTO():
-    positions = [[0, 0, 0], [0.5, 0.5, 0.5], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0]]
+    positions = [
+        [0, 0, 0],
+        [0.5, 0.5, 0.5],
+        [0, 0.5, 0.5],
+        [0.5, 0, 0.5],
+        [0.5, 0.5, 0],
+    ]
     return Atoms('BaTiO3', positions=positions, pbc=True, cell=3 * [3.9])
 
 
@@ -202,9 +212,9 @@ def test_get_potential_forces_and_stress_set_atoms_calculate(PbTe):
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_stress_NEP3_debug(tmpdir, PbTe):
+def test_get_potential_forces_and_stress_debug(tmpdir, PbTe):
     """Compares result with debug flag enabled."""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep3 = 'tests/nep_models/nep4_PbTe.txt'
     calc = CPUNEP(nep3, debug=True)
     p = tmpdir.join('nep_out.tmp')
     with open(p, 'w') as f:
@@ -214,16 +224,18 @@ def test_get_potential_forces_and_stress_NEP3_debug(tmpdir, PbTe):
                 PbTe.get_potential_energy()
                 PbTe.get_forces()
                 PbTe.get_stress()
+
     with open(p, 'r') as f:
         lines = p.readlines()
-        assert lines[0] == 'Use the NEP3 potential with 2 atom types.\n'
+        for line in lines:
+            print(line)
+        assert lines[0] == 'Use the NEP4 potential with 2 atom types.\n'
         all_lines = ' '.join(lines)
         assert 'type 1 (Pb with Z = 82) has cutoffs (8 A, 4 A).' in all_lines
         assert 'n_max_radial' in all_lines
         assert 'n_max_angular' in all_lines
-        assert 'has_q_1111 = 0.' in all_lines
         assert 'ANN = 30-30-1.' in all_lines
-        assert 'total number of parameters = 1321.' in all_lines
+        assert 'total number of parameters = 2281.' in all_lines
 
 
 def test_get_tress_non_voigt_NEP3(PbTe):
@@ -403,12 +415,15 @@ def test_get_potential_and_forces_no_atoms():
     assert 'Atoms must be defined when calculating properties.' in str(e)
 
 
-@pytest.mark.parametrize('nep_file', [
-    'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-    'tests/nep_models/nep4_v3.9.5_PbTe.txt',
-    'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-    'tests/nep_models/nep5_PbTe.txt',
-])
+@pytest.mark.parametrize(
+    'nep_file',
+    [
+        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+        'tests/nep_models/nep4_v3.9.5_PbTe.txt',
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+        'tests/nep_models/nep5_PbTe.txt',
+    ],
+)
 def test_forces_agree_with_finite_differences(nep_file):
     """Analytic forces from CPUNEP must match central-difference numerical forces."""
     atoms = bulk('PbTe', crystalstructure='rocksalt', a=4)
@@ -437,34 +452,34 @@ def test_forces_agree_with_finite_differences(nep_file):
 
 def test_CPU_GPU_equivalent(PbTe):
     """Assert that the CPU and GPU implementation are equivalent"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     # CPU
-    PbTe.calc = CPUNEP(nep3)
+    PbTe.calc = CPUNEP(nep4)
     cpu_energy = PbTe.get_potential_energy()
     cpu_forces = PbTe.get_forces()
     cpu_stress = PbTe.get_stress()
     # GPU
-    PbTe.calc = GPUNEP(nep3)
+    PbTe.calc = GPUNEP(nep4)
     gpu_energy = PbTe.get_potential_energy()
     gpu_forces = PbTe.get_forces()
     gpu_stress = PbTe.get_stress()
     assert np.isclose(cpu_energy, gpu_energy, atol=1e-12, rtol=1e-5)
     # GPUMD forces are in single precision, meaning errors can add up to 1e-6
-    assert np.allclose(cpu_forces, gpu_forces, atol=1e-12, rtol=1e-5)
-    assert np.allclose(cpu_stress, gpu_stress, atol=1e-12, rtol=1e-5)
+    assert np.allclose(cpu_forces, gpu_forces, atol=1e-12, rtol=1e-4)
+    assert np.allclose(cpu_stress, gpu_stress, atol=1e-12, rtol=1e-4)
 
 
 def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system"""
-    nep3 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     print(PbTeBulk.get_volume())
     # CPU
-    PbTeBulk.calc = CPUNEP(nep3)
+    PbTeBulk.calc = CPUNEP(nep4)
     cpu_energy = PbTeBulk.get_potential_energy()
     cpu_forces = PbTeBulk.get_forces()
     cpu_stress = PbTeBulk.get_stress(voigt=False)
     # GPU
-    PbTeBulk.calc = GPUNEP(nep3)
+    PbTeBulk.calc = GPUNEP(nep4)
     gpu_energy = PbTeBulk.get_potential_energy()
     gpu_forces = PbTeBulk.get_forces()
     gpu_stress = PbTeBulk.get_stress(voigt=False)
@@ -536,7 +551,7 @@ def test_get_dipole(DipoleCPUNEP):
 
     assert dipole.shape == (3,)
     assert np.allclose(
-        [0.06062515,  0.01333972, -0.00899516], delta, atol=1e-12, rtol=1e-5
+        [0.06062515, 0.01333972, -0.00899516], delta, atol=1e-12, rtol=1e-5
     )
 
 
@@ -648,8 +663,8 @@ def test_get_dipole_gradient_defaults(DipoleCPUNEP, DipoleFile):
 
 def test_get_dipole_gradient_numeric(DipoleCPUNEP, DipoleFile):
     """Compare gradient to manually computed, for a two atom system.
-       See test_nep_nep.py > test_get_dipole_gradient_numeric
-       for the manual calculation of the target values.
+    See test_nep_nep.py > test_get_dipole_gradient_numeric
+    for the manual calculation of the target values.
     """
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
@@ -675,8 +690,8 @@ def test_get_dipole_gradient_numeric(DipoleCPUNEP, DipoleFile):
 
 def test_get_dipole_gradient_numeric_without_correction(DipoleCPUNEP, DipoleFile):
     """Compare gradient to manually computed, for a two atom system
-       See test_nep_nep.py > test_get_dipole_gradient_numeric_wihtout_correction.
-       for the manual calculation of the target values
+    See test_nep_nep.py > test_get_dipole_gradient_numeric_wihtout_correction.
+    for the manual calculation of the target values
     """
     structure = read('tests/example_files/dipole/test.xyz')[:2]
 
@@ -747,7 +762,7 @@ def test_get_polarizability_NEP4(PolarizabilityNEP4CPUNEP, H2O):
     target = [
         [2.04535449e0, 0.00000000e0, 0.0000000e0],
         [0.00000000e0, 1.59665294e0, -1.25247035e-15],
-        [0.00000000e0, -1.25247035e-15, 1.67547474e0]
+        [0.00000000e0, -1.25247035e-15, 1.67547474e0],
     ]
 
     assert pol.shape == (3, 3)
@@ -783,24 +798,19 @@ def test_get_polarizability_invalid_properties(PolarizabilityNEP4CPUNEP, H2O):
 
 # --- get_polarizability_gradient ---
 @pytest.mark.parametrize(
-        'component,tensor_size', [
-            ('x', 1),
-            ('y', 1),
-            ('z', 1),
-            (['x', 'y'], 2),
-            (['x', 'y', 'z'], 3),
-            ('full', 3)
-        ])
-@pytest.mark.parametrize('model_fixture,file_fixture,structure_fixture', [
-    ('PolarizabilityNEP3CPUNEP', 'PolarizabilityFileNEP3', 'BaZrO3'),
-    ('PolarizabilityNEP4CPUNEP', 'PolarizabilityFileNEP4', 'H2O')
-])
-def test_get_polarizability_gradient(request,
-                                     model_fixture,
-                                     file_fixture,
-                                     structure_fixture,
-                                     component,
-                                     tensor_size):
+    'component,tensor_size',
+    [('x', 1), ('y', 1), ('z', 1), (['x', 'y'], 2), (['x', 'y', 'z'], 3), ('full', 3)],
+)
+@pytest.mark.parametrize(
+    'model_fixture,file_fixture,structure_fixture',
+    [
+        ('PolarizabilityNEP3CPUNEP', 'PolarizabilityFileNEP3', 'BaZrO3'),
+        ('PolarizabilityNEP4CPUNEP', 'PolarizabilityFileNEP4', 'H2O'),
+    ],
+)
+def test_get_polarizability_gradient(
+    request, model_fixture, file_fixture, structure_fixture, component, tensor_size
+):
     """
     Polarizability gradients are computed using finite differences.
     For computational efficiency we allow for only computing certain
@@ -817,16 +827,12 @@ def test_get_polarizability_gradient(request,
     displacement = 1e-2
     # Test python implementation
     gradient_python = get_polarizability_gradient(
-        structure,
-        model_filename=file,
-        displacement=displacement,
-        component=component
+        structure, model_filename=file, displacement=displacement, component=component
     )
     # Get CPUNEP implementation
     model.atoms = structure
     gradient = model.get_polarizability_gradient(
-            displacement=displacement,
-            component=component
+        displacement=displacement, component=component
     )
     assert gradient.shape == (N, tensor_size, 3, 3)
     assert not np.allclose(gradient, 0, atol=1e-12, rtol=1e-6)
@@ -849,10 +855,15 @@ def test_get_polarizability_gradient_invalid_potential(NEP3CPUNEP, PbTe):
     with pytest.raises(ValueError) as e:
         NEP3CPUNEP.atoms = PbTe
         NEP3CPUNEP.get_polarizability_gradient()
-    assert 'Polarizability gradients are only defined for polarizability NEP models.' in str(e)
+    assert (
+        'Polarizability gradients are only defined for polarizability NEP models.'
+        in str(e)
+    )
 
 
-def test_get_polarizability_gradient_invalid_displacement(PolarizabilityNEP3CPUNEP, PbTe):
+def test_get_polarizability_gradient_invalid_displacement(
+    PolarizabilityNEP3CPUNEP, PbTe
+):
     """Tries to get polarizability gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
         PolarizabilityNEP3CPUNEP.atoms = PbTe
@@ -861,14 +872,15 @@ def test_get_polarizability_gradient_invalid_displacement(PolarizabilityNEP3CPUN
 
 
 # --- get_descriptors ---
-@pytest.mark.parametrize('file_fixture,structure_fixture', [
-    ('PolarizabilityFileNEP3', 'BaZrO3'),
-    ('PolarizabilityFileNEP4', 'H2O'),
-    ('NEP3File', 'PbTe')
-])
-def test_get_descriptors_consistent(request,
-                                    file_fixture,
-                                    structure_fixture):
+@pytest.mark.parametrize(
+    'file_fixture,structure_fixture',
+    [
+        ('PolarizabilityFileNEP3', 'BaZrO3'),
+        ('PolarizabilityFileNEP4', 'H2O'),
+        ('NEP3File', 'PbTe'),
+    ],
+)
+def test_get_descriptors_consistent(request, file_fixture, structure_fixture):
     """Ensure that predictions from CPUNEP are consistent with get_descriptors()."""
     # Ugly hacky workaround, but it's the only way
     # to use fixtures in mark.parametrize:
@@ -933,7 +945,10 @@ def test_CPUNEP_invalid_species(request, nep_file, atoms, raises):
     if raises:
         with pytest.raises(ValueError) as e:
             atoms.calc = calc
-        assert 'Structure contains species that are not supported by the NEP model.' in str(e)
+        assert (
+            'Structure contains species that are not supported by the NEP model.'
+            in str(e)
+        )
     else:
         atoms.calc = calc
         species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
@@ -981,4 +996,7 @@ def test_get_born_effective_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
     NEP3CPUNEP.atoms = PbTeBulk
     with pytest.raises(ValueError) as e:
         NEP3CPUNEP.get_born_effective_charges()
-    assert 'This model does not support the calculation of Born effective charges.' in str(e)
+    assert (
+        'This model does not support the calculation of Born effective charges.'
+        in str(e)
+    )

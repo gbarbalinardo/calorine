@@ -45,6 +45,7 @@ test = [
     "flake8",
     "pytest",
     "xdoctest",
+    "nbmake"
 ]
 documentation = [
     "pydata-sphinx-theme",

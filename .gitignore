@@ -18,7 +18,6 @@ benchmark/logs*
 phono3py_workdir
 tutorials/dpdt*.txt
 tutorials/nep.*
-tutorials/nep*.in
 tutorials/water-ir*
 tutorials/tnep-tutorial/
 tutorials/barium-zirconate-*
