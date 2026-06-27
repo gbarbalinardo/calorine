@@ -40,7 +40,7 @@ def relax_structure(structure: Atoms,
         If True relax the cell shape but keep the volume constant.
     kwargs
         Keyword arguments to be handed over to the minimizer; possible arguments can be found
-        in the `ASE documentation <https://wiki.fysik.dtu.dk/ase/ase/optimize.html>`_
+        in the `ASE documentation <https://docs.ase-lib.org/ase/optimize.html>`_
     scalar_pressure
         External pressure in GPa.
     """

@@ -116,10 +116,6 @@ necessary), the output, and if possible an example. This code uses [NumPy Style
 Python Docstrings](http://sphinxcontrib-
 napoleon.readthedocs.io/en/latest/example_numpy.html).
 
-When in doubt ask the main developers. Also [the coding conventions from
-ASE](https://wiki.fysik.dtu.dk/ase/development/Python_codingstandard.html)
-provide useful guidelines.
-
 Good job, you are still reading! [Will you make it to the
 end?](https://xkcd.com/169/)
 
