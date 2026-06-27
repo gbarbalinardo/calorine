@@ -45,7 +45,7 @@ html_favicon = '_static/logo.ico'
 html_static_path = ['_static']
 htmlhelp_basename = 'calorinedoc'
 intersphinx_mapping = {
-    'ase':     ('https://wiki.fysik.dtu.dk/ase', None),
+    'ase':     ('https://docs.ase-lib.org/', None),
     'numpy':   ('https://numpy.org/doc/stable/', None),
     'h5py':    ('http://docs.h5py.org/en/latest/', None),
     'scipy':   ('https://scipy.github.io/devdocs/', None),

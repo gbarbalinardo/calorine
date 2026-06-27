@@ -25,7 +25,7 @@ When using :program:`calorine` in your research, including packages that you bui
 :program:`calorine` is based on Python3 and invokes functionality from the Python libraries listed below.
 To support the development of free-and-open-source-software, please make sure to give proper credit to these packages when citing :program:`calorine` as well.
 
-* `ase <https://wiki.fysik.dtu.dk/ase>`_
+* `ase <https://docs.ase-lib.org/>`_
 * `Matplotlib <https://matplotlib.org/>`_
 * `NumPy <https://www.numpy.org/>`_
 * `pandas <https://pandas.pydata.org/>`_
