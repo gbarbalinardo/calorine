@@ -15,6 +15,7 @@ from calorine.nep import (
     get_dipole_gradient,
     get_polarizability_gradient,
     get_descriptors,
+    read_model,
 )
 
 # Use same volume as in PbTe_2atom.in, C_2atom.in etc.
@@ -545,6 +546,42 @@ def test_CPUNEP_GPUNEP_equivalent_qnep(atom_index, displacement, BTO):
     conf.calc = GPUNEP('tests/nep_models/qnep_BTO.txt')
     energy_gpu = conf.get_potential_energy()
     assert np.isclose(energy_gpu, energy_cpu)
+
+
+@pytest.mark.parametrize('charge_mode', [1, 2])
+def test_qnep_write_read_roundtrip_predictions_agree(charge_mode, BTO, tmp_path):
+    """CPUNEP and GPUNEP predictions on a Model round-tripped through
+    read_model()/write() must match the original nep.txt file, for both
+    charge_mode 1 and 2 -- guards against write() losing the charge1/charge2
+    header distinction and GPUMD silently selecting the wrong Ewald-summation
+    algorithm."""
+    orig_fname = f'tests/nep_models/nep_cm{charge_mode}.txt'
+    potential = read_model(orig_fname)
+    assert potential.charge_mode == charge_mode
+
+    new_fname = str(tmp_path / 'nep.txt')
+    potential.write(new_fname)
+
+    atoms = BTO
+    atoms.calc = CPUNEP(orig_fname)
+    e_cpu_orig = atoms.get_potential_energy()
+    f_cpu_orig = atoms.get_forces()
+
+    atoms.calc = CPUNEP(new_fname)
+    e_cpu_new = atoms.get_potential_energy()
+    f_cpu_new = atoms.get_forces()
+
+    assert np.isclose(e_cpu_orig, e_cpu_new)
+    np.testing.assert_allclose(f_cpu_orig, f_cpu_new)
+
+    atoms.calc = GPUNEP(orig_fname)
+    e_gpu_orig = atoms.get_potential_energy()
+
+    atoms.calc = GPUNEP(new_fname)
+    e_gpu_new = atoms.get_potential_energy()
+
+    assert np.isclose(e_gpu_orig, e_gpu_new)
+    assert np.isclose(e_cpu_orig, e_gpu_orig)
 
 
 def test_cpunep_readwrite_dict(NEP3CPUNEP):

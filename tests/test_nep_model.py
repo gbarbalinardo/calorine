@@ -78,6 +78,7 @@ def test_read_model_charge(charge_mode):
     potential = read_model(f'tests/nep_models/nep_cm{charge_mode}.txt')
     model_type = 'potential_with_charges' if charge_mode > 0 else 'potential'
     assert potential.model_type == model_type
+    assert potential.charge_mode == charge_mode
     assert potential.radial_cutoff == 8
     assert potential.angular_cutoff == 4
     assert potential.max_neighbors_radial == 256
@@ -403,6 +404,22 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
             print(new_lines[0])
             for l1, l2 in zip(original_lines, new_lines):
                 assert l1 == l2
+
+
+@pytest.mark.parametrize('charge_mode', [1, 2])
+def test_write_charge_model_header_roundtrip(tmp_path, charge_mode):
+    """The nep.txt header for a qNEP model must retain its charge_mode (1 or 2)
+    through a read_model() -> write() roundtrip."""
+    nep_file = f'tests/nep_models/nep_cm{charge_mode}.txt'
+    potential = read_model(nep_file)
+
+    new_nep = tmp_path / 'nep.txt'
+    potential.write(new_nep)
+    with open(nep_file) as f:
+        original_header = f.readline()
+    with open(new_nep) as f:
+        new_header = f.readline()
+    assert new_header.split() == original_header.split()
 
 
 @pytest.mark.parametrize(
@@ -943,6 +960,7 @@ def test_augment_add_charge_head():
     aug = m.augment(charge_head=True)
 
     assert aug.model_type == 'potential_with_charges'
+    assert aug.charge_mode == 1
     assert aug.sqrt_epsilon_infinity == 1.0
     for s in m.types:
         # w1 is now 1D (energy head)
@@ -1020,6 +1038,7 @@ def test_augment_charge_head_write_read_roundtrip(tmp_path):
 
     m2 = read_model(nep_out, restart_file=restart_out)
     assert m2.model_type == 'potential_with_charges'
+    assert m2.charge_mode == 1
     assert m2.n_ann_parameters == aug.n_ann_parameters
     assert m2.sqrt_epsilon_infinity == 1.0
     for s in aug.types:
@@ -1029,6 +1048,28 @@ def test_augment_charge_head_write_read_roundtrip(tmp_path):
         np.testing.assert_array_equal(
             m2.ann_parameters[s]['w1_charge'], aug.ann_parameters[s]['w1_charge']
         )
+
+
+@pytest.mark.parametrize('charge_mode', [1, 2])
+def test_augment_charge_head_charge_mode(tmp_path, charge_mode):
+    """augment(charge_head=True, charge_mode=...) records and roundtrips charge_mode."""
+    m = _load_nep4()
+    aug = m.augment(charge_head=True, charge_mode=charge_mode)
+    assert aug.charge_mode == charge_mode
+
+    nep_out = str(tmp_path / 'aug_charge.txt')
+    aug.write(nep_out)
+    m2 = read_model(nep_out)
+    assert m2.charge_mode == charge_mode
+    with open(nep_out) as f:
+        assert f.readline().startswith(f'nep{aug.version}_charge{charge_mode} ')
+
+
+def test_augment_charge_head_invalid_charge_mode_raises():
+    """augment(charge_head=True, charge_mode=...) rejects modes other than 1 or 2."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='charge_mode'):
+        m.augment(charge_head=True, charge_mode=3)
 
 
 def test_augment_restart_sigma_adaptive():
@@ -1749,6 +1790,7 @@ def test_prune_charge_head():
     pruned = charge.prune(charge_head=True)
 
     assert pruned.model_type == 'potential'
+    assert pruned.charge_mode == 0
     assert pruned.sqrt_epsilon_infinity is None
     for s in m.types:
         assert pruned.ann_parameters[s]['w1'].ndim == 2
@@ -1771,6 +1813,7 @@ def test_prune_charge_head_write_read_roundtrip(tmp_path):
     from calorine.nep import read_model as _rm
     m2 = _rm(nep_out, restart_file=restart_out)
     assert m2.model_type == 'potential'
+    assert m2.charge_mode == 0
     assert m2.n_parameters == pruned.n_parameters
     assert m2.n_ann_parameters == pruned.n_ann_parameters
     for s in pruned.types:
