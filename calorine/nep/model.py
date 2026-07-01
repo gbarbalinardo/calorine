@@ -1,4 +1,5 @@
 import copy
+import re
 from dataclasses import dataclass
 from itertools import product
 
@@ -54,6 +55,20 @@ def _get_model_type(first_row: list[str]) -> str:
     return 'potential'
 
 
+def _get_charge_mode(model_type_token: str) -> int:
+    """Parses the charge_mode (0, 1, or 2) from the first token of a ``nep.txt``
+    header line, e.g. ``nep4_charge1``, ``nep4_zbl_charge2``. Returns 0 for
+    non-charge models.
+
+    Parameters
+    ----------
+    model_type_token
+        First token of the first row of a NEP file (``flds[0]``).
+    """
+    match = re.search(r'charge(\d+)', model_type_token)
+    return int(match.group(1)) if match else 0
+
+
 def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     """Parses a ``nep.txt`` file, and returns a dict describing the header
     and an unformatted list of all model parameters.
@@ -99,6 +114,7 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
             data['version'] = version
             data['types'] = flds[2:]
             data['model_type'] = _get_model_type(flds)
+            data['charge_mode'] = _get_charge_mode(flds[0])
         else:
             raise ValueError(f'Unknown field: {flds[0]}')
     return data, parameters
@@ -393,6 +409,11 @@ class Model:
         :math:`(n_\mathrm{max}^\mathrm{A}+1) \times (n_\mathrm{basis}^\mathrm{A}+1)`.
     sqrt_epsilon_infinity : Optional[float]
         Square root of epsilon infinity $\epsilon_\infty$ (only for NEP models with charges).
+    charge_mode : int
+        Charge algorithm variant for ``potential_with_charges`` models; 0 for
+        non-charge-aware models. 1 corresponds to a qNEP model including both real- and
+        reciprocal-space contributions. 2 corresponds to a qNEP model, including the
+        reciprocal-space contribution only.
     restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
@@ -429,6 +450,7 @@ class Model:
     radial_descriptor_weights: DescriptorWeights
     angular_descriptor_weights: DescriptorWeights
     sqrt_epsilon_infinity: float = None
+    charge_mode: int = 0
     restart_parameters: RestartParameters = None
 
     zbl: tuple[float, float] = None
@@ -839,6 +861,8 @@ class Model:
             version_name = f'nep{self.version}'
             if self.zbl is not None:
                 version_name += '_zbl'
+            if self.model_type == 'potential_with_charges':
+                version_name += f'_charge{self.charge_mode}'
             elif self.model_type != 'potential':
                 version_name += f'_{self.model_type}'
             f.write(f'{version_name} {len(self.types)} {" ".join(self.types)}\n')
@@ -1048,6 +1072,7 @@ class Model:
                 has_q_233: bool = None,
                 has_q_134: bool = None,
                 charge_head: bool = False,
+                charge_mode: int = 1,
                 sigma_new: float = 0.01,
                 sigma_factor: float = 0.1,
                 sigma_floor: float = 1e-6) -> 'Model':
@@ -1083,6 +1108,11 @@ class Model:
         charge_head
             If ``True``, promote a ``potential`` model to ``potential_with_charges`` by
             adding a charge output head (w1_charge per species and sqrt_epsilon_infinity).
+        charge_mode
+            Charge algorithm variant to record for the new charge head; must be 1 or 2.
+            1 corresponds to a qNEP model, including both real- and reciprocal-space
+            contributions. 2 corresponds to a qNEP model, including the reciprocal-space
+            contribution only. Only meaningful when ``charge_head=True``.
         sigma_new
             SNES sigma assigned to all newly created parameters.
         sigma_factor
@@ -1139,6 +1169,8 @@ class Model:
                 f'charge_head=True requires model_type="potential"; '
                 f'got "{self.model_type}".'
             )
+        if charge_head and charge_mode not in (1, 2):
+            raise ValueError(f'charge_mode must be 1 or 2; got {charge_mode}.')
         if self.restart_parameters is None:
             raise ValueError(
                 'restart_parameters must be loaded before calling augment(). '
@@ -1250,6 +1282,7 @@ class Model:
         # Step 4: Add charge output head
         if charge_head:
             new.model_type = 'potential_with_charges'
+            new.charge_mode = charge_mode
             new.sqrt_epsilon_infinity = 1.0
             for s in keys:
                 cur_w1 = new.ann_parameters[s]['w1']  # (1, new_n_neuron)
@@ -1468,6 +1501,7 @@ class Model:
         # Step 4: Charge head removal
         if charge_head:
             new.model_type = 'potential'
+            new.charge_mode = 0
             new.sqrt_epsilon_infinity = None
             for s in keys:
                 w1 = new.ann_parameters[s]['w1']        # 1D (n_neuron,)
