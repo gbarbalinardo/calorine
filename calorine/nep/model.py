@@ -1637,10 +1637,18 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                 'modify the header in the nep.txt file to enable parsing '
                 f'`nep{data["version"]}_polarizability`.\n'
             )
-    assert data['n_parameters'] == len(parameters), (
-        'Parsing of parameters inconsistent; please submit a bug report\n'
-        f'{data["n_parameters"]} != {len(parameters)}'
-    )
+    if len(parameters) < data['n_parameters']:
+        raise ValueError(
+            'Invalid model file; expected '
+            f'{data["n_parameters"]} parameter values, found {len(parameters)} '
+            '-- file may be truncated'
+        )
+    elif len(parameters) > data['n_parameters']:
+        raise ValueError(
+            'Invalid model file; expected '
+            f'{data["n_parameters"]} parameter values, found {len(parameters)} '
+            '-- file may contain extra or corrupted data'
+        )
     data['n_ann_parameters'] = n_ann_parameters
 
     # split up parameters into the ANN weights, descriptor weights, and scaling parameters
