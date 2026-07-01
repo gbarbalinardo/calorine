@@ -1,4 +1,5 @@
 import tempfile
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -723,6 +724,36 @@ def test_read_invalid_keyword(tmp_path):
     with pytest.raises(ValueError) as e:
         read_model(p)
     assert 'Unknown field: unknown' in str(e)
+
+
+def test_read_truncated_potential(tmp_path):
+    """Should fail, raising a ValueError, if the file has a valid header
+    but is missing all of the parameter lines that should follow it."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep4 1 C',
+        'cutoff 7 4 358 71',
+        'n_max 12 8',
+        'basis_size 16 12',
+        'l_max 4 2 1',
+        'ANN 100 0',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'expected 7306 parameter values, found 0 -- file may be truncated' in str(e)
+
+
+def test_read_too_many_parameters(tmp_path):
+    """Should fail, raising a ValueError, if the file has more parameter
+    lines than expected from its header."""
+    p = tmp_path / 'nep.txt'
+    text = Path('tests/nep_models/nep4_PbTe.txt').read_text()
+    p.write_text(text + '1.0\n')
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'file may contain extra or corrupted data' in str(e)
 
 
 def test_potential_read_and_write_old_polarizability_model():
