@@ -450,6 +450,45 @@ def test_forces_agree_with_finite_differences(nep_file):
     np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-4, rtol=0)
 
 
+@pytest.mark.parametrize(
+    'nep_file',
+    [
+        'tests/nep_models/nep_cm1.txt',
+        'tests/nep_models/nep_cm2.txt',
+    ],
+)
+def test_qnep_forces_agree_with_finite_differences(BTO, nep_file):
+    """Analytic forces from CPUNEP must match central-difference numerical forces for
+    qNEP (charge_mode 1/2) models, including the charge-response contribution to the
+    force. An atom is displaced first, following the pattern used in
+    `test_forces_agree_with_finite_differences` above. `delta` is kept small since the
+    BTO fixture's small cell size relative to these toy models' cutoffs gives forces
+    with much larger magnitude (tens of eV/Angstrom) than in that PbTe test, which would
+    otherwise make the finite-difference truncation error exceed `atol`."""
+    atoms = BTO
+    atoms.positions[0] += [0.03, 0.02, 0.01]
+    atoms.calc = CPUNEP(nep_file)
+    forces_analytic = atoms.get_forces()
+
+    delta = 5e-5
+    forces_numerical = np.zeros_like(forces_analytic)
+    original_positions = atoms.positions.copy()
+    for i in range(len(atoms)):
+        for j in range(3):
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] += delta
+            E_fwd = atoms.get_potential_energy()
+
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] -= delta
+            E_bwd = atoms.get_potential_energy()
+
+            forces_numerical[i, j] = -(E_fwd - E_bwd) / (2 * delta)
+
+    atoms.set_positions(original_positions)
+    np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-4, rtol=0)
+
+
 def test_CPU_GPU_equivalent(PbTe):
     """Assert that the CPU and GPU implementation are equivalent"""
     nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
