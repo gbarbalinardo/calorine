@@ -125,6 +125,22 @@ def test_read_nepfile_atomic_v():
     assert settings['atomic_v'] == 1
 
 
+def test_read_nepfile_charge_mode_without_flip_charge(tmpdir):
+    """Reads a nep.in file with a bare charge_mode line"""
+    p = tmpdir.join('nep.in')
+    p.write('charge_mode 1\n')
+    settings = read_nepfile(str(p))
+    assert settings['charge_mode'] == [1]
+
+
+def test_read_nepfile_charge_mode_with_flip_charge(tmpdir):
+    """Reads a nep.in file with the extended charge_mode <mode> <flip_charge> syntax"""
+    p = tmpdir.join('nep.in')
+    p.write('charge_mode 1 1\n')
+    settings = read_nepfile(str(p))
+    assert settings['charge_mode'] == [1, 1]
+
+
 # --- read_loss ---
 def test_read_loss():
     """Reads a loss.out file"""
@@ -994,3 +1010,34 @@ def test_write_nepfile_string_value(tmp_path):
     write_nepfile(params, str(tmp_path))
     result = read_nepfile(str(tmp_path / 'nep.in'))
     assert result['save_potential'] == '5000 0 0'
+
+
+def test_read_write_nepfile_int_vs_float_list_formatting(tmp_path):
+    """n_max/l_max/basis_size/charge_mode round-trip as ints; cutoff/type_weight as floats."""
+    p = tmp_path / 'nep.in'
+    p.write_text(
+        'n_max  8 6\n'
+        'l_max  4\n'
+        'basis_size  8 8\n'
+        'charge_mode  1 1\n'
+        'cutoff  8 4\n'
+        'type_weight  1.5 2.5\n'
+    )
+    settings = read_nepfile(str(p))
+    assert settings['n_max'] == [8, 6]
+    assert settings['l_max'] == [4]
+    assert settings['basis_size'] == [8, 8]
+    assert settings['charge_mode'] == [1, 1]
+    assert settings['cutoff'] == [8.0, 4.0]
+    assert settings['type_weight'] == [1.5, 2.5]
+
+    out_dir = tmp_path / 'roundtrip'
+    out_dir.mkdir()
+    write_nepfile(settings, str(out_dir))
+    text = (out_dir / 'nep.in').read_text()
+    assert 'n_max  8 6\n' in text
+    assert 'l_max  4\n' in text
+    assert 'basis_size  8 8\n' in text
+    assert 'charge_mode  1 1\n' in text
+    assert 'cutoff  8.0 4.0\n' in text
+    assert 'type_weight  1.5 2.5\n' in text

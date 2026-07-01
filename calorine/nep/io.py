@@ -139,7 +139,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
         input file name
     """
     int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
-                'mode', 'model_type', 'charge_mode']
+                'mode', 'model_type']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
                   'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl']
     settings = {}
@@ -156,7 +156,9 @@ def read_nepfile(filename: str) -> dict[str, Any]:
             settings[key] = int(val)
         elif key in float_vals:
             settings[key] = float(val)
-        elif key in ['cutoff', 'n_max', 'l_max', 'basis_size', 'type_weight']:
+        elif key in ['n_max', 'l_max', 'basis_size', 'charge_mode']:
+            settings[key] = [int(v) for v in val.split()]
+        elif key in ['cutoff', 'type_weight']:
             settings[key] = [float(v) for v in val.split()]
         elif key == 'type':
             types = val.split()
@@ -188,7 +190,7 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     # set up which files to parse, what dimensions to expect etc
     # depending on the type of model that is parsed
     if model_type == 0:
-        charge_mode = int(nep_info.get('charge_mode', 0))
+        charge_mode = nep_info.get('charge_mode', [0])[0]
         if charge_mode not in [0, 1, 2]:
             raise ValueError(f'Unknown charge_mode: {charge_mode}')
         # files to parse: (sname, size, mandatory, includes_target, per_atom)
