@@ -6,6 +6,7 @@ Reference
    :maxdepth: 2
 
    calculators
+   configuration
    gpumd
    nep
    tools
