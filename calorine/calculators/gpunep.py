@@ -146,7 +146,7 @@ class GPUNEP(FileIOCalculator):
                 os.path.abspath(self.model_filename), self._directory)
 
         # Override the profile in ~/.config/ase/config.ini.
-        # See https://docs.ase-lib.org//ase/calculators/calculators.html#calculator-configuration
+        # See https://docs.ase-lib.org/ase/calculators/calculators.html#calculator-configuration
         profile = GPUMDShellProfile(command, gpu_identifier_index)
         FileIOCalculator.__init__(self,
                                   directory=self._directory,

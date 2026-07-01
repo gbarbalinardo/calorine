@@ -661,12 +661,48 @@ def test_read_invalid_nep_version(tmp_path):
     rows.append('1.0')
     text = '\n'.join(rows)
     p.write_text(text)
-    with pytest.raises(AssertionError) as e:
+    with pytest.raises(ValueError) as e:
         read_model(p)
     assert (
         'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
         in str(e)
     )
+
+
+def test_read_missing_version_line(tmp_path):
+    """Should fail, raising a ValueError, if the leading `nep*` line is missing."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; version line is missing' in str(e)
+
+
+@pytest.mark.parametrize('bad_value', ['inf', 'nan'])
+def test_read_non_finite_cutoff(tmp_path, bad_value):
+    """Should fail, raising a ValueError, for a non-finite cutoff value."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3 2 C H',
+        f'cutoff {bad_value} 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; cutoff values must be finite' in str(e)
 
 
 def test_read_restart_invalid_nep_version(tmp_path):
@@ -695,7 +731,7 @@ def test_potential_read_and_write_old_polarizability_model():
     which doesn't have model type in header.
     """
     fname = './tests/nep_models/nep3_v3.8_BaZrO3_polarizability.txt'
-    with pytest.raises(AssertionError) as e:
+    with pytest.raises(ValueError) as e:
         read_model(fname)
     assert '`nep3_polarizability`' in str(e)
 

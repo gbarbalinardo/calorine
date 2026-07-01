@@ -24,7 +24,8 @@ def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
-            assert len(flds) != 0, f'Empty line number {k}'
+            if len(flds) == 0:
+                raise IOError(f'Empty line number {k}')
             if len(flds) == 2:
                 mu.append(float(flds[0]))
                 sigma.append(float(flds[1]))
@@ -71,7 +72,8 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
-            assert len(flds) != 0, f'Empty line number {k}'
+            if len(flds) == 0:
+                raise IOError(f'Empty line number {k}')
             if k == 0 and 'zbl' in flds[0]:
                 base_line += 1
                 nheader += 1
@@ -116,7 +118,8 @@ def _sort_descriptor_parameters(parameters: list[float],
     # split up descriptor by chemical species and radial/angular
     n_types = len(types)
     n = len(parameters) / (n_types * n_types)
-    assert n.is_integer(), 'number of descriptor groups must be an integer'
+    if not n.is_integer():
+        raise ValueError('Invalid model file; number of descriptor groups must be an integer')
     n = int(n)
 
     m = (n_max_radial + 1) * (n_basis_radial + 1)
@@ -1515,18 +1518,23 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data, parameters = _get_nep_contents(filename)
 
     # sanity checks
-    for fld in ['cutoff', 'basis_size', 'n_max', 'l_max', 'ANN']:
-        assert fld in data, f'Invalid model file; {fld} line is missing'
-    assert data['version'] in [
-        3,
-        4,
-        5,
-    ], 'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
+    for fld in ['version', 'types', 'model_type', 'cutoff', 'basis_size', 'n_max', 'l_max', 'ANN']:
+        if fld not in data:
+            raise ValueError(f'Invalid model file; {fld} line is missing')
+    if data['version'] not in [3, 4, 5]:
+        raise ValueError('Invalid model file; only NEP versions 3, 4 and 5 are currently supported')
 
     # split up cutoff tuple
     N_types = len(data['types'])
     # Either global cutoffs + max neighbirs, or typewise cutoffs + max_neighbors
-    assert len(data['cutoff']) in [4, 2*N_types+2]
+    if len(data['cutoff']) not in [4, 2*N_types+2]:
+        raise ValueError(
+            'Invalid model file; cutoff line must have 4 entries (global cutoffs) or '
+            f'{2*N_types+2} entries (typewise cutoffs for {N_types} types), '
+            f'got {len(data["cutoff"])}'
+        )
+    if not all(np.isfinite(data['cutoff'])):
+        raise ValueError('Invalid model file; cutoff values must be finite')
     data['max_neighbors_radial'] = int(data['cutoff'][-2])
     data['max_neighbors_angular'] = int(data['cutoff'][-1])
     if len(data['cutoff']) == 2*N_types+2:
@@ -1539,20 +1547,30 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     del data['cutoff']
 
     # split up basis_size tuple
-    assert len(data['basis_size']) == 2
+    if len(data['basis_size']) != 2:
+        raise ValueError(
+            f'Invalid model file; basis_size line must have 2 entries, '
+            f'got {len(data["basis_size"])}'
+        )
     data['n_basis_radial'] = data['basis_size'][0]
     data['n_basis_angular'] = data['basis_size'][1]
     del data['basis_size']
 
     # split up n_max tuple
-    assert len(data['n_max']) == 2
+    if len(data['n_max']) != 2:
+        raise ValueError(
+            f'Invalid model file; n_max line must have 2 entries, got {len(data["n_max"])}'
+        )
     data['n_max_radial'] = data['n_max'][0]
     data['n_max_angular'] = data['n_max'][1]
     del data['n_max']
 
     # split up nl_max tuple
     len_l = len(data['l_max'])
-    assert len_l in [1, 2, 3, 4, 5, 6, 7]
+    if len_l not in [1, 2, 3, 4, 5, 6, 7]:
+        raise ValueError(
+            f'Invalid model file; l_max line must have between 1 and 7 entries, got {len_l}'
+        )
     data['l_max_3b'] = data['l_max'][0]
     data['l_max_4b'] = data['l_max'][1] if len_l > 1 else 0
     data['l_max_5b'] = data['l_max'][2] if len_l > 2 else 0
@@ -1611,13 +1629,14 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     is_polarizability_model = data['model_type'] == 'polarizability'
     if data['n_parameters'] + n_ann_parameters == len(parameters):
         data['n_parameters'] += n_ann_parameters
-        assert is_polarizability_model, (
-            'Model is not labelled as a polarizability model, but the number of '
-            'parameters matches a polarizability model.\n'
-            'If this is a polarizability model trained with GPUMD <=v3.8, please '
-            'modify the header in the nep.txt file to enable parsing '
-            f'`nep{data["version"]}_polarizability`.\n'
-        )
+        if not is_polarizability_model:
+            raise ValueError(
+                'Model is not labelled as a polarizability model, but the number of '
+                'parameters matches a polarizability model.\n'
+                'If this is a polarizability model trained with GPUMD <=v3.8, please '
+                'modify the header in the nep.txt file to enable parsing '
+                f'`nep{data["version"]}_polarizability`.\n'
+            )
     assert data['n_parameters'] == len(parameters), (
         'Parsing of parameters inconsistent; please submit a bug report\n'
         f'{data["n_parameters"]} != {len(parameters)}'
