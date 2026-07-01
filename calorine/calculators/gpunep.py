@@ -12,6 +12,7 @@ from ase.io import read as ase_read
 from ase.units import GPa
 
 from calorine.nep.model import _get_nep_contents
+from ..env import calorine_getenv
 from ..gpumd import write_xyz
 
 
@@ -23,7 +24,8 @@ class GPUMDShellProfile(OldShellProfile):
     ----------
     command : str
         Command to run GPUMD with.
-        Default: ``gpumd``
+        Default: ``gpumd``, or the value of the ``CALORINE_GPUMD_COMMAND``
+        environment variable if set.
     gpu_identifier_index : int, None
         Index that identifies the GPU that GPUNEP should be run with.
         Typically, NVIDIA GPUs are enumerated with integer indices.
@@ -66,7 +68,8 @@ class GPUNEP(FileIOCalculator):
         Atoms to attach to this calculator.
     command : str
         Command to run GPUMD with.
-        Default: ``gpumd``
+        Default: ``gpumd``, or the value of the ``CALORINE_GPUMD_COMMAND``
+        environment variable if set.
     gpu_identifier_index : int
         Index that identifies the GPU that GPUNEP should be run with.
         Typically, NVIDIA GPUs are enumerated with integer indices.
@@ -84,6 +87,9 @@ class GPUNEP(FileIOCalculator):
     >>> atoms.get_potential_energy()
     """
 
+    # Shadows the `command` property inherited from FileIOCalculator, which
+    # otherwise routes `self.command = ...` through `self.profile` before
+    # `self.profile` has been set up (see __init__ below).
     command = 'gpumd'
     base_implemented_properties = ['energy', 'forces', 'stress']
     discard_results_on_any_change = True
@@ -104,9 +110,11 @@ class GPUNEP(FileIOCalculator):
                  directory: str = None,
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
-                 command: str = command,
+                 command: str = None,
                  gpu_identifier_index: Union[int, None] = 0
                  ):
+        if command is None:
+            command = calorine_getenv('GPUMD_COMMAND')
         if not os.path.exists(model_filename):
             raise FileNotFoundError(f'{model_filename} does not exist.')
         self.model_filename = str(model_filename)

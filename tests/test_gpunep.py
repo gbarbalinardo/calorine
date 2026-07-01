@@ -8,6 +8,7 @@ from ase.build import bulk
 from ase.calculators.calculator import CalculationFailed, PropertyNotImplementedError
 
 from calorine.calculators import GPUNEP, CPUNEP
+from calorine.env import calorine_getenv
 
 nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
 nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
@@ -113,7 +114,7 @@ def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
     assert isinstance(calc, GPUNEP)
-    assert calc.command == 'gpumd > /dev/null'
+    assert calc.command == calorine_getenv('GPUMD_COMMAND') + ' > /dev/null'
     assert calc.model_filename == fname
     assert calc._use_temporary_directory
     assert set(tuple(calc.supported_species)) == species
@@ -146,6 +147,20 @@ def test_init_with_custom_settings(fname, directory, label, command):
         assert calc.command == command + ' > stdout'
     assert calc.model_filename == fname
     assert not calc._use_temporary_directory
+
+
+def test_init_with_command_from_environment_variable(monkeypatch):
+    """Test that GPUNEP falls back to CALORINE_GPUMD_COMMAND when set."""
+    monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
+    calc = GPUNEP(nep4_fname)
+    assert calc.command == 'custom_gpumd > /dev/null'
+
+
+def test_init_with_explicit_command_overrides_environment_variable(monkeypatch):
+    """Test that an explicit command argument wins over CALORINE_GPUMD_COMMAND."""
+    monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
+    calc = GPUNEP(nep4_fname, command='other_gpumd')
+    assert calc.command == 'other_gpumd > /dev/null'
 
 
 def test_init_with_nonexistent_model():
