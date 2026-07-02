@@ -688,6 +688,54 @@ class Model:
         to_remove = [s for s in self.types if s not in species]
         return self.remove_species(to_remove, sigma_factor=sigma_factor, sigma_floor=sigma_floor)
 
+    def reorder(self, order: list[str]) -> 'Model':
+        """Reorder the species in the model.
+
+        Returns a new :class:`Model` with species permuted according to
+        ``order``. This is useful for aligning the species order of two
+        models that must share the same order when used jointly by GPUMD,
+        e.g. a NEP potential and a TNEP dipole/polarizability model
+        referenced together via two ``potential`` lines in ``run.in`` and
+        ``dump_dipole`` or ``dump_polarizability``.
+
+        The source model is not modified. Since ``ann_parameters``,
+        ``radial_descriptor_weights``, ``angular_descriptor_weights``, and
+        ``restart_parameters`` are keyed by species name (or species-pair)
+        rather than position, reordering only requires updating ``types``
+        and, if typewise cutoffs are in use, the positional
+        ``radial_cutoff`` and ``angular_cutoff`` lists.
+
+        Parameters
+        ----------
+        order
+            New species order. Must be a permutation of ``self.types``.
+
+        Returns
+        -------
+        Model
+            New model with species reordered.
+
+        Raises
+        ------
+        ValueError
+            If ``order`` is not a permutation of the current species.
+        """
+        if sorted(order) != sorted(self.types):
+            raise ValueError(
+                f'order must be a permutation of the current species {self.types}, '
+                f'got {list(order)}'
+            )
+
+        new = copy.deepcopy(self)
+        new.types = tuple(order)
+
+        if isinstance(self.radial_cutoff, list):
+            indices = [self.types.index(t) for t in order]
+            new.radial_cutoff = [self.radial_cutoff[i] for i in indices]
+            new.angular_cutoff = [self.angular_cutoff[i] for i in indices]
+
+        return new
+
     def add_species(self,
                     species: list[str],
                     radial_cutoff: float | list[float] = None,
