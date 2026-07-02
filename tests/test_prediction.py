@@ -1,0 +1,246 @@
+import numpy as np
+import pytest
+from ase import Atoms
+from ase.build import bulk
+from ase.io import read
+
+from calorine.calculators import CPUNEP
+from calorine.env import calorine_getenv
+from calorine.nep import read_model
+from calorine.nep.nep import get_dipole, get_polarizability
+from calorine.tools import batch_predict_properties
+
+# Absolute-difference tolerances for comparing batch_predict_properties
+# (fp32, GPU) against CPUNEP (fp64, CPU) -- the only source of disagreement.
+# Values are ~2-6x the empirically observed max |diff| across several
+# structures/seeds (see MR description); rtol=0 is used throughout so the
+# bound doesn't grow with the magnitude of the compared quantity.
+ATOL_ENERGY = 2e-4
+ATOL_FORCES = 1e-4
+ATOL_STRESS = 1e-6
+ATOL_BEC = 5e-5
+ATOL_DIPOLE = 2e-4
+ATOL_POLARIZABILITY = 1e-5
+ATOL_CHARGES_CM1 = 3e-3
+ATOL_CHARGES_CM2 = 3e-2
+
+
+@pytest.fixture
+def nep4_PbTe():
+    return 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+
+
+@pytest.fixture
+def nep_cm1():
+    return 'tests/nep_models/nep_cm1.txt'
+
+
+@pytest.fixture
+def nep_cm2():
+    return 'tests/nep_models/nep_cm2.txt'
+
+
+@pytest.fixture
+def nep4_dipole():
+    return 'tests/nep_models/nep4_dipole_water.txt'
+
+
+@pytest.fixture
+def nep4_pol():
+    return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
+
+
+@pytest.fixture
+def PbTe_structures():
+    a1 = bulk('PbTe', 'rocksalt', a=6.5) * (2, 2, 2)
+    a1.rattle(0.2, seed=1)
+    a2 = bulk('PbTe', 'rocksalt', a=6.6) * (2, 2, 2)
+    a2.rattle(0.05, seed=2)
+    return [a1, a2]
+
+
+@pytest.fixture
+def qnep_structure():
+    return read('tests/example_files/qnep/test.xyz', index=0)
+
+
+def test_potential_model_matches_cpunep(nep4_PbTe, PbTe_structures):
+    """Energy, forces and stress from a potential model should agree with
+    per-structure CPUNEP evaluation."""
+    results = batch_predict_properties(PbTe_structures, nep4_PbTe)
+    for structure, result in zip(PbTe_structures, results):
+        reference = structure.copy()
+        reference.calc = CPUNEP(nep4_PbTe)
+        assert np.allclose(
+            result.get_potential_energy(), reference.get_potential_energy(),
+            rtol=0, atol=ATOL_ENERGY,
+        )
+        assert np.allclose(
+            result.get_forces(), reference.get_forces(), rtol=0, atol=ATOL_FORCES
+        )
+        assert np.allclose(
+            result.get_stress(), reference.get_stress(), rtol=0, atol=ATOL_STRESS
+        )
+
+
+def test_qnep_charge_mode1_matches_cpunep(nep_cm1, qnep_structure):
+    """Charges and Born effective charges from a charge_mode=1 qNEP model should
+    agree with per-structure CPUNEP evaluation. This also exercises the dummy
+    BEC array workaround (see io.read_structures's BEC NaN handling) and the
+    now-fixed Model.charge_mode attribute."""
+    result = batch_predict_properties([qnep_structure], nep_cm1)[0]
+    reference = qnep_structure.copy()
+    reference.calc = CPUNEP(nep_cm1)
+    reference.get_forces()
+    assert np.allclose(
+        result.get_potential_energy(), reference.get_potential_energy(),
+        rtol=0, atol=ATOL_ENERGY,
+    )
+    assert np.allclose(
+        result.calc.results['charges'], reference.calc.results['charges'],
+        rtol=0, atol=ATOL_CHARGES_CM1,
+    )
+    assert np.allclose(
+        result.calc.results['born_effective_charges'],
+        reference.calc.results['born_effective_charges'],
+        rtol=0, atol=ATOL_BEC,
+    )
+
+
+def test_qnep_charge_mode2_matches_cpunep(nep_cm2, qnep_structure):
+    """Same as above, but for a charge_mode=2 qNEP model, verifying that
+    Model.charge_mode correctly distinguishes between the two variants."""
+    result = batch_predict_properties([qnep_structure], nep_cm2)[0]
+    reference = qnep_structure.copy()
+    reference.calc = CPUNEP(nep_cm2)
+    reference.get_forces()
+    assert np.allclose(
+        result.get_potential_energy(), reference.get_potential_energy(),
+        rtol=0, atol=ATOL_ENERGY,
+    )
+    # charges show a larger CPU/GPU discrepancy for charge_mode=2 specifically
+    assert np.allclose(
+        result.calc.results['charges'], reference.calc.results['charges'],
+        rtol=0, atol=ATOL_CHARGES_CM2,
+    )
+    assert np.allclose(
+        result.calc.results['born_effective_charges'],
+        reference.calc.results['born_effective_charges'],
+        rtol=0, atol=ATOL_BEC,
+    )
+
+
+def test_dipole_model_matches_cpunep(nep4_dipole):
+    structure = read('tests/example_files/dipole/test.xyz')
+    result = batch_predict_properties([structure], nep4_dipole)[0]
+    reference = get_dipole(structure, model_filename=nep4_dipole)
+    assert np.allclose(
+        result.calc.results['dipole'], reference, rtol=0, atol=ATOL_DIPOLE
+    )
+
+
+def test_polarizability_model_matches_cpunep(nep4_pol):
+    structure = read('tests/example_files/polarizability/H2O.xyz')
+    structure.rattle(0.1, seed=3)
+    result = batch_predict_properties([structure], nep4_pol)[0]
+    reference = get_polarizability(structure, model_filename=nep4_pol)
+    assert np.allclose(
+        result.calc.results['polarizability'], reference, rtol=0, atol=ATOL_POLARIZABILITY
+    )
+
+
+def test_model_object_matches_path(nep_cm1, qnep_structure):
+    """Passing a Model object should give identical results to passing a path,
+    exercising the Model.write() round-trip for the charge_mode fix."""
+    model_obj = read_model(nep_cm1)
+    result_path = batch_predict_properties([qnep_structure], nep_cm1)[0]
+    result_obj = batch_predict_properties([qnep_structure], model_obj)[0]
+    assert np.allclose(
+        result_path.get_potential_energy(), result_obj.get_potential_energy()
+    )
+    assert np.allclose(
+        result_path.calc.results['charges'], result_obj.calc.results['charges']
+    )
+
+
+def test_empty_list_returns_empty_list(nep4_PbTe):
+    assert batch_predict_properties([], nep4_PbTe) == []
+
+
+def test_nonexistent_model_raises(PbTe_structures):
+    with pytest.raises(FileNotFoundError):
+        batch_predict_properties(PbTe_structures, 'no-such-model.txt')
+
+
+def test_cell_less_structure_uses_default_cell(nep4_PbTe):
+    structure = Atoms('PbTe', positions=[(0, 0, 0), (0, 0, 3.2)])
+    with pytest.warns(UserWarning, match='default unit cell'):
+        result = batch_predict_properties([structure], nep4_PbTe)[0]
+    assert np.isfinite(result.get_potential_energy())
+    assert result.get_forces().shape == (2, 3)
+
+
+def test_mixed_batch_of_different_sizes_and_species(nep4_PbTe, PbTe_structures):
+    """A single call should handle structures of different sizes/species without
+    mixing up results between them."""
+    single_pair = bulk('PbTe', 'rocksalt', a=6.5)
+    structures = [single_pair] + PbTe_structures
+    results = batch_predict_properties(structures, nep4_PbTe)
+    assert len(results) == len(structures)
+    for structure, result in zip(structures, results):
+        reference = structure.copy()
+        reference.calc = CPUNEP(nep4_PbTe)
+        assert len(result) == len(structure)
+        assert np.allclose(
+            result.get_potential_energy(), reference.get_potential_energy(),
+            rtol=0, atol=ATOL_ENERGY,
+        )
+
+
+def test_directory_argument_keeps_files_for_inspection(
+    tmp_path, nep4_PbTe, PbTe_structures
+):
+    """When `directory` is given, the nep input/output files should remain in
+    place afterward (unlike the default temporary-directory behavior), and
+    results should be unaffected."""
+    directory = str(tmp_path / 'nep_run')
+    results = batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
+    for structure, result in zip(PbTe_structures, results):
+        reference = structure.copy()
+        reference.calc = CPUNEP(nep4_PbTe)
+        assert np.allclose(
+            result.get_potential_energy(), reference.get_potential_energy(),
+            rtol=0, atol=ATOL_ENERGY,
+        )
+    for fname in ['nep.txt', 'nep.in', 'train.xyz', 'energy_train.out', 'force_train.out']:
+        assert (tmp_path / 'nep_run' / fname).exists()
+
+
+def test_directory_argument_warns_if_not_empty(tmp_path, nep4_PbTe, PbTe_structures):
+    """Reusing the same non-empty directory across calls should warn, mirroring
+    GPUNEP's behavior."""
+    directory = str(tmp_path)
+    batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
+    with pytest.warns(UserWarning, match='is not empty'):
+        batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
+
+
+def test_command_from_environment_variable(monkeypatch, nep4_PbTe, PbTe_structures):
+    monkeypatch.setenv('CALORINE_NEP_COMMAND', 'nonexistent_nep_command_xyz')
+    with pytest.raises(RuntimeError, match='nonexistent_nep_command_xyz'):
+        batch_predict_properties(PbTe_structures, nep4_PbTe)
+
+
+def test_command_argument_overrides_environment_variable(
+    monkeypatch, nep4_PbTe, PbTe_structures
+):
+    monkeypatch.setenv('CALORINE_NEP_COMMAND', 'some_other_command')
+    with pytest.raises(RuntimeError, match='explicit_command_xyz'):
+        batch_predict_properties(
+            PbTe_structures, nep4_PbTe, command='explicit_command_xyz'
+        )
+
+
+def test_nep_command_default(monkeypatch):
+    monkeypatch.delenv('CALORINE_NEP_COMMAND', raising=False)
+    assert calorine_getenv('NEP_COMMAND') == 'nep'
