@@ -12,6 +12,7 @@ from ase.stress import voigt_6_to_full_3x3_stress
 
 from calorine.nep import (get_parity_data, read_loss, read_nepfile, read_structures, write_nepfile,
                           write_structures)
+from calorine.nep.tensor_conventions import nep_reduced6_to_ase_voigt6
 
 
 @pytest.fixture
@@ -57,6 +58,9 @@ def TenPbTeWithInfo(PbTe):
 
 
 def sel2idx(select: str) -> int:
+    # ASE's Voigt-6 order (xx,yy,zz,yz,xz,xy). read_structures() converts
+    # virial/stress/polarizability to this order immediately upon parsing,
+    # so get_parity_data() can assume it directly.
     map = {'x': 0, 'y': 1, 'z': 2, 'xx': 0, 'yy': 1, 'zz': 2, 'yz': 3, 'xz': 4, 'xy': 5}
     return map[select]
 
@@ -424,6 +428,52 @@ def test_get_parity_data_off_diagonal_components(TenPbTeWithInfo, property, sele
             assert np.all(df['predicted'][i][j] == expected_predicted)
 
 
+def test_get_parity_data_stress_selection_matches_converted_raw_file():
+    """Non-circular check for the ordering bug fixed in read_structures/
+    get_parity_data: reads stress_train.out independently via np.loadtxt
+    (bypassing calorine's own parsing entirely), converts it from `nep`'s
+    native order to ASE order, and checks that both read_structures'
+    stored values and get_parity_data's named-component selection agree
+    with it -- using a hardcoded ASE-Voigt index (5 for `xy`), not a second
+    copy of any mapping dict that could drift in sync with a regression."""
+    folder = './tests/example_files/nep/v3.7'
+    train, _ = read_structures(folder)
+    raw = np.loadtxt(f'{folder}/stress_train.out').reshape((-1, 12))
+    for i, structure in enumerate(train):
+        expected_predicted = nep_reduced6_to_ase_voigt6(raw[i, :6])
+        expected_target = nep_reduced6_to_ase_voigt6(raw[i, 6:])
+        assert np.allclose(structure.info['stress_predicted'], expected_predicted)
+        assert np.allclose(structure.info['stress_target'], expected_target)
+
+        df = get_parity_data([structure], 'stress', selection=['xy'], flatten=False)
+        assert np.allclose(df['predicted'][0][0], expected_predicted[5])  # ASE's xy index
+        assert np.allclose(df['target'][0][0], expected_target[5])
+
+
+@pytest.mark.parametrize(
+    'selection',
+    [['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz']],
+)
+def test_get_parity_data_bec_components(TenPbTeWithInfo, selection):
+    """Extracts parity data for BEC, selecting each of its 9 raw components.
+    BEC is not symmetric, so it has its own index scheme (BEC_FULL9_ORDER),
+    distinct from the reduced-6 scheme used by virial/stress/polarizability
+    (previously, BEC selection incorrectly reused that reduced-6 mapping)."""
+    from calorine.nep.tensor_conventions import BEC_FULL9_ORDER
+
+    df = get_parity_data(
+        structures=TenPbTeWithInfo, property='bec', selection=selection, flatten=False
+    )
+    for i, structure in enumerate(TenPbTeWithInfo):
+        assert len(df['target'][i]) == len(selection)
+        for j, select in enumerate(selection):
+            index = BEC_FULL9_ORDER.index(select)
+            expected_target = structure.arrays['bec_target'][:, index]
+            expected_predicted = structure.arrays['bec_predicted'][:, index]
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
 @pytest.mark.parametrize(
     'property, selection',
     [('polarizability', ['x', 'y', 'z']), ('polarizability', ['xx', 'yy', 'zz'])],
@@ -779,6 +829,11 @@ def test_read_structures_potential(tmpdir, model_type, charge_mode):
                 if key.endswith('_target') or key.endswith('_predicted'):
                     if key in ('bec_target', 'bec_predicted'):
                         continue  # checked separately below via s_read.arrays
+                    prop = key.rsplit('_', 1)[0]
+                    if prop in ('virial', 'stress', 'polarizability'):
+                        # read_structures() converts these from `nep`'s
+                        # native reduced-6 order to ASE-Voigt order.
+                        val_ref = nep_reduced6_to_ase_voigt6(val_ref)
                     assert np.allclose(val_ref, s_read.info[key], atol=1e-5)
             if 'bec_target' in s_read.arrays:
                 if 'bec' not in s_ref.arrays:
@@ -812,8 +867,15 @@ def test_read_structures_virials_3v7():
         assert structure.info['virial_target'].shape == (6,)
         assert structure.info['stress_predicted'].shape == (6,)
         assert structure.info['stress_target'].shape == (6,)
-        assert np.allclose(structure.info['virial_predicted'], virials[i, :6])
-        assert np.allclose(structure.info['virial_target'], virials[i, 6:])
+        # read_structures() converts virial/stress from `nep`'s native
+        # reduced-6 order to ASE-Voigt order, so the raw file columns must
+        # be permuted the same way before comparing.
+        assert np.allclose(
+            structure.info['virial_predicted'], nep_reduced6_to_ase_voigt6(virials[i, :6])
+        )
+        assert np.allclose(
+            structure.info['virial_target'], nep_reduced6_to_ase_voigt6(virials[i, 6:])
+        )
 
 
 def test_read_structures_atomic_v_mode_2():
@@ -830,8 +892,14 @@ def test_read_structures_atomic_v_mode_2():
     for i, structure in enumerate(total):
         assert structure.arrays['atomic_v_predicted'].shape == (2, 6)
         assert structure.arrays['atomic_v_target'].shape == (2, 6)
-    assert np.allclose(train[0].arrays['atomic_v_predicted'][0], apol[0, :6])
-    assert np.allclose(test[0].arrays['atomic_v_target'][0], apol[i, 6:])
+    # read_structures() converts per-atom polarizability from `nep`'s
+    # native reduced-6 order to ASE-Voigt order, same as global polarizability.
+    assert np.allclose(
+        train[0].arrays['atomic_v_predicted'][0], nep_reduced6_to_ase_voigt6(apol[0, :6])
+    )
+    assert np.allclose(
+        test[0].arrays['atomic_v_target'][0], nep_reduced6_to_ase_voigt6(apol[i, 6:])
+    )
 
 
 def test_read_structures_atomic_v_mode_1():
