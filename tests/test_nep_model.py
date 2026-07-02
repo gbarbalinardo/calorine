@@ -182,6 +182,47 @@ def test_potential_read_and_write_case1(nep_file):
     [
         'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
         'tests/nep_models/nep4_PbTe.txt',
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
+        'tests/nep_models/nep5_PbTe.txt',
+        'tests/nep_models/nep3_v3.8_CH_zbl.txt',
+    ],
+)
+def test_reorder_prediction_invariance(nep_file):
+    """
+    Model.reorder() must leave predictions unchanged, including for
+    typewise-cutoff models where the cutoff lists must follow the
+    permutation. Covers NEP3, NEP4 (with and without typewise cutoffs
+    and ZBL), and NEP5 potentials.
+    """
+
+    def get_energies(confs, fname):
+        energies = []
+        for conf in confs:
+            conf.calc = CPUNEP(fname)
+            energies.append(conf.get_potential_energy())
+        return np.array(energies)
+
+    fname = nep_file
+    potential = read_model(fname)
+    types = potential.types
+
+    confs = [bulk(s, crystalstructure='fcc', a=4) for s in types]
+    ref_data = get_energies(confs, fname)
+
+    reordered = potential.reorder(list(reversed(types)))
+    assert potential.types == types  # source unchanged
+    assert reordered.types == tuple(reversed(types))
+    with tempfile.NamedTemporaryFile() as tmp:
+        reordered.write(tmp.name)
+        new_data = get_energies(confs, tmp.name)
+    assert np.allclose(new_data, ref_data)
+
+
+@pytest.mark.parametrize(
+    'nep_file',
+    [
+        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
+        'tests/nep_models/nep4_PbTe.txt',
         'tests/nep_models/nep5_PbTe.txt',
     ],
 )
@@ -1319,6 +1360,82 @@ def test_keep_species_invalid():
     m = _load_nep4()
     with pytest.raises(ValueError, match='not in model'):
         m.keep_species(['Au'])
+
+
+# ---------------------------------------------------------------------------
+# reorder() tests
+# ---------------------------------------------------------------------------
+
+
+def test_reorder_returns_new_model():
+    """reorder() must not mutate the source model."""
+    m = _load_nep4()
+    old_types = m.types
+    result = m.reorder(['Pb', 'Te'])
+    assert m.types == old_types  # source unchanged
+    assert result.types == ('Pb', 'Te')
+
+
+@pytest.mark.parametrize('order', [['Pb', 'Au'], ['Pb'], ['Pb', 'Pb']])
+def test_reorder_invalid_permutation(order):
+    """reorder() rejects inputs that are not a permutation of the current species."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='permutation'):
+        m.reorder(order)
+
+
+def test_reorder_typewise_cutoffs():
+    """reorder() on a typewise-cutoff model must permute the cutoff lists to match."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    assert isinstance(m.radial_cutoff, list)
+    assert m.types == ('Te', 'Pb')
+    te_rc, pb_rc = m.radial_cutoff
+    te_ac, pb_ac = m.angular_cutoff
+
+    result = m.reorder(['Pb', 'Te'])
+
+    assert result.types == ('Pb', 'Te')
+    assert result.radial_cutoff == [pb_rc, te_rc]
+    assert result.angular_cutoff == [pb_ac, te_ac]
+
+
+def test_reorder_typewise_cutoffs_roundtrip(tmp_path):
+    """Write and re-read a typewise-cutoff model after reordering."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    reordered = m.reorder(['Pb', 'Te'])
+    nep_out = str(tmp_path / 'reordered_tw.txt')
+    reordered.write(nep_out)
+
+    m2 = read_model(nep_out)
+    assert m2.types == reordered.types
+    assert m2.radial_cutoff == reordered.radial_cutoff
+    assert m2.angular_cutoff == reordered.angular_cutoff
+    assert m2.n_parameters == reordered.n_parameters
+
+
+@pytest.mark.parametrize('charge_mode', [1, 2])
+def test_reorder_charge_model_header_roundtrip(tmp_path, charge_mode):
+    """reorder() on a qNEP model must retain charge_mode and reflect the new species order."""
+    nep_file = f'tests/nep_models/nep_cm{charge_mode}.txt'
+    m = read_model(nep_file)
+    assert m.types == ('Ba', 'Ti', 'O')
+
+    reordered = m.reorder(['O', 'Ti', 'Ba'])
+    new_nep = tmp_path / 'nep.txt'
+    reordered.write(new_nep)
+
+    with open(nep_file) as f:
+        original_header = f.readline()
+    with open(new_nep) as f:
+        new_header = f.readline()
+    assert new_header.split()[0] == original_header.split()[0]
+    assert new_header.split()[2:] == ['O', 'Ti', 'Ba']
 
 
 # ---------------------------------------------------------------------------
