@@ -9,6 +9,9 @@ from ase.io import read, write
 from ase.stress import voigt_6_to_full_3x3_stress
 from pandas import DataFrame
 
+from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, BEC_FULL9_ORDER, \
+    nep_reduced6_to_ase_voigt6
+
 
 def read_loss(filename: str) -> DataFrame:
     """Parses a file in `loss.out` format from GPUMD and returns the
@@ -189,6 +192,17 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
 
     # set up which files to parse, what dimensions to expect etc
     # depending on the type of model that is parsed
+    #
+    # The `nep` executable's virial_*.out/stress_*.out/polarizability_*.out
+    # output files use a reduced-6 component order (xx,yy,zz,xy,yz,xz) that
+    # differs from ASE's own Voigt-6 convention (xx,yy,zz,yz,xz,xy) -- see
+    # GPUMD's main_nep/structure.cu `reduced_index` array (shared by the
+    # `virial=` and `pol=` extxyz parsers). Below, virial/stress/
+    # polarizability columns are converted to ASE order immediately upon
+    # parsing, so `structure.info`/`.arrays` always hold ASE-Voigt-ordered
+    # data, matching what `atoms.get_stress()` returns elsewhere in
+    # calorine. BEC's 9 columns are left as is (row-major, see
+    # BEC_FULL9_ORDER) -- BEC is not symmetric, so no Voigt form applies.
     if model_type == 0:
         charge_mode = nep_info.get('charge_mode', [0])[0]
         if charge_mode not in [0, 1, 2]:
@@ -250,6 +264,11 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
             if ps.shape[1] != size:
                 raise ValueError(f'Predicted data in {infile} has unexpected shape:'
                                  f' {ps.shape}  (expected: (-1, {size}))')
+
+            if sname in ('virial', 'stress', 'polarizability'):
+                if ts is not None:
+                    ts = nep_reduced6_to_ase_voigt6(ts)
+                ps = nep_reduced6_to_ase_voigt6(ps)
 
             if per_atom:
                 # data per-atom, e.g., forces, per-atom-virials, Born effective charges ...
@@ -335,6 +354,20 @@ def _read_data_file(
     return target, predicted
 
 
+# Maps x/y/z (vectors) and reduced-6 symmetric-tensor component names to
+# their index. virial/stress/polarizability (and per-atom atomic_v when it
+# holds a reduced-6 polarizability) are converted to ASE-Voigt order by
+# read_structures() above, so this mapping uses ASE_VOIGT6_ORDER directly.
+_REDUCED6_MAPPING = {
+    'x': 0, 'y': 1, 'z': 2,
+    **{label: i for i, label in enumerate(ASE_VOIGT6_ORDER)},
+}
+# BEC is a raw, unreduced, generally-asymmetric 9-component per-atom tensor
+# (row-major, see BEC_FULL9_ORDER) -- not a Voigt-reduced 6-component form,
+# so it needs its own, different index scheme.
+_BEC_MAPPING = {label: i for i, label in enumerate(BEC_FULL9_ORDER)}
+
+
 def get_parity_data(
     structures: list[Atoms],
     property: str,
@@ -361,15 +394,16 @@ def get_parity_data(
         `polarizability`, or `atomic_v`.
     selection
         A list containing which components to return, and/or the norm.
-        Possible values are `x`, `y`, `z`, `xx`, `yy`,
-        `zz`, `yz`, `xz`, `xy`, `norm`, `pressure`.
+        For `force`, `atomic_v` (dipole), `virial`, `stress`, `polarizability`,
+        and `dipole`, possible values are `x`, `y`, `z`, `xx`, `yy`, `zz`,
+        `yz`, `xz`, `xy`, `norm`, `pressure` (the latter only for `stress`).
+        For `bec`, all nine of `xx`, `xy`, `xz`, `yx`, `yy`, `yz`, `zx`,
+        `zy`, `zz` are available (BEC is not symmetric, so unlike the other
+        properties it has no reduced/Voigt form).
     flatten
         if True return flattened lists; this is useful for flattening
         the components of force or virials into a simple list
     """
-    voigt_mapping = {
-        'x': 0, 'y': 1, 'z': 2, 'xx': 0, 'yy': 1, 'zz': 2,  'yz': 3, 'xz': 4, 'xy': 5,
-    }
     global_properties = ['energy', 'virial', 'stress', 'polarizability', 'dipole']
     per_atom_properties = ['force', 'bec', 'atomic_v']
     if property not in global_properties + per_atom_properties:
@@ -427,9 +461,10 @@ def get_parity_data(
                     selected_values.append(-np.sum(total_stress[:3]) / 3)
                     continue
 
-                if select not in voigt_mapping:
+                mapping = _BEC_MAPPING if property == 'bec' else _REDUCED6_MAPPING
+                if select not in mapping:
                     raise ValueError(f'Selection `{select}` is not allowed.')
-                index = voigt_mapping[select]
+                index = mapping[select]
                 if index >= extracted_property.shape[0]:
                     raise ValueError(
                         f'Selection `{select}` is not compatible with property `{property}`.'
@@ -447,13 +482,13 @@ def get_parity_data(
             labels = selection if selection else default_labels
             n = len(data['target']) // len(labels)
             data['component'] = list(labels) * n
-        elif property in ['virial', 'stress']:
-            default_labels = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']
+        elif property in ['virial', 'stress', 'polarizability']:
+            default_labels = list(ASE_VOIGT6_ORDER)
             labels = selection if selection else default_labels
             n = len(data['target']) // len(labels)
             data['component'] = list(labels) * n
         elif property in ['bec']:
-            default_labels = ['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz']
+            default_labels = list(BEC_FULL9_ORDER)
             labels = selection if selection else default_labels
             n = len(data['target']) // len(labels)
             data['component'] = list(labels) * n

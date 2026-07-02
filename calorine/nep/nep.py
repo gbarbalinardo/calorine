@@ -9,6 +9,7 @@ from ase import Atoms
 
 import _nepy
 from calorine.nep.model import _get_nep_contents
+from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
 def _get_atomic_properties(
@@ -217,6 +218,9 @@ def get_potential_forces_and_virials(
 
     energies, forces, virials = nepy.get_potential_forces_and_virials()
     forces_per_atom = np.array(forces).reshape(-1, natoms).T
+    # Raw, row-major full-3x3 per atom [xx,xy,xz,yx,yy,yz,zx,zy,zz];
+    # documented in src/nepy/nep.h and matching the accumulation pattern in
+    # src/nepy/nep.cpp.
     virials_per_atom = np.array(virials).reshape(-1, natoms).T
     return np.array(energies), forces_per_atom, virials_per_atom
 
@@ -259,13 +263,10 @@ def get_polarizability(
     nepy = _setup_nepy(
         model_filename, natoms, cell, symbols, positions, masses, debug
     )
-    # Components are in order xx yy zz xy yz zx.
+    # Components are in NEP_REDUCED6_ORDER (xx,yy,zz,xy,yz,zx); see
+    # `find_polarizability` in src/nepy/nep.cpp.
     pol = nepy.get_polarizability()
-    polarizability = np.array([
-        [pol[0], pol[3], pol[5]],
-        [pol[3], pol[1], pol[4]],
-        [pol[5], pol[4], pol[2]]
-    ])
+    polarizability = reduced6_to_full_3x3(pol)
 
     return polarizability
 
@@ -864,24 +865,17 @@ def get_polarizability_gradient(
     return polarizability_gradient
 
 
-def _polarizability_gradient_to_3x3(natoms, pg):
+def _polarizability_gradient_to_3x3(pg):
     """
     Converts a polarizability gradient tensor with
     shape (Natoms, 3, 6) to (Natoms, 3, 3, 3).
-    The 6 items in the polarizability gradient have
-    the following order from GPUMD: xx, yy, zz, xy, yz, zx.
+    The 6 items in the polarizability gradient are in NEP_REDUCED6_ORDER
+    (xx, yy, zz, xy, yz, zx), the same convention as `get_polarizability`:
+    src/nepy/nep.cpp computes the gradient via finite differences of
+    repeated `find_polarizability` calls, so it inherits that function's
+    component order directly.
     """
-    gpumd_to_3x3_indices = np.array([
-        [0, 3, 5],
-        [3, 1, 4],
-        [5, 4, 2]
-    ])
-    polgrad_3x3 = np.zeros((natoms, 3, 3, 3))
-    for i in range(3):
-        for j in range(3):
-            index = gpumd_to_3x3_indices[i, j]
-            polgrad_3x3[:, :, i, j] = pg[:, :, index]
-    return polgrad_3x3
+    return reduced6_to_full_3x3(pg)
 
 
 def _polarizability_gradient_cpp(
@@ -923,5 +917,5 @@ def _polarizability_gradient_cpp(
         nepy.get_polarizability_gradient(displacement, components)
         ).reshape(natoms, 3, 6)
     # Convert to 3x3
-    polarizability_gradient = _polarizability_gradient_to_3x3(natoms, pg)
+    polarizability_gradient = _polarizability_gradient_to_3x3(pg)
     return polarizability_gradient[:, components, :, :]  # Only return the relevant components

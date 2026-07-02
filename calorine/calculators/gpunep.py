@@ -284,7 +284,16 @@ class GPUNEP(FileIOCalculator):
         # Energy
         energy = line[2]
 
-        # Stress
+        # Stress. GPUMD's src/measure/dump_thermo.cu (and dump_observer.cu)
+        # explicitly re-permutes its internal thermo array (xx,yy,zz,xy,xz,yz)
+        # into true ASE-Voigt order (xx,yy,zz,yz,xz,xy) before writing
+        # thermo.out, so these columns need no further permutation here --
+        # unlike the `nep` executable's virial_*.out/stress_*.out training
+        # output, which uses a different native order. Independently
+        # confirmed empirically (ad hoc, not a standing test) via isolated
+        # shear strains applied to a GPUNEP-attached structure, each
+        # producing a stress response concentrated at the expected
+        # component.
         stress = [v for v in line[3:9]]
         stress = -GPa * np.array(stress)  # to eV/A^3
 
@@ -313,6 +322,11 @@ class GPUNEP(FileIOCalculator):
         snapshot in `charges_and_bec.xyz`"""
         structure = ase_read(os.path.join(self._directory, 'charges_and_bec.xyz'), '-1')
         charges = structure.get_charges()
+        # Raw, row-major full-3x3 per atom (xx,xy,xz,yx,yy,yz,zx,zy,zz); BEC
+        # is not symmetric, so no reduced-6 form applies. GPUMD's
+        # src/measure/dump_xyz.cu writes `bec` with no reindexing, straight
+        # from src/force/nep_charge.cu's row-major per-atom buffer -- the
+        # same convention CPUNEP uses for its own BEC.
         becs = structure.get_array('bec')
         return charges, becs
 

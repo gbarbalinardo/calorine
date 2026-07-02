@@ -14,6 +14,7 @@ import _nepy
 from calorine.nep.model import _get_nep_contents
 from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3
+from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
 class CPUNEP(Calculator):
@@ -224,12 +225,10 @@ class CPUNEP(Calculator):
             dipole = np.array(self.nepy.get_dipole())
             self.results['dipole'] = dipole
         elif 'polarizability' in properties:
+            # NEPY.get_polarizability() returns components in NEP_REDUCED6_ORDER
+            # (xx,yy,zz,xy,yz,zx); see `find_polarizability` in src/nepy/nep.cpp.
             pol = np.array(self.nepy.get_polarizability())
-            polarizability = np.array([
-                    [pol[0], pol[3], pol[5]],
-                    [pol[3], pol[1], pol[4]],
-                    [pol[5], pol[4], pol[2]]
-                ])
+            polarizability = reduced6_to_full_3x3(pol)
             self.results['polarizability'] = polarizability
         elif 'descriptors' in properties:
             descriptors = np.array(self.nepy.get_descriptors())
@@ -245,6 +244,14 @@ class CPUNEP(Calculator):
             energies_per_atom = np.array(energies)
             energy = energies_per_atom.sum()
             forces_per_atom = np.array(forces).reshape(-1, self.natoms).T
+            # NEPY's per-atom virial is a raw, row-major full-3x3 tensor
+            # [xx,xy,xz,yx,yy,yz,zx,zy,zz]; documented in src/nepy/nep.h and
+            # matching the accumulation pattern in src/nepy/nep.cpp. Given
+            # that layout, `.reshape((3,3))` below is already correctly
+            # oriented, and ASE's own `full_3x3_to_voigt_6_stress` produces
+            # a correct ASE-Voigt-6 `stress` -- independently confirmed
+            # empirically via isolated shear strains, each producing a
+            # stress response concentrated at the expected component.
             virials_per_atom = np.array(virials).reshape(-1, self.natoms).T
             stresses_per_atom = virials_per_atom / self.atoms.get_volume()
             stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape((3, 3))
@@ -257,6 +264,11 @@ class CPUNEP(Calculator):
 
             if 'charge' in self.model_type:
                 charges_per_atom = np.array(charges)
+                # Row-major full-3x3 per atom, same convention as the virial
+                # above (BEC is not symmetric, so no reduced-6 form applies);
+                # see src/nepy/nep.cpp. Matches GPUMD's own `dump_xyz`/
+                # `bec_*.out` convention (src/force/nep_charge.cu,
+                # src/measure/dump_xyz.cu -- no reindexing applied to BEC).
                 becs_per_atom = np.array(becs).reshape(-1, self.natoms).T
 
                 self.results['charges'] = charges_per_atom
@@ -389,7 +401,7 @@ class CPUNEP(Calculator):
                 displacement, component_array
             )
         ).reshape(self.natoms, 3, 6)
-        polarizability_gradient = _polarizability_gradient_to_3x3(self.natoms, pg)
+        polarizability_gradient = _polarizability_gradient_to_3x3(pg)
         return polarizability_gradient[:, component_array, :, :]
 
     def get_descriptors(

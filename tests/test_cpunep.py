@@ -253,6 +253,43 @@ def test_get_tress_non_voigt_NEP3(PbTe):
     assert np.allclose(stress, expected_stress, atol=1e-12, rtol=0)
 
 
+def test_get_stress_voigt_ordering_via_isolated_shear_strains():
+    """Regression test for CPUNEP.get_stress()'s Voigt component ordering,
+    using isolated pure-shear strains: since sigma = C @ epsilon (Hooke's
+    law), a strain with only one off-diagonal component nonzero should
+    produce a stress response concentrated at the matching ASE-Voigt index
+    (ASE order: xx, yy, zz, yz, xz, xy) and not at either of the other two
+    off-diagonal indices. This directly encodes the empirical verification
+    performed when auditing tensor-ordering conventions across the codebase
+    (see calorine/nep/tensor_conventions.py and calorine/calculators/cpunep.py)."""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.5) * (2, 2, 2)
+    structure.rattle(0.05, seed=0)  # break symmetry so shear modes aren't degenerate
+    structure.calc = CPUNEP(nep4)
+    stress_reference = structure.get_stress()
+
+    epsilon = 2e-3
+    # (label, (row, col), expected dominant ASE-Voigt index)
+    cases = [('xy', (0, 1), 5), ('xz', (0, 2), 4), ('yz', (1, 2), 3)]
+    for label, (i, j), expected_index in cases:
+        strain = np.zeros((3, 3))
+        strain[i, j] = epsilon
+        strain[j, i] = epsilon
+        deformed = structure.copy()
+        deformed.calc = structure.calc
+        cell = structure.get_cell()
+        deformed.set_cell(cell + cell @ strain.T, scale_atoms=True)
+        delta = deformed.get_stress() - stress_reference
+
+        dominant_index = int(np.argmax(np.abs(delta)))
+        assert dominant_index == expected_index, (
+            f'A pure {label} shear strain should produce a stress response '
+            f'dominated by ASE-Voigt index {expected_index}, got {dominant_index}'
+        )
+        other_off_diagonal = [k for k in (3, 4, 5) if k != expected_index]
+        assert abs(delta[expected_index]) > 5 * max(abs(delta[k]) for k in other_off_diagonal)
+
+
 def test_get_potential_forces_and_stress_update_positions(PbTe):
     """Update the positions and make sure that the energies, forces and stress are also updated"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'

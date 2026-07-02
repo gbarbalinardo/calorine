@@ -14,13 +14,7 @@ from calorine.env import calorine_getenv
 from calorine.nep.io import read_structures, write_nepfile, write_structures
 from calorine.nep.model import Model, read_model
 from calorine.nep.nep import set_default_cell
-
-# The `nep` executable's virial/stress output files use the reduced component
-# order (xx, yy, zz, xy, yz, xz), determined empirically by comparing against
-# CPUNEP on structures with non-zero shear components. This differs from ASE's
-# Voigt-6 stress convention (xx, yy, zz, yz, xz, xy), so this permutation is
-# needed before using these values as an ASE `stress` value.
-_VIRIAL_TO_ASE_VOIGT6 = [0, 1, 2, 4, 5, 3]
+from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
 
 
 def batch_predict_properties(
@@ -58,12 +52,14 @@ def batch_predict_properties(
 
     Returns
     -------
-        A new list of :class:`Atoms <ase.Atoms>` objects, in the same order as
-        :attr:`structures`, each with a :class:`SinglePointCalculator
-        <ase.calculators.singlepoint.SinglePointCalculator>` attached exposing the
-        predicted properties in the standard way (``energy``, ``forces``, and
-        ``stress``, plus ``charges`` and ``born_effective_charges`` for qNEP models,
-        or ``dipole``/``polarizability`` for TNEP models). The input
+    list of Atoms
+        A new list of :class:`Atoms <ase.Atoms>` objects, in the same order
+        as :attr:`structures`, each with a :class:`SinglePointCalculator
+        <ase.calculators.singlepoint.SinglePointCalculator>` attached
+        exposing the predicted properties in the standard way (``energy``,
+        ``forces``, and ``stress``, plus ``charges`` and
+        ``born_effective_charges`` for qNEP models, or
+        ``dipole``/``polarizability`` for TNEP models). The input
         :attr:`structures` are not modified.
     """
     if len(structures) == 0:
@@ -126,16 +122,12 @@ def batch_predict_properties(
         run_command = command or calorine_getenv('NEP_COMMAND')
         try:
             completed = subprocess.run(
-                [run_command], cwd=directory, capture_output=True, text=True
-            )
+                [run_command], cwd=directory, capture_output=True, text=True)
         except OSError as e:
-            raise RuntimeError(
-                f'Failed to run `{run_command}` in prediction mode: {e}'
-            ) from e
+            raise RuntimeError(f'Failed to run `{run_command}` in prediction mode: {e}') from e
         if completed.returncode != 0:
             raise RuntimeError(
-                f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}'
-            )
+                f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}')
 
         predicted_structures, _ = read_structures(directory)
     finally:
@@ -148,27 +140,23 @@ def batch_predict_properties(
         results = {}
         if model_type_int == 0:
             # `energy_predicted` is a per-atom average, not a per-structure total;
-            # multiply by natoms to match the ASE convention. `stress_predicted` is
-            # already normalized by the (GPUMD-internal) cell volume and given in
-            # GPa, matching the convention used for GPUNEP's thermo.out parsing.
+            # multiply by natoms to match the ASE convention.
             results['energy'] = float(predicted.info['energy_predicted'][0]) * natoms
             results['forces'] = predicted.arrays['force_predicted']
-            stress = np.array(predicted.info['stress_predicted'])[_VIRIAL_TO_ASE_VOIGT6]
-            results['stress'] = -stress * GPa
+            # read_structures() already converts `stress_predicted` to
+            # ASE-Voigt order; it's also already normalized by the
+            # (GPUMD-internal) cell volume and given in GPa, matching the
+            # convention used for GPUNEP's thermo.out parsing.
+            results['stress'] = -np.array(predicted.info['stress_predicted']) * GPa
             if charge_mode:
                 results['charges'] = predicted.arrays['charge_predicted'][:, 0]
                 results['born_effective_charges'] = predicted.arrays['bec_predicted']
         elif model_type_int == 1:
             results['dipole'] = np.array(predicted.info['dipole_predicted']) * natoms
         elif model_type_int == 2:
+            # Also already converted to ASE-Voigt order by read_structures().
             p = np.array(predicted.info['polarizability_predicted']) * natoms
-            results['polarizability'] = np.array(
-                [
-                    [p[0], p[3], p[5]],
-                    [p[3], p[1], p[4]],
-                    [p[5], p[4], p[2]],
-                ]
-            )
+            results['polarizability'] = reduced6_to_full_3x3(p, order=ASE_VOIGT6_ORDER)
 
         # `polarizability` is not among ASE's SinglePointCalculator-recognized
         # properties, so it has to be added to `results` after construction.
