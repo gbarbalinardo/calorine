@@ -535,12 +535,22 @@ def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, _ in enumerate(selection):
-            if property in ('force', 'atomic_v'):
+            if property == 'force':
                 expected_target = np.linalg.norm(
                     structure.arrays[f'{property}_target'], axis=1
                 )
                 expected_predicted = np.linalg.norm(
                     structure.arrays[f'{property}_predicted'], axis=1
+                )
+            elif property == 'atomic_v':
+                # TenPbTeWithInfo's atomic_v is a 6-component (polarizability-like) array
+                expected_target = np.linalg.norm(
+                    voigt_6_to_full_3x3_stress(structure.arrays[f'{property}_target']),
+                    axis=(1, 2),
+                )
+                expected_predicted = np.linalg.norm(
+                    voigt_6_to_full_3x3_stress(structure.arrays[f'{property}_predicted']),
+                    axis=(1, 2),
                 )
             elif property in ('virial', 'stress'):
                 expected_target = np.linalg.norm(
@@ -567,6 +577,40 @@ def test_get_parity_data_norm_failure(TenPbTeWithInfo, property, selection):
         _ = get_parity_data(
             structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False)
     assert f'Cannot handle selection=`norm` with property=`{property}`.' in str(e)
+
+
+def test_get_parity_data_norm_atomic_v_dipole(PbTe):
+    """atomic_v norm for a 3-component (dipole-like) array is a plain vector norm."""
+    atoms = PbTe.copy()
+    v_target = np.array([[1., 2., 3.], [4., 5., 6.]])
+    v_predicted = np.array([[1., 0., 0.], [0., 3., 4.]])
+    atoms.new_array('atomic_v_target', v_target)
+    atoms.new_array('atomic_v_predicted', v_predicted)
+
+    df = get_parity_data(
+        structures=[atoms], property='atomic_v', selection=['norm'], flatten=False
+    )
+    assert np.allclose(df['target'][0][0], np.linalg.norm(v_target, axis=1))
+    assert np.allclose(df['predicted'][0][0], np.linalg.norm(v_predicted, axis=1))
+
+
+def test_get_parity_data_norm_atomic_v_polarizability(PbTe):
+    """atomic_v norm for a 6-component (polarizability-like) array must expand to the
+    full symmetric 3x3 tensor before taking the Frobenius norm, not treat the raw
+    reduced-Voigt components as a flat vector."""
+    atoms = PbTe.copy()
+    v = np.array([[1., 2., 3., 4., 5., 6.], [0., 0., 0., 1., 0., 0.]])
+    atoms.new_array('atomic_v_target', v)
+    atoms.new_array('atomic_v_predicted', v)
+
+    df = get_parity_data(
+        structures=[atoms], property='atomic_v', selection=['norm'], flatten=False
+    )
+    correct = np.linalg.norm(voigt_6_to_full_3x3_stress(v), axis=(1, 2))
+    naive = np.linalg.norm(v, axis=1)
+    assert not np.allclose(correct, naive)
+    assert np.allclose(df['target'][0][0], correct)
+    assert np.allclose(df['predicted'][0][0], correct)
 
 
 @pytest.mark.parametrize('property, selection', [('stress', ['pressure'])])

@@ -444,8 +444,23 @@ def get_parity_data(
             selected_values = []
             for select in selection:
                 if select == 'norm':
-                    if property in ['force', 'atomic_v']:
+                    if property == 'force':
                         selected_values.append(np.linalg.norm(extracted_property, axis=0))
+                    elif property == 'atomic_v':
+                        if extracted_property.shape[0] == 3:
+                            # per-atom dipole-like vector
+                            selected_values.append(
+                                np.linalg.norm(extracted_property, axis=0))
+                        elif extracted_property.shape[0] == 6:
+                            # per-atom polarizability-like tensor in reduced Voigt notation
+                            full_tensor = voigt_6_to_full_3x3_stress(extracted_property.T)
+                            selected_values.append(
+                                np.linalg.norm(full_tensor, axis=(1, 2)))
+                        else:
+                            raise ValueError(
+                                'Cannot handle selection=`norm` with property=`atomic_v`'
+                                f' of size {extracted_property.shape[0]}.'
+                            )
                     elif property in ['virial', 'stress']:
                         full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
                         selected_values.append(np.linalg.norm(full_tensor))
