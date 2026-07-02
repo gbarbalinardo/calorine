@@ -7,6 +7,7 @@ from .analysis import (
 )
 from .entropy import get_entropy
 from .phonons import get_force_constants
+from .prediction import batch_predict_properties
 from .structures import (
     get_spacegroup,
     get_primitive_structure,
@@ -22,6 +23,7 @@ __all__ = [
     'analyze_data',
     'apply_kramers_kronig',
     'apply_quantum_correction',
+    'batch_predict_properties',
     'get_autocorrelation_function',
     'get_correlation_length',
     'get_dielectric_function',

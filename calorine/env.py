@@ -9,6 +9,9 @@ def calorine_getenv(variable) -> str:
     - `CALORINE_GPUMD_COMMAND` - Command used by
       :class:`GPUNEP <calorine.calculators.GPUNEP>` to invoke the ``gpumd``
       executable. Default: ``'gpumd'``.
+    - `CALORINE_NEP_COMMAND` - Command used by :func:`batch_predict_properties
+      <calorine.tools.batch_predict_properties>` to invoke the ``nep``
+      executable. Default: ``'nep'``.
 
     Parameters
     ----------
@@ -19,7 +22,7 @@ def calorine_getenv(variable) -> str:
     -------
     Value of variable as string.
     """
-    defaults = {'GPUMD_COMMAND': 'gpumd'}
+    defaults = {'GPUMD_COMMAND': 'gpumd', 'NEP_COMMAND': 'nep'}
 
     if variable not in defaults:
         allowed = '\n'.join(f'  CALORINE_{var}' for var in defaults)
