@@ -13,6 +13,7 @@ There are also several functions for analyzing the training process, including, 
 .. autofunction:: calorine.nep.read_loss
 .. autofunction:: calorine.nep.read_nepfile
 .. autofunction:: calorine.nep.read_structures
+.. autofunction:: calorine.nep.setup_fine_tuning_nep89
 .. autofunction:: calorine.nep.setup_training
 .. autofunction:: calorine.nep.write_nepfile
 .. autofunction:: calorine.nep.write_structures
