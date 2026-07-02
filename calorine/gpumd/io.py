@@ -513,15 +513,18 @@ def read_thermodynamic_data(
 
     df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
     if 'cell_xy' in df:
-        df['alat'] = np.sqrt(df.cell_xx ** 2 + df.cell_xy ** 2 + df.cell_xz ** 2)
-        df['blat'] = np.sqrt(df.cell_yx ** 2 + df.cell_yy ** 2 + df.cell_yz ** 2)
-        df['clat'] = np.sqrt(df.cell_zx ** 2 + df.cell_zy ** 2 + df.cell_zz ** 2)
-        volume = (df.cell_xx * df.cell_yy * df.cell_zz +
-                  df.cell_xy * df.cell_yz * df.cell_xz +
-                  df.cell_xz * df.cell_yx * df.cell_zy -
-                  df.cell_xx * df.cell_yz * df.cell_zy -
-                  df.cell_xy * df.cell_yx * df.cell_zz -
-                  df.cell_xz * df.cell_yy * df.cell_zx)
+        xx, xy, xz = df.cell_xx.to_numpy(), df.cell_xy.to_numpy(), df.cell_xz.to_numpy()
+        yx, yy, yz = df.cell_yx.to_numpy(), df.cell_yy.to_numpy(), df.cell_yz.to_numpy()
+        zx, zy, zz = df.cell_zx.to_numpy(), df.cell_zy.to_numpy(), df.cell_zz.to_numpy()
+        df['alat'] = np.sqrt(xx ** 2 + xy ** 2 + xz ** 2)
+        df['blat'] = np.sqrt(yx ** 2 + yy ** 2 + yz ** 2)
+        df['clat'] = np.sqrt(zx ** 2 + zy ** 2 + zz ** 2)
+        volume = (xx * yy * zz +
+                  xy * yz * zx +
+                  xz * yx * zy -
+                  xx * yz * zy -
+                  xy * yx * zz -
+                  xz * yy * zx)
     else:
         df['alat'] = df.cell_xx
         df['blat'] = df.cell_yy

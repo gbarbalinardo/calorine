@@ -703,6 +703,38 @@ def test_read_thermodynamic_data_normalize_per_atom(tmpdir, keywords, rows_in_th
         assert np.allclose(ratio, Natoms, atol=1e-6, rtol=0)
 
 
+def test_read_thermodynamic_data_triclinic_volume_sign(tmpdir):
+    """A strongly sheared triclinic cell should still yield a positive volume
+    that matches the determinant of the cell matrix; regression test for a bug
+    where the volume formula's cross term used the wrong cell component,
+    which could flip the sign of the volume for large off-diagonal terms."""
+    run = tmpdir.join('run.in')
+    write_runfile(str(run), [
+        ('time_step', 1),
+        ('dump_thermo', 1),
+        ('run', 1),
+    ])
+
+    row = [
+        7.0974353353e+03, 1.9816175244e+02, -2.5708662348e+03,
+        6.4815046372e-01, 4.1590591967e+00, 5.8263089212e+00,
+        -6.1448989231e-01, -9.8504931530e-01, -3.4654221164e-01,
+        -3.0588696631e+00, 8.9328272686e+00, -9.9956971716e+00,
+        -9.6720959749e+00, -3.3457770304e+01, 6.9364934782e+01,
+        1.0471480360e+01, 2.1054054822e+01, -2.7791964932e+01,
+    ]
+    thermo = tmpdir.join('thermo.out')
+    with open(thermo, 'w') as w:
+        w.write(' '.join(str(v) for v in row) + '\n')
+
+    df = read_thermodynamic_data(str(tmpdir))
+
+    cell = np.array(row[9:]).reshape(3, 3)
+    expected_volume = np.linalg.det(cell)
+    assert expected_volume > 0
+    assert np.isclose(df.volume.iloc[0], expected_volume)
+
+
 @pytest.mark.parametrize('keywords,normalize,error,message', [
     ([
         ('dump_thermo', 1),
