@@ -58,13 +58,13 @@ def batch_predict_properties(
 
     Returns
     -------
-    A new list of :class:`Atoms <ase.Atoms>` objects, in the same order as
-    :attr:`structures`, each with a :class:`SinglePointCalculator
-    <ase.calculators.singlepoint.SinglePointCalculator>` attached exposing the
-    predicted properties in the standard way (``energy``, ``forces``, and
-    ``stress``, plus ``charges`` and ``born_effective_charges`` for qNEP models,
-    or ``dipole``/``polarizability`` for TNEP models). The input
-    :attr:`structures` are not modified.
+        A new list of :class:`Atoms <ase.Atoms>` objects, in the same order as
+        :attr:`structures`, each with a :class:`SinglePointCalculator
+        <ase.calculators.singlepoint.SinglePointCalculator>` attached exposing the
+        predicted properties in the standard way (``energy``, ``forces``, and
+        ``stress``, plus ``charges`` and ``born_effective_charges`` for qNEP models,
+        or ``dipole``/``polarizability`` for TNEP models). The input
+        :attr:`structures` are not modified.
     """
     if len(structures) == 0:
         return []
@@ -126,12 +126,16 @@ def batch_predict_properties(
         run_command = command or calorine_getenv('NEP_COMMAND')
         try:
             completed = subprocess.run(
-                [run_command], cwd=directory, capture_output=True, text=True)
+                [run_command], cwd=directory, capture_output=True, text=True
+            )
         except OSError as e:
-            raise RuntimeError(f'Failed to run `{run_command}` in prediction mode: {e}') from e
+            raise RuntimeError(
+                f'Failed to run `{run_command}` in prediction mode: {e}'
+            ) from e
         if completed.returncode != 0:
             raise RuntimeError(
-                f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}')
+                f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}'
+            )
 
         predicted_structures, _ = read_structures(directory)
     finally:
@@ -158,11 +162,13 @@ def batch_predict_properties(
             results['dipole'] = np.array(predicted.info['dipole_predicted']) * natoms
         elif model_type_int == 2:
             p = np.array(predicted.info['polarizability_predicted']) * natoms
-            results['polarizability'] = np.array([
-                [p[0], p[3], p[5]],
-                [p[3], p[1], p[4]],
-                [p[5], p[4], p[2]],
-            ])
+            results['polarizability'] = np.array(
+                [
+                    [p[0], p[3], p[5]],
+                    [p[3], p[1], p[4]],
+                    [p[5], p[4], p[2]],
+                ]
+            )
 
         # `polarizability` is not among ASE's SinglePointCalculator-recognized
         # properties, so it has to be added to `results` after construction.

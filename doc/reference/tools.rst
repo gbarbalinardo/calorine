@@ -14,9 +14,19 @@ Data analysis
 
 Property calculation
 --------------------
+.. autofunction:: calorine.tools.batch_predict_properties
 .. autofunction:: calorine.tools.get_elastic_stiffness_tensor
+.. autofunction:: calorine.tools.get_entropy
 .. autofunction:: calorine.tools.get_force_constants
 .. autofunction:: calorine.tools.get_rtc_from_hac
+
+Spectra
+-------
+.. autofunction:: calorine.tools.apply_kramers_kronig
+.. autofunction:: calorine.tools.apply_quantum_correction
+.. autofunction:: calorine.tools.get_dielectric_function
+.. autofunction:: calorine.tools.get_ir_spectrum
+.. autofunction:: calorine.tools.get_raman_spectrum
 
 Structure manipulation
 ----------------------

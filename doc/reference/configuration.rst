@@ -21,6 +21,15 @@ Environment variables
 
    Default: ``'gpumd'``.
 
+.. envvar:: CALORINE_NEP_COMMAND
+
+   Command used by :func:`batch_predict_properties
+   <calorine.tools.batch_predict_properties>` to invoke the ``nep``
+   executable. Set this if ``nep`` is not on your ``PATH``,
+   for example when running the test suite against a local build.
+
+   Default: ``'nep'``.
+
 Python API
 ----------
 

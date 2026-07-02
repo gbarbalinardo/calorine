@@ -213,6 +213,24 @@ def test_ir_missing_time_no_dt(sinusoidal_dipole):
         get_ir_spectrum(step_df, column='mu')
 
 
+def test_ir_dt_auto_extracted_from_time_column(sinusoidal_dipole):
+    """Without explicit dt, dt is auto-extracted from the time column and
+    the calculation proceeds, matching the result with dt given explicitly."""
+    df_auto = get_ir_spectrum(sinusoidal_dipole, column='mu')
+    df_explicit = get_ir_spectrum(sinusoidal_dipole, column='mu', dt=_DT)
+    np.testing.assert_allclose(df_auto['wavenumber_invcm'].to_numpy(),
+                               df_explicit['wavenumber_invcm'].to_numpy(), rtol=1e-12)
+    np.testing.assert_allclose(df_auto['ir_intensity'].to_numpy(),
+                               df_explicit['ir_intensity'].to_numpy(), rtol=1e-12)
+
+
+def test_ir_no_time_column_no_dt(sinusoidal_dipole):
+    """Signal without a time column and no explicit dt should raise ValueError."""
+    no_time_df = sinusoidal_dipole.drop(columns=['time'])
+    with pytest.raises(ValueError, match='dt must be provided'):
+        get_ir_spectrum(no_time_df, column='mu')
+
+
 # ── get_raman_spectrum ────────────────────────────────────────────────────────
 
 @pytest.fixture
