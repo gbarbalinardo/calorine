@@ -38,17 +38,17 @@ def structures():
 
 
 @pytest.fixture
-def setup_parameters(request):
+def setup_parameters(request, tmp_path):
     if request.param == 'kfold':
         return dict(mode='kfold',
-                    rootdir='test_dir',
+                    rootdir=f'{tmp_path}/test_dir',
                     seed=42,
                     n_splits=3,
                     overwrite=True,
                     train_fraction=None)
     elif request.param == 'bagging':
         return dict(mode='bagging',
-                    rootdir='test_dir',
+                    rootdir=f'{tmp_path}/test_dir',
                     train_fraction=0.8,
                     seed=42,
                     n_splits=3,
@@ -139,6 +139,7 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
                          indirect=['setup_parameters'])
 def test_setup_training_existing_dir_no_overwrite(nep_parameters, structures, setup_parameters):
+    setup_training(nep_parameters, structures, **setup_parameters)
     setup_parameters['overwrite'] = False
     with pytest.raises(FileExistsError) as excinfo:
         setup_training(nep_parameters, structures, **setup_parameters)
@@ -243,7 +244,7 @@ def test_setup_fine_tuning_nep89_success(finetuning_parameters,
                                          structures,
                                          setup_parameters):
     nep, restart = dummy_nep_files
-
+    rootdir = setup_parameters['rootdir']
     setup_fine_tuning_nep89(
         nep=nep,
         restart=restart,
@@ -252,13 +253,17 @@ def test_setup_fine_tuning_nep89_success(finetuning_parameters,
         **setup_parameters
     )
 
-    path = join_path(setup_parameters['rootdir'], 'nepmodel_full')
+    path = join_path(rootdir, 'nepmodel_full')
     read_parameters = read_nepfile(join_path(path, 'nep.in'))
 
     # Check that fine_tune flag is written
     assert 'fine_tune' in read_parameters
-    assert nep.as_posix() in read_parameters['fine_tune']
-    assert restart.as_posix() in read_parameters['fine_tune']
+    assert 'nep.txt' in read_parameters['fine_tune']
+    assert 'nep.restart' in read_parameters['fine_tune']
+
+    # Assert that the paths for nep.txt and nep.restart are correct
+    assert read_parameters['fine_tune'].split(' ')[0] == '../../nep.txt'
+    assert read_parameters['fine_tune'].split(' ')[1] == '../../nep.restart'
 
     for key, val in finetuning_parameters.items():
         assert key in read_parameters.keys()
@@ -278,6 +283,23 @@ def test_setup_fine_tuning_nep89_success(finetuning_parameters,
     for key, val in nep89_defaults.items():
         assert key in read_parameters.keys()
         assert np.all(read_parameters[key] == val)
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_valid_parameter(dummy_nep_files,
+                                                 structures,
+                                                 setup_parameters):
+    nep, restart = dummy_nep_files
+    valid_parameters = dict(save_potential=[100, 0, 1])
+    # Should not raise
+    setup_fine_tuning_nep89(
+        nep=nep,
+        restart=restart,
+        parameters=valid_parameters,
+        structures=structures,
+        **setup_parameters
+    )
 
 
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
@@ -328,6 +350,23 @@ def test_setup_fine_tuning_nep89_missing_restart_file(dummy_nep_files,
     restart.unlink()  # remove file
 
     with pytest.raises(FileNotFoundError):
+        setup_fine_tuning_nep89(
+            nep=nep,
+            restart=restart,
+            parameters=dict(),
+            structures=structures,
+            **setup_parameters
+        )
+
+
+@pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
+                         indirect=['setup_parameters'])
+def test_setup_fine_tuning_nep89_missing_rootdir(dummy_nep_files,
+                                                 structures,
+                                                 setup_parameters):
+    nep, restart = dummy_nep_files
+    setup_parameters['rootdir'] = None
+    with pytest.raises(ValueError, match='rootdir'):
         setup_fine_tuning_nep89(
             nep=nep,
             restart=restart,
