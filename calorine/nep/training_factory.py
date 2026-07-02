@@ -181,25 +181,6 @@ def setup_fine_tuning_nep89(parameters: NamedTuple,
     kwargs_to_setup_training:
         See the dosctring for `setup_training` for the rest of the parameters.
     """
-    allowed_parameters = ['type',
-                          'lambda_1',
-                          'lambda_2',
-                          'lambda_e',
-                          'lambda_f',
-                          'lambda_v',
-                          'generation',
-                          'population',
-                          'batch']
-
-    for param in parameters.keys():
-        if param not in allowed_parameters:
-            raise ValueError(f'Parameter {param} not allowed when fine-tuning.')
-
-    if not Path(nep).is_file():
-        raise FileNotFoundError(f'{nep} does not exist.')
-    if not Path(restart).is_file():
-        raise FileNotFoundError(f'{restart} does not exist.')
-
     # Default parameters that need to be set for NEP89.
     nep89_parameters = dict(version=4,
                             zbl=2,
@@ -209,5 +190,23 @@ def setup_fine_tuning_nep89(parameters: NamedTuple,
                             l_max=[4, 2, 1],
                             neuron=80)
 
-    fine_tuning = (dict(fine_tune=[str(nep), str(restart)]) | parameters | nep89_parameters)
+    for param in parameters.keys():
+        if param in nep89_parameters.keys():
+            raise ValueError(f'Parameter {param} not allowed when fine-tuning.')
+
+    if not Path(nep).is_file():
+        raise FileNotFoundError(f'{nep} does not exist.')
+    if not Path(restart).is_file():
+        raise FileNotFoundError(f'{restart} does not exist.')
+
+    # wrap nep89 and restart paths such that they match the subfolders written
+    # by setup_training
+    rootdir = kwargs_to_setup_training['rootdir']
+    if rootdir is None:
+        raise ValueError('The keyword `rootdir` must be set for setup_training.')
+    directory = Path(f'{rootdir}/nepmodel_full')
+    fine_tune_paths = [str(Path(file).relative_to(directory, walk_up=True))
+                       for file in [nep, restart]]
+
+    fine_tuning = (dict(fine_tune=fine_tune_paths) | parameters | nep89_parameters)
     setup_training(fine_tuning, **kwargs_to_setup_training)
