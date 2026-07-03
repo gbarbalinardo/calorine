@@ -9,6 +9,7 @@ from ase.calculators.emt import EMT
 from ase.io import read
 from ase.units import GPa
 
+from calorine.env import calorine_getenv
 from calorine.nep import read_loss, read_nepfile, read_structures, setup_training
 
 
@@ -76,7 +77,8 @@ def test_nep_execution(nep_parameters, structures, setup_parameters):
         setup_training(nep_parameters, structures, **setup_parameters)
 
         path = join_path(setup_parameters['rootdir'], 'nepmodel_full')
-        result = subprocess.run(['nep'], capture_output=True, cwd=path)
+        result = subprocess.run(
+            [calorine_getenv('NEP_COMMAND')], capture_output=True, cwd=path)
         assert 'Finished running nep.' in str(result.stdout)
 
         # check that read_loss runs
