@@ -8,6 +8,7 @@ import numpy as np
 from ase import Atoms
 
 import _nepy
+from calorine.env import calorine_getenv
 from calorine.nep.model import _get_nep_contents
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
@@ -318,7 +319,7 @@ def get_dipole_gradient(
     method: str = 'central difference',
     displacement: float = 0.01,
     charge: float = 1.0,
-    nep_command: str = 'nep',
+    nep_command: Optional[str] = None,
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the dipole gradient for a given structure using finite differences.
@@ -345,7 +346,9 @@ def get_dipole_gradient(
         Used for correcting the dipoles before computing the gradient.
         Defaults to ``1.0``.
     nep_command
-        Command for running the NEP executable. Defaults to ``'nep'``.
+        Command for running the NEP executable.
+        Default: ``nep``, or the value of the ``CALORINE_NEP_COMMAND``
+        environment variable if set.
     debug
         Flag to toggle debug mode. Prints GPUMD output (if applicable). Defaults to ``False``.
 
@@ -582,7 +585,7 @@ def _dipole_gradient_nep(
     method: str = 'central difference',
     displacement: float = 0.01,
     charge: float = 1.0,
-    nep_command: str = 'nep',
+    nep_command: Optional[str] = None,
 ) -> np.ndarray:
     """Calculates the dipole gradient with finite differences, using the NEP executable.
 
@@ -605,7 +608,9 @@ def _dipole_gradient_nep(
         Used for correcting the dipoles before computing the gradient.
         Defaults to 1.0.
     nep_command
-        Command for running the NEP executable. Defaults to ``'nep'``.
+        Command for running the NEP executable.
+        Default: ``nep``, or the value of the ``CALORINE_NEP_COMMAND``
+        environment variable if set.
 
 
     Returns
@@ -724,7 +729,7 @@ def _set_dummy_energy_forces(structure: Atoms) -> Atoms:
 
 
 def _predict_dipole_batch(
-    structures: List[Atoms], model_filename: str, nep_command: str = 'nep'
+    structures: List[Atoms], model_filename: str, nep_command: Optional[str] = None
 ) -> np.ndarray:
     """Predicts dipoles for a set of structures using the NEP executable
     Note that the units are in (dipole units)/atom.
@@ -736,7 +741,9 @@ def _predict_dipole_batch(
     model_filename
         Path to NEP model in ``nep.txt`` format.
     nep_command
-        Command for running the NEP executable. Defaults to ``'nep'``.
+        Command for running the NEP executable.
+        Default: ``nep``, or the value of the ``CALORINE_NEP_COMMAND``
+        environment variable if set.
 
 
     Returns
@@ -770,6 +777,7 @@ def _predict_dipole_batch(
         write_structures(file, structures)
 
         # Execute nep
+        nep_command = nep_command or calorine_getenv('NEP_COMMAND')
         completed = run([nep_command], cwd=directory, capture_output=True)
         completed.check_returncode()
 

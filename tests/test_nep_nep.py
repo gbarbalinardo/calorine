@@ -255,7 +255,6 @@ def test_dipole_consistent_CPU_GPU(nep4_dipole):
     nep_dipole = _predict_dipole_batch(
         structures=[structure],
         model_filename=nep4_dipole,
-        nep_command='nep',
     ) * len(structure)
     delta = dipole - nep_dipole
     assert nep_dipole.shape == (1, 3)
@@ -303,7 +302,6 @@ def test_get_dipole_gradient(nep4_dipole):
         backend='nep',
         method='forward difference',
         charge=1.0,
-        nep_command='nep',
     )
 
     gradient_central_nep = get_dipole_gradient(
@@ -313,7 +311,6 @@ def test_get_dipole_gradient(nep4_dipole):
         backend='nep',
         method='central difference',
         charge=1.0,
-        nep_command='nep',
     )
 
     assert gradient_forward_nep.shape == (N, 3, 3)
@@ -454,7 +451,6 @@ def test_get_dipole_gradient_numeric(nep4_dipole):
         backend='nep',
         method='forward difference',
         charge=2.0,
-        nep_command='nep',
     )
     gradient = gradient_nep[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-6, rtol=1e-3)
@@ -504,7 +500,6 @@ def test_get_dipole_gradient_numeric_without_correction(nep4_dipole):
         backend='nep',
         method='forward difference',
         charge=0.0,
-        nep_command='nep',
     )
     gradient = gradient_nep[0, 0, :]
     assert np.allclose(expected, gradient, atol=1e-6, rtol=1e-3)
@@ -536,7 +531,6 @@ def test_get_dipole_gradient_nep_too_small_displacement(nep4_dipole):
             displacement=1e-6,
             backend='nep',
             method='forward difference',
-            nep_command='nep',
         )
     assert (
         record[0].message.args[0]
