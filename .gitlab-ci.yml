@@ -82,7 +82,7 @@ basic_tests:linux:
     - GPU
   script:
     - cd tutorials
-    - pytest --nbmake --nbmake-timeout=3600 $(find . -name '*.ipynb' | grep -v thermal_conductivity_from_bte)
+    - pytest --nbmake --nbmake-timeout=3600 $(find . -name 'tutorials/*.ipynb')
 
 test_tutorials:manual:
   image: $STABLE_IMAGE

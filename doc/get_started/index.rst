@@ -15,7 +15,8 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :caption: NEP calculators
    :maxdepth: 2
 
-   calculators
+   ase_calculators
+   structure_analysis
 
 .. _model_training_tutorial:
 
@@ -23,10 +24,10 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :caption: Training NEP models
    :maxdepth: 2
 
-   generate_training_structures_and_training
-   tnep_polarization
-   tnep_susceptibility
-   modifying_models
+   nep_training
+   tnep_polarization_training
+   tnep_susceptibility_training
+   nep_model_modification
 
 .. _phonons_tutorial:
 .. _free_energy_tutorial:
@@ -35,15 +36,13 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :caption: Working with NEP models
    :maxdepth: 2
 
-   structure_relaxation
-   phonons
-   elastic_stiffness_tensor
-   free_energy_tutorial
-   thermal_conductivity_from_bte
-   simulating_ins
-   dielectric_function
-   predicting_ir_spectrum
-   predicting_raman_spectrum
+   phonons_and_elastic_properties
+   free_energy_calculations
+   thermal_conductivity_bte
+   inelastic_neutron_scattering
+   dielectric_functions
+   ir_spectra
+   raman_spectra
 
 .. _nep_analysis_tutorial:
 
@@ -51,9 +50,8 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    :caption: Analyzing NEP models
    :maxdepth: 2
 
-   nep_descriptors
    nep_model_inspection
-   visualize_descriptor_space_with_pca
+   descriptor_space_pca
 
 .. _misc:
 

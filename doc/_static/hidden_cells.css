@@ -25,15 +25,23 @@ div.nbinput.container * {
 	text-align: center;
 }
 
-.my-nbsphinx-showbutton {
+div.my-nbsphinx-showbutton.highlight,
+div.my-nbsphinx-hidebutton.highlight {
+    background-color: var(--pst-color-surface);
+    border-color: var(--pst-color-border);
+    border: 1px solid;
+    border-radius: 0px;
+}
+
+div.my-nbsphinx-showbutton {
     /* Block is folded, hide the showbutton */
     display: none;
 }
-.my-nbsphinx-folded .my-nbsphinx-showbutton {
+div.my-nbsphinx-folded .my-nbsphinx-showbutton {
     /* Block is folded, show the showbutton */
     display: block;
 }
-.my-nbsphinx-folded .my-nbsphinx-hidebutton {
+div.my-nbsphinx-folded .my-nbsphinx-hidebutton {
     /* Block is folded, hide the hidebutton */
     display: none;
 }
