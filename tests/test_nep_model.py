@@ -705,6 +705,16 @@ def test_read_malformed_potential(tmp_path):
     assert 'Failed to parse line 7 from' in str(e)
 
 
+def test_read_malformed_potential_empty_line(tmp_path):
+    """Should fail, raising an IOError, for a blank line in nep.txt."""
+    p = tmp_path / 'nep.txt'
+    rows = ['nep3 2 C H', '', 'cutoff 8 4 12 12']
+    p.write_text('\n'.join(rows))
+    with pytest.raises(IOError) as e:
+        read_model(p)
+    assert 'Empty line number 1' in str(e)
+
+
 def test_read_malformed_restart(tmp_path):
     """Should fail, raising an IOError."""
     nep_file = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
@@ -718,6 +728,18 @@ def test_read_malformed_restart(tmp_path):
     with pytest.raises(IOError) as e:
         model.read_restart(p)
     assert 'Failed to parse line 0 from' in str(e)
+
+
+def test_read_malformed_restart_empty_line(tmp_path):
+    """Should fail, raising an IOError, for a blank line in nep.restart."""
+    nep_file = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    model = read_model(nep_file)
+
+    p = tmp_path / 'nep.restart'
+    p.write_text('\n'.join(['1.0 2.0', '', '3.0 4.0']))
+    with pytest.raises(IOError) as e:
+        model.read_restart(p)
+    assert 'Empty line number 1' in str(e)
 
 
 def test_read_invalid_nep_version(tmp_path):
@@ -776,6 +798,99 @@ def test_read_non_finite_cutoff(tmp_path, bad_value):
     with pytest.raises(ValueError) as e:
         read_model(p)
     assert 'Invalid model file; cutoff values must be finite' in str(e)
+
+
+def test_read_invalid_zbl_length(tmp_path):
+    """Should fail, raising a ValueError, for a zbl line with neither 2 nor 3 entries."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3_zbl 2 C H',
+        'zbl 1',
+        'cutoff 8 4 374 54',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; zbl line must have 2 or 3 entries, got 1' in str(e)
+
+
+def test_read_invalid_cutoff_length(tmp_path):
+    """Should fail, raising a ValueError, for a cutoff line whose entry count is
+    neither 4 (global cutoffs) nor 2*N_types+2 (typewise cutoffs)."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3 2 C H',
+        'cutoff 8 4 12 12 1',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'cutoff line must have 4 entries (global cutoffs) or 6 entries' \
+        ' (typewise cutoffs for 2 types), got 5' in str(e)
+
+
+def test_read_invalid_basis_size_length(tmp_path):
+    """Should fail, raising a ValueError, for a basis_size line without 2 entries."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; basis_size line must have 2 entries, got 1' in str(e)
+
+
+def test_read_invalid_n_max_length(tmp_path):
+    """Should fail, raising a ValueError, for an n_max line without 2 entries."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; n_max line must have 2 entries, got 1' in str(e)
+
+
+def test_read_invalid_l_max_length(tmp_path):
+    """Should fail, raising a ValueError, for an l_max line with more than 7 entries."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        'nep3 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 1 2 3 4 5 6 7 8',
+        'ANN 50 0100',
+    ]
+    text = '\n'.join(rows)
+    p.write_text(text)
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert 'Invalid model file; l_max line must have between 1 and 7 entries, got 8' in str(e)
 
 
 def test_read_restart_invalid_nep_version(tmp_path):

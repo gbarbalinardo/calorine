@@ -266,8 +266,7 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
                                  f' {ps.shape}  (expected: (-1, {size}))')
 
             if sname in ('virial', 'stress', 'polarizability'):
-                if ts is not None:
-                    ts = nep_reduced6_to_ase_voigt6(ts)
+                ts = nep_reduced6_to_ase_voigt6(ts)
                 ps = nep_reduced6_to_ase_voigt6(ps)
 
             if per_atom:

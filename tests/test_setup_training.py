@@ -307,6 +307,37 @@ def test_setup_training_fixed_split_requires_both_lists(nep_parameters, structur
     assert 'Both train_structures and test_structures must be provided' in str(excinfo.value)
 
 
+@pytest.mark.parametrize('kwarg,value,message', [
+    ('n_splits', 3, "n_splits cannot be set when mode='fixed'."),
+    ('train_fraction', 0.8, "train_fraction cannot be set when mode='fixed'."),
+    ('enforced_structures', [0, 1], "enforced_structures cannot be set when mode='fixed'."),
+])
+def test_setup_training_fixed_split_rejects_incompatible_kwargs(
+        nep_parameters, structures, tmp_path, kwarg, value, message):
+    kwargs = {kwarg: value}
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters,
+                       mode='fixed',
+                       train_structures=structures[:6],
+                       test_structures=structures[6:],
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True,
+                       **kwargs)
+    assert message in str(excinfo.value)
+
+
+@pytest.mark.parametrize('mode', ['kfold', 'bagging'])
+def test_setup_training_requires_structures_for_kfold_and_bagging(
+        nep_parameters, tmp_path, mode):
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters,
+                       structures=None,
+                       mode=mode,
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True)
+    assert f"structures must be provided when mode='{mode}'." in str(excinfo.value)
+
+
 def test_setup_training_kfold_rejects_train_structures(nep_parameters, structures, tmp_path):
     with pytest.raises(ValueError) as excinfo:
         setup_training(nep_parameters,

@@ -241,6 +241,18 @@ def test_command_argument_overrides_environment_variable(
         )
 
 
+def test_nonzero_return_code_raises(monkeypatch, nep4_PbTe, PbTe_structures):
+    import subprocess
+
+    def fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(args=args, returncode=1, stdout='',
+                                           stderr='nep failed: boom')
+
+    monkeypatch.setattr('calorine.tools.prediction.subprocess.run', fake_run)
+    with pytest.raises(RuntimeError, match='boom'):
+        batch_predict_properties(PbTe_structures, nep4_PbTe)
+
+
 def test_nep_command_default(monkeypatch):
     monkeypatch.delenv('CALORINE_NEP_COMMAND', raising=False)
     assert calorine_getenv('NEP_COMMAND') == 'nep'
