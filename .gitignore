@@ -16,11 +16,21 @@ reference-data/
 benchmark/logs*
 *.fcp
 phono3py_workdir
-tutorials/dpdt*.txt
-tutorials/nep.*
-tutorials/water-ir*
-tutorials/tnep-tutorial/
-tutorials/barium-zirconate-*
+tutorials/ase_calculators/
+tutorials/descriptor_space_pca/
+tutorials/dielectric_functions/
+tutorials/free_energy_calculations/
+tutorials/inelastic_neutron_scattering/
+tutorials/ir_spectra/
+tutorials/nep_model_modification/
+tutorials/nep_model_inspection/
+tutorials/nep_training/
+tutorials/phonons_and_elastic_properties/
+tutorials/raman_spectra/
+tutorials/structure_analysis/
+tutorials/thermal_conductivity_bte/
+tutorials/tnep_polarization_training/
+tutorials/tnep_susceptibility_training/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
