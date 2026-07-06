@@ -1049,7 +1049,13 @@ class Model:
         self.restart_parameters = restart
 
     def write_restart(self, filename: str):
-        """Write NEP restart parameters to file in `nep.restart` format."""
+        """Write the restart parameters to file in `nep.restart` format.
+
+        Parameters
+        ----------
+        filename
+            Output file name.
+        """
         keys = self.types if self.version in (4, 5) else ['all_species']
         suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
         columns = []

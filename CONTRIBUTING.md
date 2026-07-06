@@ -151,24 +151,25 @@ As an issue reporter:
      Good practise is to write a
      [user story](https://www.mountaingoatsoftware.com/agile/user-stories),
      e.g.:
-         1. _As a user at a neutron source, I would like to be able to compare_
-            _my acquired powder diffraction data with `icet` simulations, so that_
-            _I can explain my temperature dependent observations._
+         1. _As a user, I would like to be able to train a NEP potential for a_
+            _new material system with `calorine`, so that I can run large-scale_
+            _molecular dynamics simulations with GPUMD._
          2. _As a developer, I would like to easily figure out how to best_
-            _contribute to the `icet` project._
+            _contribute to the `calorine` project._
 
          For a discussion of good user stories, see
      [discussion on Mountain Goat's homepage](https://www.mountaingoatsoftware.com/agile/user-stories)
-     It is also a good idea to describe how a succesful implementation can be
+     It is also a good idea to describe how a successful implementation can be
      demonstrated. For example for the above user stories we can write:
-         1. DEMO: Demonstrate that a user via Python can;
-             1. Import neutron powder diffraction data
-             2. Carry out an `icet`/`mchammer` simulation at finite temperature
-             3. Calculate the scattering curves from the ensemble obtained from
-                the `icet`/`mchammer` simulation
-             4. Plot experimental data and simulation data in the same widget
+         1. DEMO: Demonstrate that a user via Python can
+             1. Set up NEP training input files with `calorine.nep.setup_training`
+             2. Train a NEP potential using GPUMD
+             3. Evaluate the trained potential on new structures with `CPUNEP` or
+                `GPUNEP`
+             4. Analyze the training and prediction results, e.g., via a parity
+                plot
          2. DEMO: A potential developer, rather than an actual developer, can
-            1. find the contribution guidelines when pointed to the `icet`
+            1. find the contribution guidelines when pointed to the `calorine`
                homepage
             2. Contribute successfully to the code (i.e. pass a review) after
                having read the guidelines.

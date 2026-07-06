@@ -25,6 +25,7 @@ graphviz_output_format = 'svg'
 templates_path = ['_templates']
 default_role = 'code'
 source_suffix = '.rst'
+exclude_patterns = ['**.ipynb_checkpoints']
 master_doc = 'index'
 pygments_style = 'sphinx'
 todo_include_todos = False
