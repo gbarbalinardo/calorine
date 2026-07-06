@@ -133,10 +133,7 @@ def _sort_descriptor_parameters(parameters: list[float],
     """
     # split up descriptor by chemical species and radial/angular
     n_types = len(types)
-    n = len(parameters) / (n_types * n_types)
-    if not n.is_integer():
-        raise ValueError('Invalid model file; number of descriptor groups must be an integer')
-    n = int(n)
+    n = len(parameters) // (n_types * n_types)
 
     m = (n_max_radial + 1) * (n_basis_radial + 1)
     descriptor_weights = parameters.reshape((n, n_types * n_types)).T

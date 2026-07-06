@@ -613,6 +613,19 @@ def test_get_parity_data_norm_atomic_v_polarizability(PbTe):
     assert np.allclose(df['predicted'][0][0], correct)
 
 
+def test_get_parity_data_norm_atomic_v_invalid_size(PbTe):
+    """atomic_v norm raises ValueError for component counts other than 3 or 6."""
+    atoms = PbTe.copy()
+    v = np.array([[1., 2., 3., 4.], [5., 6., 7., 8.]])
+    atoms.new_array('atomic_v_target', v)
+    atoms.new_array('atomic_v_predicted', v)
+
+    with pytest.raises(ValueError) as e:
+        get_parity_data(structures=[atoms], property='atomic_v', selection=['norm'],
+                        flatten=False)
+    assert 'Cannot handle selection=`norm` with property=`atomic_v` of size 4.' in str(e)
+
+
 @pytest.mark.parametrize('property, selection', [('stress', ['pressure'])])
 def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
     """Extracts parity data from a list of structures, calculating the pressure"""
