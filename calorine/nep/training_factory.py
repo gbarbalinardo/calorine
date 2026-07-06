@@ -1,7 +1,8 @@
+import warnings
 from os import makedirs
 from pathlib import Path
 from os.path import exists, join as join_path
-from typing import List, NamedTuple, Optional
+from typing import NamedTuple
 
 import numpy as np
 from ase import Atoms
@@ -11,8 +12,10 @@ from .io import write_nepfile, write_structures
 
 
 def setup_training(parameters: NamedTuple,
-                   structures: List[Atoms],
-                   enforced_structures: List[int] = [],
+                   structures: list[Atoms] = None,
+                   train_structures: list[Atoms] = None,
+                   test_structures: list[Atoms] = None,
+                   enforced_structures: list[int] = [],
                    rootdir: str = '.',
                    mode: str = 'kfold',
                    n_splits: int = None,
@@ -26,59 +29,108 @@ def setup_training(parameters: NamedTuple,
     Parameters
     ----------
     parameters
-        dictionary containing the parameters to be set in the nep.in file;
-        see `here <https://gpumd.org/nep/input_parameters/index.html>`__
-        for an overview of these parameters
+        Dictionary containing the parameters to be set in the nep.in file.
+        See `here <https://gpumd.org/nep/input_parameters/index.html>`__
+        for an overview of these parameters.
     structures
-        list of structures to be included
+        List of structures to be included. Required for modes ``'kfold'`` and
+        ``'bagging'``, and must not be set when mode ``'fixed'`` is used.
+    train_structures
+        Pre-defined list of training structures. Only used (and required) when mode
+        ``'fixed'`` is used.
+    test_structures
+        Pre-defined list of test structures. Only used (and required) when mode
+        ``'fixed'`` is used.
     enforced_structures
-        structures that _must_ be included in the training set, provided in the form
-        of a list of indices that refer to the content of the ``structures`` parameter
+        Structures that _must_ be included in the training set, provided in the form
+        of a list of indices that refer to the content of the ``structures`` parameter.
+        Must not be set when mode ``'fixed'`` is used.
     rootdir
-        root directory in which to create the input files
+        Root directory in which to create the input files.
     mode
-        how the test-train split is performed. Options: ``'kfold'`` and ``'bagging'``
+        How the test-train split is performed. Options: ``'kfold'``, ``'bagging'``,
+        and ``'fixed'``. ``'fixed'`` bypasses the split logic entirely and writes
+        ``train_structures``/``test_structures`` as given directly to a single
+        ``nepmodel`` directory under ``rootdir``, rather than the
+        ``nepmodel_full``/``nepmodel_split*`` directories written by ``'kfold'``/
+        ``'bagging'``.
     n_splits
-        number of splits of the input structures in training and test sets that ought to be
-        performed; by default no split will be done and all input structures will be used
-        for training
+        Number of splits of the input structures in training and test sets that ought to be
+        performed. By default no split will be done and all input structures will be used
+        for training. Must not be set when mode ``'fixed'`` is used.
     train_fraction
-        fraction of structures to use for training when mode ``'bagging'`` is used
+        Fraction of structures to use for training when mode ``'bagging'`` is used.
+        Must not be set when mode ``'fixed'`` is used.
     seed
-        random number generator seed to be used; this ensures reproducability
+        Random number generator seed to be used. This ensures reproducability.
     overwrite
-        if True overwrite the content of ``rootdir`` if it exists
+        If True overwrite the content of ``rootdir`` if it exists.
     """
     if exists(rootdir) and not overwrite:
         raise FileExistsError('Output directory exists.'
                               ' Set overwrite=True in order to override this behavior.')
 
-    if n_splits is not None and (n_splits <= 0 or n_splits > len(structures)):
-        raise ValueError(f'n_splits ({n_splits}) must be positive and'
-                         f' must not exceed {len(structures)}.')
+    if mode == 'fixed':
+        if train_structures is None or test_structures is None:
+            raise ValueError('Both train_structures and test_structures must be'
+                             " provided when mode='fixed'.")
+        if structures is not None:
+            raise ValueError("structures cannot be set when mode='fixed'.")
+        if n_splits is not None:
+            raise ValueError("n_splits cannot be set when mode='fixed'.")
+        if train_fraction is not None:
+            raise ValueError("train_fraction cannot be set when mode='fixed'.")
+        if enforced_structures:
+            raise ValueError("enforced_structures cannot be set when mode='fixed'.")
+    elif mode in ('kfold', 'bagging'):
+        if structures is None:
+            raise ValueError(f"structures must be provided when mode='{mode}'.")
+        if train_structures is not None or test_structures is not None:
+            raise ValueError('train_structures/test_structures cannot be set'
+                             f" when mode='{mode}'.")
 
-    if mode == 'kfold' and train_fraction is not None:
-        raise ValueError(f'train_fraction cannot be set when mode {mode} is used')
-    elif mode == 'bagging' and (train_fraction <= 0 or train_fraction > 1):
-        raise ValueError(f'train_fraction ({train_fraction}) must be in (0,1]')
+        if n_splits is not None and (n_splits <= 0 or n_splits > len(structures)):
+            raise ValueError(f'n_splits ({n_splits}) must be positive and'
+                             f' must not exceed {len(structures)}.')
+
+        if mode == 'kfold' and train_fraction is not None:
+            raise ValueError(f'train_fraction cannot be set when mode {mode} is used')
+        elif mode == 'bagging' and (train_fraction <= 0 or train_fraction > 1):
+            raise ValueError(f'train_fraction ({train_fraction}) must be in (0,1]')
 
     rs = np.random.RandomState(seed)
     _prepare_training(parameters, structures, enforced_structures,
-                      rootdir, mode, n_splits, train_fraction, rs)
+                      rootdir, mode, n_splits, train_fraction, rs,
+                      train_structures=train_structures, test_structures=test_structures)
 
 
 def _prepare_training(parameters: NamedTuple,
-                      structures: List[Atoms],
-                      enforced_structures: List[int],
+                      structures: list[Atoms],
+                      enforced_structures: list[int],
                       rootdir: str,
                       mode: str,
-                      n_splits: Optional[int],
-                      train_fraction: Optional[float],
-                      rs: np.random.RandomState) -> None:
+                      n_splits: int | None,
+                      train_fraction: float | None,
+                      rs: np.random.RandomState,
+                      train_structures: list[Atoms] | None = None,
+                      test_structures: list[Atoms] | None = None) -> None:
     """Prepares training and test sets and writes structural data as well as parameters files.
 
     See docstring for `setup_training` for documentation of parameters.
     """
+    if mode == 'fixed':
+        overlap = set(id(s) for s in train_structures) & set(id(s) for s in test_structures)
+        if overlap:
+            warnings.warn(f'{len(overlap)} structure(s) appear in both train_structures'
+                          ' and test_structures.')
+
+        dirname = join_path(rootdir, 'nepmodel')
+        makedirs(dirname, exist_ok=True)
+        write_structures(join_path(dirname, 'train.xyz'), train_structures)
+        write_structures(join_path(dirname, 'test.xyz'), test_structures)
+        write_nepfile(parameters, dirname)
+        return
+
     dirname = join_path(rootdir, 'nepmodel_full')
     makedirs(dirname, exist_ok=True)
     _write_structures(structures, dirname, list(set(range(len(structures)))), [0])
@@ -134,10 +186,10 @@ def _prepare_training(parameters: NamedTuple,
         raise ValueError(f'Unknown value for mode: {mode}.')
 
 
-def _write_structures(structures: List[Atoms],
+def _write_structures(structures: list[Atoms],
                       dirname: str,
-                      train_selection: List[int],
-                      test_selection: List[int]):
+                      train_selection: list[int],
+                      test_selection: list[int]):
     """Writes structures in format readable by nep executable.
 
     See docstring for `setup_training` for documentation of parameters.

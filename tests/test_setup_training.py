@@ -236,6 +236,90 @@ def test_setup_training_with_enforced(nep_parameters, structures, setup_paramete
             assert np.sum([s.info['index'] == enforced_index for s in train_structures]) == 1
 
 
+# --- Fixed train/test split ---
+def test_setup_training_fixed_split_basic(nep_parameters, structures, tmp_path):
+    train_structures = structures[:6]
+    test_structures = structures[6:]
+    rootdir = f'{tmp_path}/test_dir'
+
+    setup_training(nep_parameters,
+                   mode='fixed',
+                   train_structures=train_structures,
+                   test_structures=test_structures,
+                   rootdir=rootdir,
+                   overwrite=True)
+
+    path = join_path(rootdir, 'nepmodel')
+    assert exists(path), 'nepmodel subdirectory not created'
+    assert exists(join_path(path, 'train.xyz')), 'Training structures not written'
+    assert exists(join_path(path, 'test.xyz')), 'Testing structures not written'
+    assert exists(join_path(path, 'nep.in')), 'nep.in not written'
+
+    read_train_structures = read(join_path(path, 'train.xyz'), ':')
+    read_test_structures = read(join_path(path, 'test.xyz'), ':')
+    assert [s.info['index'] for s in read_train_structures] == \
+        [s.info['index'] for s in train_structures]
+    assert [s.info['index'] for s in read_test_structures] == \
+        [s.info['index'] for s in test_structures]
+
+    assert not exists(join_path(rootdir, 'nepmodel_full')), \
+        'nepmodel_full should not be created in fixed mode'
+    assert not exists(join_path(rootdir, 'nepmodel_split1')), \
+        'nepmodel_split* should not be created in fixed mode'
+
+
+def test_setup_training_fixed_split_warns_on_overlap(nep_parameters, structures, tmp_path):
+    train_structures = structures[:6]
+    test_structures = structures[4:]  # overlaps with train_structures[4:6]
+
+    with pytest.warns(UserWarning, match='appear in both train_structures and test_structures'):
+        setup_training(nep_parameters,
+                       mode='fixed',
+                       train_structures=train_structures,
+                       test_structures=test_structures,
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True)
+
+
+def test_setup_training_fixed_split_rejects_structures(nep_parameters, structures, tmp_path):
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters,
+                       structures=structures,
+                       mode='fixed',
+                       train_structures=structures[:6],
+                       test_structures=structures[6:],
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True)
+    assert "structures cannot be set when mode='fixed'" in str(excinfo.value)
+
+
+@pytest.mark.parametrize('missing', ['train_structures', 'test_structures'])
+def test_setup_training_fixed_split_requires_both_lists(nep_parameters, structures,
+                                                        tmp_path, missing):
+    kwargs = dict(train_structures=structures[:6], test_structures=structures[6:])
+    kwargs[missing] = None
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters,
+                       mode='fixed',
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True,
+                       **kwargs)
+    assert 'Both train_structures and test_structures must be provided' in str(excinfo.value)
+
+
+def test_setup_training_kfold_rejects_train_structures(nep_parameters, structures, tmp_path):
+    with pytest.raises(ValueError) as excinfo:
+        setup_training(nep_parameters,
+                       structures=structures,
+                       mode='kfold',
+                       n_splits=3,
+                       train_structures=structures[:6],
+                       rootdir=f'{tmp_path}/test_dir',
+                       overwrite=True)
+    assert "train_structures/test_structures cannot be set when mode='kfold'" \
+        in str(excinfo.value)
+
+
 # --- Setup fine tuning ---
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
                          indirect=['setup_parameters'])
