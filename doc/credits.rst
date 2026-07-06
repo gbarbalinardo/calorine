@@ -15,7 +15,7 @@ When using :program:`calorine` in your research, including packages that you bui
 
 * *calorine: A Python package for constructing and sampling neuroevolution potential models* |br|
   Lindgren *et al.*,
-  Journal of Open Source Software **9(95)**, 6264 (2024) |br|
+  Journal of Open Source Software **9**, 6264 (2024) |br|
   `doi: 10.21105/joss.06264  <https://doi.org/10.21105/joss.06264>`_ |br|
 * *GPUMD: A package for constructing accurate machine-learned potentials and performing highly efficient atomistic simulations* |br|
   Fan *et al.*,

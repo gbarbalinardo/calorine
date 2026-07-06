@@ -15,28 +15,28 @@ It provides ASE calculators, IO functions for reading and writing :program:`GPUM
    :gutter: 2
 
    .. grid-item-card:: Training analysis
-      :link: model_training_tutorial
+      :link: nep_training_tutorial
       :link-type: ref
 
       .. image:: _static/parity-plot.png
          :width: 100%
 
    .. grid-item-card:: Model manipulation
-      :link: nep_analysis_tutorial
+      :link: nep_model_modification_tutorial
       :link-type: ref
 
       .. image:: _static/model-analysis.png
          :width: 100%
 
    .. grid-item-card:: Phonon dispersions
-      :link: phonons_tutorial
+      :link: phonons_and_elastic_properties_tutorial
       :link-type: ref
 
       .. image:: _static/phonon-dispersion.png
          :width: 100%
 
    .. grid-item-card:: Free energy analysis
-      :link: free_energy_tutorial
+      :link: free_energy_calculations_tutorial
       :link-type: ref
 
       .. image:: _static/phase-diagram.png
