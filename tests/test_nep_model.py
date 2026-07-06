@@ -14,6 +14,7 @@ def test_read_potential_case1():
     """Reads a NEP3 nep.txt file"""
     potential = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
     assert potential.zbl == (1, 2)
+    assert potential.zbl_typewise_cutoff_factor is None
     assert potential.radial_cutoff == 8
     assert potential.angular_cutoff == 4
     assert potential.n_max_radial == 8
@@ -28,6 +29,19 @@ def test_read_potential_case1():
     assert potential.n_basis_radial == 12
     assert potential.n_basis_angular == 12
     assert potential.n_neuron == 50
+
+
+def test_read_potential_zbl_typewise_cutoff_factor():
+    """Reads a NEP3 nep.txt file with a typewise cutoff factor on the zbl line"""
+    potential = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt')
+    assert potential.zbl == (1, 2)
+    assert potential.zbl_typewise_cutoff_factor == 0.7
+
+    with tempfile.NamedTemporaryFile() as tmp:
+        potential.write(tmp.name)
+        rewritten = read_model(tmp.name)
+    assert rewritten.zbl == (1, 2)
+    assert rewritten.zbl_typewise_cutoff_factor == 0.7
 
 
 def test_read_potential_case2():

@@ -351,14 +351,12 @@ class Model:
         Maximum number of neighbors in neighbor list for radial terms.
     max_neighbors_angular : int
         Maximum number of neighbors in neighbor list for angular terms.
-    radial_typewise_cutoff_factor : float
-        The radial cutoff factor if use_typewise_cutoff is used.
-    angular_typewise_cutoff_factor : float
-        The angular cutoff factor if use_typewise_cutoff is used.
     zbl : tuple[float, float]
         Inner and outer cutoff for transition to ZBL potential.
     zbl_typewise_cutoff_factor : float
-        Typewise cutoff when use_typewise_cutoff_zbl is used.
+        Optional typewise cutoff factor for the ZBL potential, corresponding to an
+        optional third value on the ``zbl`` line in ``nep.txt`` when
+        ``use_typewise_cutoff_zbl`` is enabled during training. ``None`` if not set.
     n_basis_radial : int
         Number of radial basis functions :math:`n_\mathrm{basis}^\mathrm{R}`.
     n_basis_angular : int
@@ -457,8 +455,6 @@ class Model:
     zbl_typewise_cutoff_factor: float = None
     max_neighbors_radial: int = None
     max_neighbors_angular: int = None
-    radial_typewise_cutoff_factor: float = None
-    angular_typewise_cutoff_factor: float = None
 
     _special_fields = [
         'ann_parameters',
@@ -915,7 +911,10 @@ class Model:
                 version_name += f'_{self.model_type}'
             f.write(f'{version_name} {len(self.types)} {" ".join(self.types)}\n')
             if self.zbl is not None:
-                f.write(f'zbl {" ".join(map(str, self.zbl))}\n')
+                zbl_tokens = list(self.zbl)
+                if self.zbl_typewise_cutoff_factor is not None:
+                    zbl_tokens.append(self.zbl_typewise_cutoff_factor)
+                f.write(f'zbl {" ".join(map(str, zbl_tokens))}\n')
             f.write('cutoff')
             if isinstance(self.radial_cutoff, float) and isinstance(self.angular_cutoff, float):
                 f.write(f' {self.radial_cutoff} {self.angular_cutoff}')
@@ -1605,6 +1604,16 @@ def read_model(filename: str, restart_file: str = None) -> Model:
             raise ValueError(f'Invalid model file; {fld} line is missing')
     if data['version'] not in [3, 4, 5]:
         raise ValueError('Invalid model file; only NEP versions 3, 4 and 5 are currently supported')
+
+    # split up zbl tuple (optional typewise cutoff factor as a third entry)
+    if 'zbl' in data:
+        if len(data['zbl']) == 3:
+            data['zbl_typewise_cutoff_factor'] = data['zbl'][2]
+            data['zbl'] = data['zbl'][:2]
+        elif len(data['zbl']) != 2:
+            raise ValueError(
+                f'Invalid model file; zbl line must have 2 or 3 entries, got {len(data["zbl"])}'
+            )
 
     # split up cutoff tuple
     N_types = len(data['types'])
