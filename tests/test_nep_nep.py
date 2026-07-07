@@ -726,7 +726,7 @@ def _get_shifted_polarizability(model, structure, d, atom=0, cartesian=0):
         ])
 def test_get_polarizability_gradient_numeric(nep4_pol, component, index):
     """Compare gradient to manually computed, for a two atom system"""
-    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]])
+    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]], cell=[100, 100, 100])
     # Calculate expected polarizability gradient
     displacement = 0.01
     expected_full = []
@@ -765,7 +765,7 @@ def test_get_polarizability_gradient_numeric(nep4_pol, component, index):
 
 def test_get_polarizability_gradient_numeric_hardcoded(nep4_pol):
     """Compare gradient to manually computed, for a two atom system"""
-    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]])
+    structure = Atoms('OH', [[0, 0, 0], [0, 0, 1.5]], cell=[100, 100, 100])
 
     # Coompute numerical value
     # pol = (

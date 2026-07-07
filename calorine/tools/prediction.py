@@ -117,7 +117,13 @@ def batch_predict_properties(
             if charge_mode:
                 prepared.arrays['bec'] = np.zeros((len(prepared), 9))
             prepared_structures.append(prepared)
-        write_structures(os.path.join(directory, 'train.xyz'), prepared_structures)
+        with warnings.catch_warnings():
+            # prepared_structures carry a placeholder zero energy/forces (stress is not
+            # part of that placeholder), so the resulting warning is expected noise
+            warnings.filterwarnings(
+                'ignore', message='Failed to retrieve stresses for structure',
+                category=UserWarning)
+            write_structures(os.path.join(directory, 'train.xyz'), prepared_structures)
 
         run_command = command or calorine_getenv('NEP_COMMAND')
         try:

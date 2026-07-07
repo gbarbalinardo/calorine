@@ -600,7 +600,11 @@ def test_calculator_reuse(PbTe, calculator, expected_energy):
     assert abs(e - expected_energy) < 1e-5
     new_structure = PbTe.repeat(2)
     new_structure.calc = calculator
-    e = new_structure.get_potential_energy()
+    if not calculator._use_temporary_directory:
+        with pytest.warns(UserWarning, match='is not empty'):
+            e = new_structure.get_potential_energy()
+    else:
+        e = new_structure.get_potential_energy()
     assert abs(e - 8 * expected_energy) < 1e-5
 
 

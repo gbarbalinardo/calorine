@@ -585,6 +585,7 @@ def test_read_runfile_malformed(tmpdir):
     ('thermo_ortho_v3.9.out', orthorombic_post_gpumd_v331),
     ('thermo_tri_v3.9.out', triclinic_post_gpumd_v331)
 ])
+@pytest.mark.filterwarnings(r'ignore:Number of rows in .thermo\.out. file')
 def test_read_thermodynamic_data(tmpdir, file, columns):
     thermo = tmpdir.join('thermo.out')
     with open(f'tests/example_files/{file}', 'r') as r:
@@ -759,8 +760,12 @@ def test_read_thermodynamic_data_run_in_errors(tmpdir, keywords, normalize, erro
             w.writelines(lines)
 
     # Read
-    with pytest.raises(error) as e:
-        read_thermodynamic_data(str(tmpdir), normalize=normalize)
+    if error is ValueError:
+        with pytest.warns(UserWarning), pytest.raises(error) as e:
+            read_thermodynamic_data(str(tmpdir), normalize=normalize)
+    else:
+        with pytest.raises(error) as e:
+            read_thermodynamic_data(str(tmpdir), normalize=normalize)
     assert message in str(e)
 
 

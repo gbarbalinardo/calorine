@@ -774,7 +774,14 @@ def _predict_dipole_batch(
 
         write_nepfile(parameters, directory)
         file = join_path(directory, 'train.xyz')
-        write_structures(file, structures)
+        with warnings.catch_warnings():
+            # this function only ever predicts dipoles; the input stress of the
+            # structures is irrelevant and usually absent, so the resulting
+            # warning is expected
+            warnings.filterwarnings(
+                'ignore', message='Failed to retrieve stresses for structure',
+                category=UserWarning)
+            write_structures(file, structures)
 
         # Execute nep
         nep_command = nep_command or calorine_getenv('NEP_COMMAND')
