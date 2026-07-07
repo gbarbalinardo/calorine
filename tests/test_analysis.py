@@ -50,6 +50,7 @@ def test_analyze_data(data, target_values):
         assert abs(res[key] - val) < 1e-6
 
 
+@pytest.mark.filterwarnings('ignore:invalid value encountered in divide:RuntimeWarning')
 def test_analyze_data_flat(data_flat, target_values_flat):
     """Tests the analyze_data function."""
     res = analyze_data(data_flat)
@@ -74,6 +75,7 @@ def test_get_autocorrelation_function(data):
         assert abs(autocorr[20 * i] - 1) < 1e-6
 
 
+@pytest.mark.filterwarnings('ignore:invalid value encountered in divide:RuntimeWarning')
 def test_get_autocorrelation_function_flat(data_flat):
     """Tests the calculation of autocorrelation function with a flat dataset."""
     autocorr = get_autocorrelation_function(data_flat)
@@ -107,6 +109,7 @@ def test_get_correlation_length(data, target_values):
     assert abs(corr_length - target_values['correlation_length']) < 1e-6
 
 
+@pytest.mark.filterwarnings('ignore:invalid value encountered in divide:RuntimeWarning')
 def test_get_correlation_length_flat(data_flat):
     """Tests calculation of correlation length with flat data series."""
     corr_length = get_correlation_length(data_flat)
@@ -119,6 +122,7 @@ def test_get_error_estimate(data, target_values):
     assert abs(error - target_values['error_estimate']) < 1e-6
 
 
+@pytest.mark.filterwarnings('ignore:invalid value encountered in divide:RuntimeWarning')
 def test_get_error_estimate_flat(data_flat):
     """Tests get_error_estimate function with flat data series."""
     error = get_error_estimate(data_flat)
