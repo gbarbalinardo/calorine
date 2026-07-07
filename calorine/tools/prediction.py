@@ -129,7 +129,11 @@ def batch_predict_properties(
             raise RuntimeError(
                 f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}')
 
-        predicted_structures, _ = read_structures(directory)
+        with warnings.catch_warnings():
+            # prediction mode never writes a test.xyz; the resulting warning is expected noise
+            warnings.filterwarnings(
+                'ignore', message=r'File .*test\.xyz not found\.', category=UserWarning)
+            predicted_structures, _ = read_structures(directory)
     finally:
         if use_temporary_directory:
             shutil.rmtree(directory)
