@@ -81,9 +81,9 @@ def test_get_force_constants_via_dispersion(material):
     structure, calculator, repeat, bandpath, (qpt_lin, frequencies) = material
     phonon = get_force_constants(structure, calculator, repeat)
     phonon.run_band_structure(bandpath)
-    band = phonon.get_band_structure_dict()
-    assert np.allclose(band['distances'], qpt_lin, atol=1e-6)
-    assert np.allclose(band['frequencies'][0], frequencies, atol=1e-4)
+    band = phonon.band_structure
+    assert np.allclose(band.distances, qpt_lin, atol=1e-6)
+    assert np.allclose(band.frequencies[0], frequencies, atol=1e-4)
 
 
 def test_get_force_constants_with_phonopy_kwargs():
@@ -114,10 +114,10 @@ def test_get_force_constants_with_custom_masses(material):
 
     phonon = get_force_constants(structure, calculator, repeat)
     phonon.run_band_structure(bandpath)
-    band = phonon.get_band_structure_dict()
-    assert np.allclose(band['distances'], qpt_lin, atol=1e-6)
+    band = phonon.band_structure
+    assert np.allclose(band.distances, qpt_lin, atol=1e-6)
     # Masses are doubled so frequencies are multipled by 1/sqrt(2)
-    assert np.allclose(band['frequencies'][0], frequencies * 1 / np.sqrt(2) , atol=1e-4)
+    assert np.allclose(band.frequencies[0], frequencies * 1 / np.sqrt(2) , atol=1e-4)
 
 
 def test_phonopy_to_ase_tools():
