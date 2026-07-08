@@ -9,7 +9,9 @@ Kramers-Kronig relation:
 
 Two private implementations are provided for validation purposes.
 The public entry point is :func:`apply_kramers_kronig`, which defaults to the O(n²) vectorized
-variant for accuracy; pass ``method='fft'`` for the O(n log n) approximation.
+variant for accuracy; pass ``method='fft'`` for the O(n log n) approximation. Since the
+vectorized variant keeps multiple n x n float64 matrices alive at once, it guards against
+accidental huge allocations via ``max_memory_gb``.
 """
 
 import numpy as np
@@ -92,7 +94,11 @@ def _kramers_kronig_fft(omega: np.ndarray, chi_imag: np.ndarray) -> np.ndarray:
     return -_hilbert(chi_full).imag[len(omega):]
 
 
-def apply_kramers_kronig(df: DataFrame, method: str = 'vectorized') -> DataFrame:
+def apply_kramers_kronig(
+    df: DataFrame,
+    method: str = 'vectorized',
+    max_memory_gb: float = 4.0,
+) -> DataFrame:
     r""" Apply the Kramers-Kronig relation to add the real part of the dielectric function.
 
     Takes the output of :func:`~calorine.tools.get_dielectric_function`, computes
@@ -111,10 +117,21 @@ def apply_kramers_kronig(df: DataFrame, method: str = 'vectorized') -> DataFrame
         with ``epsilon_imag``.
     method
         Integration method.  ``'vectorized'`` (default) uses an exact trapezoid rule
-        over an :math:`n \times n` matrix (:math:`\mathcal{O}(n^2)` time and memory);
-        ``'fft'`` uses an :math:`\mathcal{O}(n \log n)` Hilbert transform and is faster
-        for large arrays but approximates the principal-value integral.
+        over an :math:`n \times n` matrix (:math:`\mathcal{O}(n^2)` time and memory,
+        where :math:`n` is the number of rows of :attr:`df`); ``'fft'`` uses an
+        :math:`\mathcal{O}(n \log n)` Hilbert transform (:math:`\mathcal{O}(n)` memory)
+        and is faster for large arrays but approximates the principal-value integral.
         The two methods agree to within a few percent on typical grids.
+    max_memory_gb
+        When :attr:`method` is ``'vectorized'``, the peak memory footprint is
+        approximately :math:`3 \times 8n^2` bytes (three :math:`n \times n` ``float64``
+        buffers alive at once). If this estimate exceeds :attr:`max_memory_gb`,
+        :class:`ValueError` is raised before attempting the allocation, rather than
+        letting the process hang or get OOM-killed. Pass ``method='fft'``, a smaller
+        frequency grid (e.g. a smaller ``window_size`` in
+        :func:`~calorine.tools.get_dielectric_function`), or a larger
+        :attr:`max_memory_gb` to proceed anyway. Set to ``None`` to disable the check.
+        Ignored when :attr:`method` is ``'fft'``.
 
     Returns
     -------
@@ -124,10 +141,22 @@ def apply_kramers_kronig(df: DataFrame, method: str = 'vectorized') -> DataFrame
     if method not in ('fft', 'vectorized'):
         raise ValueError(f"method must be 'fft' or 'vectorized', got {method!r}")
 
-    kk = _kramers_kronig_fft if method == 'fft' else _kramers_kronig_vectorized
     omega = df['angular_frequency'].to_numpy()
     imag_cols = [c for c in df.columns if c.startswith('epsilon_imag')]
 
+    if method == 'vectorized':
+        n = len(omega)
+        estimated_gb = 3 * n ** 2 * 8 / 1e9
+        if max_memory_gb is not None and estimated_gb > max_memory_gb:
+            raise ValueError(
+                f"method='vectorized' would build a {n}x{n} matrix, requiring an "
+                f'estimated {estimated_gb:.1f} GB of memory (limit: {max_memory_gb} GB). '
+                "Use method='fft' (O(n log n) time and memory), reduce the frequency "
+                'grid size (e.g. a smaller window_size in get_dielectric_function), or '
+                'pass a larger max_memory_gb to proceed anyway.'
+            )
+
+    kk = _kramers_kronig_fft if method == 'fft' else _kramers_kronig_vectorized
     df = df.copy()
     for col in imag_cols:
         suffix = col[len('epsilon_imag'):]

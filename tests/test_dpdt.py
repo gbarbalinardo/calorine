@@ -1,4 +1,5 @@
 import os
+import warnings
 
 import numpy as np
 import pytest
@@ -146,6 +147,49 @@ def test_apply_kramers_kronig_no_mutation():
     assert list(df.columns) == cols_before
 
 
+# ── Kramers-Kronig memory guard ───────────────────────────────────────────────
+
+def test_apply_kramers_kronig_raises_for_large_grid():
+    """A grid whose n x n matrix would exceed the default 4 GB limit should raise
+    ValueError before attempting the allocation (cheap: omega itself is tiny)."""
+    omega = np.linspace(0, 5, 15000)
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    with pytest.raises(ValueError, match='GB'):
+        apply_kramers_kronig(df, method='vectorized')
+
+
+def test_apply_kramers_kronig_max_memory_gb_override():
+    """A tiny max_memory_gb should trigger the guard even for a small grid."""
+    omega = np.linspace(0, 5, 200)
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    with pytest.raises(ValueError, match='GB'):
+        apply_kramers_kronig(df, method='vectorized', max_memory_gb=1e-9)
+
+
+def test_apply_kramers_kronig_max_memory_gb_none_disables_check():
+    """max_memory_gb=None should bypass the guard regardless of grid size."""
+    omega = np.linspace(0, 5, 200)
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    result = apply_kramers_kronig(df, method='vectorized', max_memory_gb=None)
+    assert 'epsilon_real' in result.columns
+
+
+def test_apply_kramers_kronig_guard_ignored_for_fft():
+    """The memory guard only applies to method='vectorized', not 'fft'."""
+    omega = np.linspace(0, 5, 15000)
+    df = DataFrame({'angular_frequency': omega, 'epsilon_imag': np.zeros_like(omega)})
+    result = apply_kramers_kronig(df, method='fft', max_memory_gb=1e-9)
+    assert 'epsilon_real' in result.columns
+
+
+def test_get_dielectric_function_kk_max_memory_gb_raises():
+    """kk_max_memory_gb should be forwarded from get_dielectric_function and raise."""
+    raw = read_dpdt(dpdt_file)
+    with pytest.raises(ValueError, match='GB'):
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP',
+                                kk_max_memory_gb=1e-9)
+
+
 # ── read_dpdt (additional) ────────────────────────────────────────────────────
 
 def test_read_dpdt_dtypes(dpdt_df):
@@ -210,21 +254,66 @@ def test_get_dielectric_function_wavenumber_increasing(dielectric_df):
     assert (np.diff(wn) > 0).all()
 
 
-def test_get_dielectric_function_t_sigma_changes_result(dielectric_df):
-    """Applying a Gaussian window (t_sigma) should change the spectrum."""
+def test_get_dielectric_function_t_sigma_changes_result():
+    """Applying a Gaussian window (t_sigma) should change the spectrum.
+
+    window_size is fixed for both calls so only the windowing itself differs.
+    """
     raw = read_dpdt(dpdt_file)
+    df_base = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP', window_size=0.2)
     df_windowed = get_dielectric_function(raw, _VOLUME, _TEMPERATURE,
-                                          column='dP', t_sigma=1e-12)
+                                          column='dP', t_sigma=0.05, window_size=0.2)
     assert not np.allclose(df_windowed['epsilon_imag_zz'].to_numpy(),
-                           dielectric_df['epsilon_imag_zz'].to_numpy())
+                           df_base['epsilon_imag_zz'].to_numpy())
 
 
-def test_get_dielectric_function_max_lag_reduces_points(dielectric_df):
-    """Specifying max_lag should reduce the number of output frequency points."""
+def test_get_dielectric_function_window_size_reduces_points(dielectric_df):
+    """Specifying window_size (ps) should reduce the number of output frequency points."""
     raw = read_dpdt(dpdt_file)
     df_short = get_dielectric_function(raw, _VOLUME, _TEMPERATURE,
-                                       column='dP', max_lag=0.1)
+                                       column='dP', window_size=0.01)
     assert len(df_short) < len(dielectric_df)
+
+
+def test_get_dielectric_function_window_size_defaults_to_t_sigma_multiple():
+    """window_size=None with t_sigma given should match an explicit 5*t_sigma window."""
+    raw = read_dpdt(dpdt_file)
+    df_default = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP', t_sigma=0.01)
+    df_explicit = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP',
+                                          t_sigma=0.01, window_size=0.05)
+    np.testing.assert_allclose(df_default['epsilon_imag_zz'].to_numpy(),
+                               df_explicit['epsilon_imag_zz'].to_numpy(), rtol=1e-10)
+
+
+def test_get_dielectric_function_window_size_too_small_warns():
+    """window_size below 3*t_sigma should warn about an undecayed Gaussian window."""
+    raw = read_dpdt(dpdt_file)
+    with pytest.warns(UserWarning, match='window_size'):
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP',
+                                t_sigma=0.01, window_size=0.015)
+
+
+def test_get_dielectric_function_window_size_sufficient_no_warning():
+    """window_size at exactly 3*t_sigma should not warn."""
+    raw = read_dpdt(dpdt_file)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP',
+                                t_sigma=0.01, window_size=0.03)
+
+
+def test_get_dielectric_function_window_size_exceeds_trajectory_raises():
+    """An explicit window_size longer than the trajectory should raise ValueError."""
+    raw = read_dpdt(dpdt_file)
+    with pytest.raises(ValueError, match='window_size'):
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP', window_size=1.0)
+
+
+def test_get_dielectric_function_window_size_default_exceeds_trajectory_raises():
+    """A t_sigma whose 5*t_sigma default exceeds the trajectory should raise ValueError."""
+    raw = read_dpdt(dpdt_file)
+    with pytest.raises(ValueError, match='window_size'):
+        get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP', t_sigma=0.1)
 
 
 def test_get_dielectric_function_column_P():
