@@ -31,6 +31,8 @@ order (M. Cardona, *Topics in Applied Physics*, Vol. 50 (Springer, 1982);
 Rosander *et al.*, PRB **111**, 064107 (2025)).
 """
 
+import warnings
+
 import numpy as np
 from pandas import DataFrame
 from ase.units import _k as kB_SI, _e as e_SI, _eps0 as eps0_SI, _c as c_SI, _hbar as hbar_SI
@@ -104,21 +106,40 @@ def _resolve_signal(signal, column, dt):
 
 # ── IR spectrum ────────────────────────────────────────────────────────────────
 
-def _acf_to_psd(acf, dt, t_sigma, max_lag):
-    """Truncate ACF, apply optional Gaussian window, and compute PSD.  dt and t_sigma in ps."""
-    acf = np.real(acf[:int(len(acf) * max_lag)])
+def _acf_to_psd(acf, dt, t_sigma, window_size):
+    """Truncate ACF, apply optional Gaussian window, and compute PSD.  dt, t_sigma, and
+    window_size in ps."""
+    if window_size is None:
+        window_size = 5 * t_sigma if t_sigma is not None else None
+    if window_size is not None:
+        if t_sigma is not None and window_size < 3 * t_sigma:
+            warnings.warn(
+                f'window_size ({window_size:.3g} ps) is less than 3 * t_sigma '
+                f'({3 * t_sigma:.3g} ps); the Gaussian window is truncated before it has '
+                'meaningfully decayed, which can introduce spectral artifacts. Consider '
+                'increasing window_size or decreasing t_sigma.'
+            )
+        max_available = len(acf) * dt
+        if window_size > max_available:
+            raise ValueError(
+                f'window_size ({window_size:.3g} ps) exceeds the {max_available:.3g} ps '
+                'of autocorrelation data available from the input trajectory. Use a '
+                'smaller window_size (or a larger t_sigma, since window_size defaults to '
+                '5 * t_sigma), or provide a longer trajectory.'
+            )
+    acf = acf if window_size is None else acf[:int(window_size / dt)]
     t_acf = dt * np.arange(len(acf))  # ps
     if t_sigma is not None:
         acf = acf * _gaussian_decay(t_acf, t_sigma=t_sigma)  # both ps
     return _psd_from_acf(acf, dt * 1e-12)  # _psd_from_acf uses seconds
 
 
-def _ir_spectrum_1d(dt, signal, volume_SI, temperature, t_sigma, max_lag, derivative=False):
+def _ir_spectrum_1d(dt, signal, volume_SI, temperature, t_sigma, window_size, derivative=False):
     """Compute IR spectrum for a single dipole/polarization component in SI units."""
     D = e_SI * 1e-10 / (1e-15 if derivative else 1.0)
     signal_SI = (signal - np.mean(signal)) * D
     acf = _compute_correlation_function(signal_SI, signal_SI)
-    w, S = _acf_to_psd(acf, dt, t_sigma, max_lag)
+    w, S = _acf_to_psd(acf, dt, t_sigma, window_size)
     # When input is the signal itself, multiply by omega**2 to get PSD of its derivative
     # (PSD[dx/dt] = omega**2 * PSD[x]).  When input is already the derivative, use PSD directly.
     S_dpdt = S if derivative else w ** 2 * S
@@ -141,7 +162,7 @@ def get_ir_spectrum(
     dt: float = None,
     polarization: np.ndarray = None,
     t_sigma: float = None,
-    max_lag: float = 0.25,
+    window_size: float = None,
 ) -> DataFrame:
     r"""Compute the IR spectrum from a time series of dipole moments or polarizations.
 
@@ -186,9 +207,14 @@ def get_ir_spectrum(
     t_sigma
         Width of the Gaussian window applied to the ACF in ps.
         ``None`` uses no windowing.
-    max_lag
-        Maximum ACF length as a fraction of the trajectory length; must be
-        in (0, 1].  Defaults to 0.25 (25 %).
+    window_size
+        Length of the ACF to retain, in ps.  ``None`` (default) uses
+        :math:`5 \times` :attr:`t_sigma` when :attr:`t_sigma` is given, otherwise the
+        full ACF.  A warning is issued if :attr:`window_size` is less than
+        :math:`3 \times` :attr:`t_sigma`, since the Gaussian window is then truncated
+        before it has meaningfully decayed.  Raises :class:`ValueError` if
+        :attr:`window_size` exceeds the autocorrelation data available from
+        :attr:`signal`.
 
     Returns
     -------
@@ -214,7 +240,7 @@ def get_ir_spectrum(
     else:
         components = [arr[:, i] for i in range(3)]
 
-    results = [_ir_spectrum_1d(dt, c, volume_SI, temperature, t_sigma, max_lag, derivative)
+    results = [_ir_spectrum_1d(dt, c, volume_SI, temperature, t_sigma, window_size, derivative)
                for c in components]
 
     if volume_SI is not None:
@@ -245,7 +271,7 @@ def get_raman_spectrum(
     polarization_in: np.ndarray = None,
     polarization_out: np.ndarray = None,
     t_sigma: float = None,
-    max_lag: float = 0.25,
+    window_size: float = None,
 ) -> DataFrame:
     r"""Compute the Raman spectrum from a time series of polarizability tensors.
 
@@ -272,9 +298,14 @@ def get_raman_spectrum(
     t_sigma
         Width of the Gaussian window applied to the ACF in ps.  ``None`` uses no
         windowing.
-    max_lag
-        Maximum ACF length as a fraction of the trajectory length; must be
-        in (0, 1].  Defaults to 0.25 (25 %).
+    window_size
+        Length of the ACF to retain, in ps.  ``None`` (default) uses
+        :math:`5 \times` :attr:`t_sigma` when :attr:`t_sigma` is given, otherwise the
+        full ACF.  A warning is issued if :attr:`window_size` is less than
+        :math:`3 \times` :attr:`t_sigma`, since the Gaussian window is then truncated
+        before it has meaningfully decayed.  Raises :class:`ValueError` if
+        :attr:`window_size` exceeds the autocorrelation data available from
+        :attr:`polarizability`.
 
     Returns
     -------
@@ -309,7 +340,7 @@ def get_raman_spectrum(
     with np.errstate(invalid='ignore', divide='ignore'):
         # Isotropic Raman: FT[<gamma(0)*gamma(t)>].
         acf_iso = _compute_correlation_function(gamma, gamma)
-        w, L_iso = _acf_to_psd(acf_iso, dt, t_sigma, max_lag)
+        w, L_iso = _acf_to_psd(acf_iso, dt, t_sigma, window_size)
 
         # Anisotropic Raman: FT[<Tr[beta(0)*beta(t)]>].
         # Tr[beta(0)*beta(t)] = sum_ij beta_ij(0)*beta_ij(t) — sum of per-element
@@ -322,7 +353,7 @@ def get_raman_spectrum(
             + 2.0 * _compute_correlation_function(pol['xz'].to_numpy(), pol['xz'].to_numpy())
             + 2.0 * _compute_correlation_function(pol['xy'].to_numpy(), pol['xy'].to_numpy())
         )
-        _, L_aniso = _acf_to_psd(acf_aniso, dt, t_sigma, max_lag)
+        _, L_aniso = _acf_to_psd(acf_aniso, dt, t_sigma, window_size)
 
     cols = ['angular_frequency', 'wavenumber_invcm', 'raman_isotropic', 'raman_anisotropic']
     data = np.column_stack((w * _rad_s_to_thz, w * _rad_s_to_invcm, L_iso, L_aniso))
@@ -339,7 +370,7 @@ def get_raman_spectrum(
              + (n_in[0]*n_out[1] + n_in[1]*n_out[0]) * pol['xy'].to_numpy())
         with np.errstate(invalid='ignore', divide='ignore'):
             acf_pol = _compute_correlation_function(s, s)
-            _, L_pol = _acf_to_psd(acf_pol, dt, t_sigma, max_lag)
+            _, L_pol = _acf_to_psd(acf_pol, dt, t_sigma, window_size)
         df['raman_polarized'] = L_pol
 
     return df
@@ -449,9 +480,10 @@ def get_dielectric_function(
     column: str = 'dP',
     dt: float = None,
     t_sigma: float = None,
-    max_lag: float = 0.25,
+    window_size: float = None,
     return_real_part: bool = True,
     kk_method: str = 'vectorized',
+    kk_max_memory_gb: float = 4.0,
 ) -> DataFrame:
     r"""Compute the dielectric function from a three-component polarization time series.
 
@@ -504,9 +536,18 @@ def get_dielectric_function(
     t_sigma
         Width of the Gaussian window applied to the ACF in ps.
         ``None`` uses no windowing.
-    max_lag
-        Maximum ACF length as a fraction of the trajectory length; must be
-        in (0, 1].  Defaults to 0.25 (25 %).
+    window_size
+        Length of the ACF to retain, in ps.  ``None`` (default) uses
+        :math:`5 \times` :attr:`t_sigma` when :attr:`t_sigma` is given, otherwise the
+        full ACF (i.e. the full trajectory length). This directly
+        sets the size of the frequency grid (:math:`n \approx` :attr:`window_size`
+        :math:`/\,dt`, or the number of frames in :attr:`signal` when unset) passed to
+        the Kramers-Kronig step below; see :attr:`kk_method` for how the cost of that
+        step depends on :math:`n`.  A warning is issued if :attr:`window_size` is less
+        than :math:`3 \times` :attr:`t_sigma`, since the Gaussian window is then
+        truncated before it has meaningfully decayed.  Raises :class:`ValueError` if
+        :attr:`window_size` exceeds the autocorrelation data available from
+        :attr:`signal`.
     return_real_part
         When ``True`` (default), the real part :math:`\epsilon_1^{\alpha\beta}(\omega)`
         is computed via the Kramers-Kronig relation and appended as
@@ -514,8 +555,20 @@ def get_dielectric_function(
     kk_method
         Integration method passed to :func:`~calorine.tools.apply_kramers_kronig`
         when :attr:`return_real_part` is ``True``.  ``'vectorized'`` (default) uses
-        an exact trapezoid rule; ``'fft'`` uses a faster Hilbert transform
-        approximation.  Ignored when :attr:`return_real_part` is ``False``.
+        an exact trapezoid rule over an :math:`n \times n` matrix
+        (:math:`\mathcal{O}(n^2)` time and memory, where :math:`n` is the size of the
+        frequency grid set by :attr:`window_size`); ``'fft'`` uses a faster
+        (:math:`\mathcal{O}(n \log n)` time, :math:`\mathcal{O}(n)` memory) Hilbert
+        transform approximation.  Ignored when :attr:`return_real_part` is ``False``.
+    kk_max_memory_gb
+        Memory limit (in GB) passed to :func:`~calorine.tools.apply_kramers_kronig` as
+        ``max_memory_gb`` when :attr:`kk_method` is ``'vectorized'``.  If the estimated
+        peak memory for the :math:`n \times n` matrix would exceed this, :class:`ValueError`
+        is raised before attempting the allocation, rather than letting the process hang
+        or get OOM-killed; pass ``kk_method='fft'``, a smaller :attr:`window_size`, or a
+        larger :attr:`kk_max_memory_gb` instead. Set to ``None`` to disable the check.
+        Ignored when :attr:`return_real_part` is ``False`` or :attr:`kk_method` is
+        ``'fft'``.
 
     Returns
     -------
@@ -541,7 +594,7 @@ def get_dielectric_function(
         else:
             acf = (_compute_correlation_function(z1, z2)
                    + _compute_correlation_function(z2, z1)) / 2
-        w, S = _acf_to_psd(acf, dt, t_sigma, max_lag)
+        w, S = _acf_to_psd(acf, dt, t_sigma, window_size)
         # PSD[dx/dt] = omega**2 * PSD[x] when input is the signal itself.
         return w, S if derivative else w ** 2 * S
 
@@ -568,5 +621,5 @@ def get_dielectric_function(
     result = DataFrame(np.column_stack(arrays), columns=cols)
     if return_real_part:
         from .kramers_kronig import apply_kramers_kronig
-        result = apply_kramers_kronig(result, method=kk_method)
+        result = apply_kramers_kronig(result, method=kk_method, max_memory_gb=kk_max_memory_gb)
     return result

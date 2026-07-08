@@ -1,4 +1,5 @@
 import os
+import warnings
 
 import numpy as np
 import pytest
@@ -174,17 +175,59 @@ def test_ir_wavenumber_increasing(ir_with_volume):
 
 
 def test_ir_t_sigma_changes_result(sinusoidal_dipole):
-    df_base = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    """Fix window_size for both calls so only the Gaussian windowing itself differs."""
+    df_base = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                              column='mu', window_size=5.0)
     df_win = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
-                             column='mu', t_sigma=1.0)
+                             column='mu', t_sigma=1.0, window_size=5.0)
     assert not np.allclose(df_base['epsilon_imag'].to_numpy(),
                            df_win['epsilon_imag'].to_numpy())
 
 
-def test_ir_max_lag_reduces_points(ir_with_volume, sinusoidal_dipole):
+def test_ir_window_size_reduces_points(ir_with_volume, sinusoidal_dipole):
+    """window_size (ps) truncates the ACF relative to the full-length default."""
     df_short = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
-                               column='mu', max_lag=0.1)
+                               column='mu', window_size=1.0)
     assert len(df_short) < len(ir_with_volume)
+
+
+def test_ir_window_size_defaults_to_t_sigma_multiple(sinusoidal_dipole):
+    """window_size=None with t_sigma given should match an explicit 5*t_sigma window."""
+    df_default = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                                 column='mu', t_sigma=1.0)
+    df_explicit = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                                  column='mu', t_sigma=1.0, window_size=5.0)
+    np.testing.assert_allclose(df_default['epsilon_imag'].to_numpy(),
+                               df_explicit['epsilon_imag'].to_numpy(), rtol=1e-10)
+
+
+def test_ir_window_size_too_small_warns(sinusoidal_dipole):
+    """window_size below 3*t_sigma should warn about an undecayed Gaussian window."""
+    with pytest.warns(UserWarning, match='window_size'):
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                        column='mu', t_sigma=1.0, window_size=2.0)
+
+
+def test_ir_window_size_sufficient_no_warning(sinusoidal_dipole):
+    """window_size at exactly 3*t_sigma should not warn."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                        column='mu', t_sigma=1.0, window_size=3.0)
+
+
+def test_ir_window_size_exceeds_trajectory_raises(sinusoidal_dipole):
+    """An explicit window_size longer than the trajectory should raise ValueError."""
+    with pytest.raises(ValueError, match='window_size'):
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                        column='mu', window_size=20.0)
+
+
+def test_ir_window_size_default_exceeds_trajectory_raises(sinusoidal_dipole):
+    """A t_sigma whose 5*t_sigma default exceeds the trajectory should raise ValueError."""
+    with pytest.raises(ValueError, match='window_size'):
+        get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                        column='mu', t_sigma=3.0)
 
 
 def test_ir_column_mu_vs_dP_differ(sinusoidal_dipole):
@@ -284,8 +327,9 @@ def test_raman_polarized_column_absent_without_vectors(raman_df):
 
 
 def test_raman_t_sigma_changes_result(sinusoidal_polarizability):
-    df_base = get_raman_spectrum(_DT, sinusoidal_polarizability)
-    df_win = get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0)
+    """Fix window_size for both calls so only the Gaussian windowing itself differs."""
+    df_base = get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=5.0)
+    df_win = get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=5.0)
     assert not np.allclose(df_base['raman_isotropic'].to_numpy(),
                            df_win['raman_isotropic'].to_numpy(), atol=0, rtol=1e-3)
 
@@ -398,9 +442,35 @@ def test_raman_only_polarization_out_raises(sinusoidal_polarizability):
                            polarization_out=np.array([1.0, 0.0, 0.0]))
 
 
-def test_raman_max_lag_reduces_points(raman_df, sinusoidal_polarizability):
-    df_short = get_raman_spectrum(_DT, sinusoidal_polarizability, max_lag=0.1)
+def test_raman_window_size_reduces_points(raman_df, sinusoidal_polarizability):
+    """window_size (ps) truncates the ACF relative to the full-length default."""
+    df_short = get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=1.0)
     assert len(df_short) < len(raman_df)
+
+
+def test_raman_window_size_too_small_warns(sinusoidal_polarizability):
+    """window_size below 3*t_sigma should warn about an undecayed Gaussian window."""
+    with pytest.warns(UserWarning, match='window_size'):
+        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=2.0)
+
+
+def test_raman_window_size_sufficient_no_warning(sinusoidal_polarizability):
+    """window_size at exactly 3*t_sigma should not warn."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=3.0)
+
+
+def test_raman_window_size_exceeds_trajectory_raises(sinusoidal_polarizability):
+    """An explicit window_size longer than the trajectory should raise ValueError."""
+    with pytest.raises(ValueError, match='window_size'):
+        get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=20.0)
+
+
+def test_raman_window_size_default_exceeds_trajectory_raises(sinusoidal_polarizability):
+    """A t_sigma whose 5*t_sigma default exceeds the trajectory should raise ValueError."""
+    with pytest.raises(ValueError, match='window_size'):
+        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=3.0)
 
 
 def test_qc_works_on_epsilon_imag(sinusoidal_dipole):
