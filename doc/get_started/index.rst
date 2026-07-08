@@ -12,7 +12,7 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    installation
 
 .. toctree::
-   :caption: NEP calculators
+   :caption: Basics
    :maxdepth: 2
 
    ase_calculators
