@@ -1012,17 +1012,16 @@ def test_augment_no_op():
     assert aug.n_descriptor_parameters == m.n_descriptor_parameters
     # Descriptor shape unchanged
     assert aug.n_descriptor_angular == m.n_descriptor_angular
-    # Sigma updated (adaptive), mu preserved
+    # A pure no-op must leave mu AND sigma untouched; nothing is "new".
     s = list(m.types)[0]
     np.testing.assert_array_equal(
         aug.restart_parameters['ann_mu'][s]['w0'],
         m.restart_parameters['ann_mu'][s]['w0'],
     )
-    sigma_factor, sigma_floor = 0.1, 1e-6  # augment() defaults
-    expected_sigma = np.maximum(
-        sigma_floor, sigma_factor * np.abs(m.restart_parameters['ann_mu'][s]['w0'])
+    np.testing.assert_array_equal(
+        aug.restart_parameters['ann_sigma'][s]['w0'],
+        m.restart_parameters['ann_sigma'][s]['w0'],
     )
-    np.testing.assert_allclose(aug.restart_parameters['ann_sigma'][s]['w0'], expected_sigma)
 
 
 def test_augment_expand_neurons_nep4():
@@ -1177,7 +1176,7 @@ def test_augment_preserves_source():
 def test_augment_write_read_roundtrip(tmp_path):
     """Writing an augmented model and reading it back gives consistent parameter counts."""
     m = _load_nep4()
-    aug = m.augment(n_neuron=m.n_neuron + 5, has_q_112=True)
+    aug = m.augment(n_neuron=m.n_neuron + 5, has_q_112=True).set_restart_sigma()
 
     nep_out = str(tmp_path / 'aug.txt')
     restart_out = str(tmp_path / 'aug.restart')
@@ -1199,7 +1198,7 @@ def test_augment_write_read_roundtrip(tmp_path):
 def test_augment_charge_head_write_read_roundtrip(tmp_path):
     """Write and re-read a model augmented with a charge head."""
     m = _load_nep4()
-    aug = m.augment(charge_head=True)
+    aug = m.augment(charge_head=True).set_restart_sigma()
 
     nep_out = str(tmp_path / 'aug_charge.txt')
     restart_out = str(tmp_path / 'aug_charge.restart')
@@ -1242,56 +1241,55 @@ def test_augment_charge_head_invalid_charge_mode_raises():
         m.augment(charge_head=True, charge_mode=3)
 
 
-def test_augment_restart_sigma_adaptive():
-    """Existing parameters get adaptive sigma; new parameters get sigma_new."""
-    sigma_factor = 0.1
-    sigma_floor = 1e-6
-    sigma_new = 0.01
-
+def test_augment_new_sigma_unset_existing_untouched():
+    """augment() must leave existing mu/sigma untouched and mark new sigma as NaN."""
     m = _load_nep4()
-    aug = m.augment(
-        n_neuron=m.n_neuron + 2,
-        sigma_factor=sigma_factor,
-        sigma_floor=sigma_floor,
-        sigma_new=sigma_new,
-    )
+    aug = m.augment(n_neuron=m.n_neuron + 2)
     s = m.types[0]
     old_n = m.n_neuron
     old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
 
-    mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
     sigma_w0 = aug.restart_parameters['ann_sigma'][s]['w0']
+    # Existing block: byte-identical, untouched
+    np.testing.assert_array_equal(
+        sigma_w0[:old_n, :old_n_desc], m.restart_parameters['ann_sigma'][s]['w0']
+    )
+    # New rows: unset (NaN)
+    assert np.all(np.isnan(sigma_w0[old_n:, :]))
 
-    # Existing block: adaptive sigma
-    expected_sigma_existing = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0))
-    np.testing.assert_allclose(sigma_w0[:old_n, :old_n_desc], expected_sigma_existing)
-    # New rows: sigma_new
-    np.testing.assert_array_equal(sigma_w0[old_n:, :], sigma_new)
-
-    # b0: old rows adaptive, new rows sigma_new
-    mu_b0 = m.restart_parameters['ann_mu'][s]['b0']
     sigma_b0 = aug.restart_parameters['ann_sigma'][s]['b0']
-    np.testing.assert_allclose(sigma_b0[:old_n, :],
-                               np.maximum(sigma_floor, sigma_factor * np.abs(mu_b0)))
-    np.testing.assert_array_equal(sigma_b0[old_n:, :], sigma_new)
+    np.testing.assert_array_equal(sigma_b0[:old_n, :], m.restart_parameters['ann_sigma'][s]['b0'])
+    assert np.all(np.isnan(sigma_b0[old_n:, :]))
 
-    # w1: old cols adaptive, new cols sigma_new
-    mu_w1 = m.restart_parameters['ann_mu'][s]['w1']
     sigma_w1 = aug.restart_parameters['ann_sigma'][s]['w1']
-    np.testing.assert_allclose(sigma_w1[:, :old_n],
-                               np.maximum(sigma_floor, sigma_factor * np.abs(mu_w1)))
-    np.testing.assert_array_equal(sigma_w1[:, old_n:], sigma_new)
+    np.testing.assert_array_equal(sigma_w1[:, :old_n], m.restart_parameters['ann_sigma'][s]['w1'])
+    assert np.all(np.isnan(sigma_w1[:, old_n:]))
 
-    # b1 scalar: adaptive
-    mu_b1 = m.restart_parameters['ann_mu']['b1']
-    sigma_b1 = aug.restart_parameters['ann_sigma']['b1']
-    assert sigma_b1 == pytest.approx(max(sigma_floor, sigma_factor * abs(mu_b1)))
+    # b1 scalar is global, not new: untouched
+    assert aug.restart_parameters['ann_sigma']['b1'] == m.restart_parameters['ann_sigma']['b1']
 
-    # one radial descriptor pair: unchanged dimensions → fully adaptive
+    # one radial descriptor pair: unchanged dimensions → untouched
     pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
-    mu_d = m.restart_parameters['radial_descriptor_mu'][pair]
-    sigma_d = aug.restart_parameters['radial_descriptor_sigma'][pair]
-    np.testing.assert_allclose(sigma_d, np.maximum(sigma_floor, sigma_factor * np.abs(mu_d)))
+    np.testing.assert_array_equal(
+        aug.restart_parameters['radial_descriptor_sigma'][pair],
+        m.restart_parameters['radial_descriptor_sigma'][pair],
+    )
+
+    # write_restart refuses to write while unset sigma remain
+    with pytest.raises(ValueError, match='NaN'):
+        aug.write_restart('/dev/null')
+
+    # set_restart_sigma() fills only the new (NaN) entries by default
+    sigma_factor, sigma_floor = 0.1, 1e-6
+    filled = aug.set_restart_sigma(factor=sigma_factor, floor=sigma_floor)
+    filled_w0 = filled.restart_parameters['ann_sigma'][s]['w0']
+    np.testing.assert_array_equal(
+        filled_w0[:old_n, :old_n_desc], m.restart_parameters['ann_sigma'][s]['w0']
+    )
+    mu_w0_new_rows = filled.restart_parameters['ann_mu'][s]['w0'][old_n:, :]
+    np.testing.assert_allclose(
+        filled_w0[old_n:, :], np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0_new_rows))
+    )
 
 
 def test_augment_errors_no_restart():
@@ -1398,7 +1396,7 @@ def test_remove_species_charge_model_parameter_counts(tmp_path):
     nep_out = str(tmp_path / 'reduced_charge.txt')
     restart_out = str(tmp_path / 'reduced_charge.restart')
     reduced.write(nep_out)
-    reduced.write_restart(restart_out)
+    reduced.set_restart_sigma().write_restart(restart_out)
     from calorine.nep import read_model as _rm
 
     m2 = _rm(nep_out, restart_file=restart_out)
@@ -1443,12 +1441,26 @@ def test_remove_species_typewise_cutoffs_roundtrip(tmp_path):
     assert m2.n_parameters == reduced.n_parameters
 
 
-def test_remove_species_restart_sigma_adaptive():
-    """Surviving parameters get adaptive sigma after remove_species with restart."""
+def test_remove_species_restart_untouched_by_default():
+    """remove_species() must leave surviving mu/sigma exactly as they were."""
+    m = _load_nep4()
+    result = m.remove_species(['Te'])
+    s = 'Pb'
+    np.testing.assert_array_equal(
+        result.restart_parameters['ann_mu'][s]['w0'], m.restart_parameters['ann_mu'][s]['w0']
+    )
+    np.testing.assert_array_equal(
+        result.restart_parameters['ann_sigma'][s]['w0'],
+        m.restart_parameters['ann_sigma'][s]['w0'],
+    )
+
+
+def test_remove_species_then_reopen_sigma():
+    """set_restart_sigma(target='all') explicitly re-opens surviving sigma."""
     sigma_factor, sigma_floor = 0.1, 1e-6
     m = _load_nep4()
-    result = m.remove_species(
-        ['Te'], sigma_factor=sigma_factor, sigma_floor=sigma_floor
+    result = m.remove_species(['Te']).set_restart_sigma(
+        factor=sigma_factor, floor=sigma_floor, target='all'
     )
     s = 'Pb'
     mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
@@ -1627,23 +1639,38 @@ def test_add_species_parameter_counts():
 
 
 def test_add_species_restart_sigma():
-    """New species get sigma_new; existing get adaptive sigma."""
-    sigma_new, sigma_factor, sigma_floor = 0.05, 0.1, 1e-6
+    """New species get unset (NaN) sigma; existing species are untouched."""
     m = _load_nep4()
-    new = m.add_species(
-        ['Bi'], sigma_new=sigma_new, sigma_factor=sigma_factor, sigma_floor=sigma_floor
+    new = m.add_species(['Bi'], seed=0)
+
+    # New species' sigma is unset
+    assert np.all(np.isnan(new.restart_parameters['ann_sigma']['Bi']['w0']))
+    assert np.all(np.isnan(new.restart_parameters['ann_sigma']['Bi']['w1']))
+
+    # Existing species' mu/sigma are untouched
+    s = m.types[0]
+    np.testing.assert_array_equal(
+        new.restart_parameters['ann_mu'][s]['w0'], m.restart_parameters['ann_mu'][s]['w0']
+    )
+    np.testing.assert_array_equal(
+        new.restart_parameters['ann_sigma'][s]['w0'], m.restart_parameters['ann_sigma'][s]['w0']
     )
 
-    # New species gets sigma_new for all weights
-    assert np.all(new.restart_parameters['ann_sigma']['Bi']['w0'] == sigma_new)
-    assert np.all(new.restart_parameters['ann_sigma']['Bi']['w1'] == sigma_new)
+    # write_restart refuses to write while the new species' sigma is unset
+    with pytest.raises(ValueError, match='NaN'):
+        new.write_restart('/dev/null')
 
-    # Existing species gets adaptive sigma
-    s = m.types[0]
-    mu_w0 = m.restart_parameters['ann_mu'][s]['w0']
-    sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
-    expected = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0))
-    np.testing.assert_allclose(sigma_w0, expected)
+    # set_restart_sigma() fills only the new (unset) entries by default
+    sigma_factor, sigma_floor = 0.1, 1e-6
+    filled = new.set_restart_sigma(factor=sigma_factor, floor=sigma_floor)
+    mu_w0_bi = filled.restart_parameters['ann_mu']['Bi']['w0']
+    np.testing.assert_allclose(
+        filled.restart_parameters['ann_sigma']['Bi']['w0'],
+        np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0_bi)),
+    )
+    np.testing.assert_array_equal(
+        filled.restart_parameters['ann_sigma'][s]['w0'], m.restart_parameters['ann_sigma'][s]['w0']
+    )
 
 
 def test_add_species_mu_random():
@@ -1687,7 +1714,7 @@ def test_add_species_preserves_source():
 def test_add_species_write_read_roundtrip(tmp_path):
     """Writing and re-reading an add_species model gives consistent counts."""
     m = _load_nep4()
-    new = m.add_species(['Bi'])
+    new = m.add_species(['Bi']).set_restart_sigma()
 
     nep_out = str(tmp_path / 'add.txt')
     restart_out = str(tmp_path / 'add.restart')
@@ -1842,11 +1869,16 @@ def test_training_parameters_typewise_cutoffs():
 
 
 def test_training_parameters_zbl():
-    """training_parameters() includes zbl when model has ZBL potential."""
+    """training_parameters() includes zbl when model has ZBL potential.
+
+    The nep.in `zbl` keyword takes a single outer-cutoff value (the inner
+    cutoff is always half of it), not the (inner, outer) pair stored in
+    Model.zbl.
+    """
     m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
     p = m.training_parameters
     assert 'zbl' in p
-    assert p['zbl'] == list(m.zbl)
+    assert p['zbl'] == m.zbl[1]
 
 
 def test_training_parameters_roundtrip(tmp_path):
@@ -2079,9 +2111,8 @@ def test_prune_source_immutable():
     assert m.l_max_4b == 2
 
 
-def test_prune_adaptive_sigma():
-    """Surviving parameters get adaptive sigma; sigma = max(floor, factor * |mu|)."""
-    sigma_factor, sigma_floor = 0.1, 1e-6
+def test_prune_survivors_untouched():
+    """Surviving parameters keep their exact prior mu/sigma; prune() never assigns sigma."""
     m = _load_nep4()
     new_n = m.n_neuron - 5
 
@@ -2093,36 +2124,55 @@ def test_prune_adaptive_sigma():
         importances.append(np.linalg.norm(w0, axis=1) * np.abs(w1_flat))
     keep_idx = np.sort(np.argsort(np.mean(importances, axis=0))[-new_n:])
 
-    pruned = m.prune(n_neuron=new_n, sigma_factor=sigma_factor, sigma_floor=sigma_floor)
+    pruned = m.prune(n_neuron=new_n)
+
+    s = m.types[0]
+    mu_w0_kept = m.restart_parameters['ann_mu'][s]['w0'][keep_idx, :]
+    sigma_w0_kept = m.restart_parameters['ann_sigma'][s]['w0'][keep_idx, :]
+    np.testing.assert_array_equal(pruned.restart_parameters['ann_mu'][s]['w0'], mu_w0_kept)
+    np.testing.assert_array_equal(pruned.restart_parameters['ann_sigma'][s]['w0'], sigma_w0_kept)
+
+    # b0: kept rows are untouched
+    sigma_b0_kept = m.restart_parameters['ann_sigma'][s]['b0'][keep_idx, :]
+    np.testing.assert_array_equal(pruned.restart_parameters['ann_sigma'][s]['b0'], sigma_b0_kept)
+
+    # w1: kept cols are untouched
+    sigma_w1_kept = m.restart_parameters['ann_sigma'][s]['w1'][:, keep_idx]
+    np.testing.assert_array_equal(pruned.restart_parameters['ann_sigma'][s]['w1'], sigma_w1_kept)
+
+    # b1 scalar: unaffected by neuron pruning, still untouched
+    assert pruned.restart_parameters['ann_sigma']['b1'] == m.restart_parameters['ann_sigma']['b1']
+
+    # one radial descriptor pair: descriptors unchanged, still untouched
+    pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
+    np.testing.assert_array_equal(
+        pruned.restart_parameters['radial_descriptor_sigma'][pair],
+        m.restart_parameters['radial_descriptor_sigma'][pair],
+    )
+
+
+def test_prune_then_reopen_sigma():
+    """set_restart_sigma(target='all') explicitly re-opens surviving sigma after prune()."""
+    sigma_factor, sigma_floor = 0.1, 1e-6
+    m = _load_nep4()
+    new_n = m.n_neuron - 5
+
+    importances = []
+    for s in m.types:
+        w0 = m.ann_parameters[s]['w0']
+        w1_flat = m.ann_parameters[s]['w1'].ravel()
+        importances.append(np.linalg.norm(w0, axis=1) * np.abs(w1_flat))
+    keep_idx = np.sort(np.argsort(np.mean(importances, axis=0))[-new_n:])
+
+    pruned = m.prune(n_neuron=new_n).set_restart_sigma(
+        factor=sigma_factor, floor=sigma_floor, target='all'
+    )
 
     s = m.types[0]
     mu_w0_kept = m.restart_parameters['ann_mu'][s]['w0'][keep_idx, :]
     sigma_w0 = pruned.restart_parameters['ann_sigma'][s]['w0']
     expected = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w0_kept))
     np.testing.assert_allclose(sigma_w0, expected)
-
-    # b0: kept rows have adaptive sigma
-    mu_b0_kept = m.restart_parameters['ann_mu'][s]['b0'][keep_idx, :]
-    sigma_b0 = pruned.restart_parameters['ann_sigma'][s]['b0']
-    expected_b0 = np.maximum(sigma_floor, sigma_factor * np.abs(mu_b0_kept))
-    np.testing.assert_allclose(sigma_b0, expected_b0)
-
-    # w1: kept cols have adaptive sigma
-    mu_w1_kept = m.restart_parameters['ann_mu'][s]['w1'][:, keep_idx]
-    sigma_w1 = pruned.restart_parameters['ann_sigma'][s]['w1']
-    expected_w1 = np.maximum(sigma_floor, sigma_factor * np.abs(mu_w1_kept))
-    np.testing.assert_allclose(sigma_w1, expected_w1)
-
-    # b1 scalar: unaffected by neuron pruning, still adaptive
-    mu_b1 = m.restart_parameters['ann_mu']['b1']
-    sigma_b1 = pruned.restart_parameters['ann_sigma']['b1']
-    assert sigma_b1 == pytest.approx(max(sigma_floor, sigma_factor * abs(mu_b1)))
-
-    # one radial descriptor pair: descriptors unchanged, fully adaptive
-    pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
-    mu_d = m.restart_parameters['radial_descriptor_mu'][pair]
-    sigma_d = pruned.restart_parameters['radial_descriptor_sigma'][pair]
-    np.testing.assert_allclose(sigma_d, np.maximum(sigma_floor, sigma_factor * np.abs(mu_d)))
 
 
 def test_prune_write_read_roundtrip(tmp_path):
@@ -2241,3 +2291,197 @@ def test_prune_combined_neuron_and_descriptor(tmp_path):
     assert m2.n_parameters == pruned.n_parameters
     for s in pruned.types:
         np.testing.assert_array_equal(m2.ann_parameters[s]['w0'], pruned.ann_parameters[s]['w0'])
+
+
+# ---------------------------------------------------------------------------
+# set_restart_sigma() tests
+# ---------------------------------------------------------------------------
+
+
+def test_set_restart_sigma_bootstraps_when_missing():
+    """set_restart_sigma() creates restart_parameters from scratch when absent."""
+    m = read_model(NEP4_FILE)  # no restart file
+    assert m.restart_parameters is None
+
+    new = m.set_restart_sigma()
+    assert new.restart_parameters is not None
+    assert m.restart_parameters is None  # source untouched
+
+    s = m.types[0]
+    np.testing.assert_array_equal(
+        new.restart_parameters['ann_mu'][s]['w0'], m.ann_parameters[s]['w0']
+    )
+    assert not np.any(np.isnan(new.restart_parameters['ann_sigma'][s]['w0']))
+
+    # A freshly bootstrapped + filled restart can be written out.
+    new.write_restart('/dev/null')
+
+
+def test_set_restart_sigma_scale_mu_default_factor():
+    """strategy='scale_mu' (the default) uses factor=0.1, floor=1e-6 by default."""
+    m = _load_nep4()
+    s = m.types[0]
+    added = m.add_species(['Bi'], seed=0)
+    filled = added.set_restart_sigma()
+    mu_bi_w0 = filled.restart_parameters['ann_mu']['Bi']['w0']
+    expected = np.maximum(1e-6, 0.1 * np.abs(mu_bi_w0))
+    np.testing.assert_allclose(filled.restart_parameters['ann_sigma']['Bi']['w0'], expected)
+    # Existing species untouched (target='unset' is the default)
+    np.testing.assert_array_equal(
+        filled.restart_parameters['ann_sigma'][s]['w0'], m.restart_parameters['ann_sigma'][s]['w0']
+    )
+
+
+def test_set_restart_sigma_constant():
+    """strategy='constant' sets sigma to a fixed value at the selected positions."""
+    m = _load_nep4()
+    new = m.set_restart_sigma(strategy='constant', value=0.25, target='all')
+    for s in m.types:
+        assert np.all(new.restart_parameters['ann_sigma'][s]['w0'] == 0.25)
+
+
+def test_set_restart_sigma_uniform():
+    """strategy='uniform' draws sigma from U(low, high)."""
+    m = _load_nep4()
+    new = m.set_restart_sigma(strategy='uniform', low=0.2, high=0.3, target='all', seed=0)
+    for s in m.types:
+        sigma = new.restart_parameters['ann_sigma'][s]['w0']
+        assert np.all(sigma >= 0.2) and np.all(sigma <= 0.3)
+
+
+def test_set_restart_sigma_normal():
+    """strategy='normal' draws sigma from |N(mean, std)|, always non-negative."""
+    m = _load_nep4()
+    new = m.set_restart_sigma(strategy='normal', mean=0.1, std=0.01, target='all', seed=0)
+    for s in m.types:
+        sigma = new.restart_parameters['ann_sigma'][s]['w0']
+        assert np.all(sigma >= 0.0)
+
+
+def test_set_restart_sigma_scale_sigma():
+    """strategy='scale_sigma' multiplies existing sigma values by factor."""
+    m = _load_nep4()
+    s = m.types[0]
+    old_sigma = m.restart_parameters['ann_sigma'][s]['w0']
+    new = m.set_restart_sigma(strategy='scale_sigma', factor=2.0, target='all')
+    np.testing.assert_allclose(new.restart_parameters['ann_sigma'][s]['w0'], old_sigma * 2.0)
+
+
+def test_set_restart_sigma_scale_sigma_requires_set_values():
+    """strategy='scale_sigma' raises if any selected sigma is still unset (NaN)."""
+    m = _load_nep4()
+    added = m.add_species(['Bi'], seed=0)
+    with pytest.raises(ValueError, match='scale_sigma'):
+        added.set_restart_sigma(strategy='scale_sigma', factor=2.0, target='unset')
+
+
+def test_set_restart_sigma_target_semantics():
+    """target='unset'/'set'/'all' select disjoint/overlapping positions correctly."""
+    m = _load_nep4()
+    added = m.add_species(['Bi'], seed=0)
+
+    only_unset = added.set_restart_sigma(strategy='constant', value=0.5, target='unset')
+    s = m.types[0]
+    # Existing species (already set) untouched
+    np.testing.assert_array_equal(
+        only_unset.restart_parameters['ann_sigma'][s]['w0'],
+        m.restart_parameters['ann_sigma'][s]['w0'],
+    )
+    # New species (was unset) filled with the constant
+    assert np.all(only_unset.restart_parameters['ann_sigma']['Bi']['w0'] == 0.5)
+
+    only_set = added.set_restart_sigma(strategy='constant', value=0.5, target='set')
+    # Existing species (already set) overwritten
+    assert np.all(only_set.restart_parameters['ann_sigma'][s]['w0'] == 0.5)
+    # New species (was unset) left unset
+    assert np.all(np.isnan(only_set.restart_parameters['ann_sigma']['Bi']['w0']))
+
+    everything = added.set_restart_sigma(strategy='constant', value=0.5, target='all')
+    assert np.all(everything.restart_parameters['ann_sigma'][s]['w0'] == 0.5)
+    assert np.all(everything.restart_parameters['ann_sigma']['Bi']['w0'] == 0.5)
+
+
+def test_set_restart_sigma_species_filter():
+    """species= restricts the update to the named species only."""
+    m = _load_nep4()
+    types = list(m.types)
+    other = [t for t in types if t != types[0]][0]
+
+    new = m.set_restart_sigma(strategy='constant', value=0.5, target='all', species=types[0])
+    assert np.all(new.restart_parameters['ann_sigma'][types[0]]['w0'] == 0.5)
+    np.testing.assert_array_equal(
+        new.restart_parameters['ann_sigma'][other]['w0'],
+        m.restart_parameters['ann_sigma'][other]['w0'],
+    )
+    # Global scalar (b1) is untouched when species is given
+    assert new.restart_parameters['ann_sigma']['b1'] == m.restart_parameters['ann_sigma']['b1']
+
+
+def test_set_restart_sigma_component_filter():
+    """component= restricts the update to the named component(s) only."""
+    m = _load_nep4()
+    s = m.types[0]
+    pair = next(iter(m.restart_parameters['radial_descriptor_mu']))
+
+    new = m.set_restart_sigma(strategy='constant', value=0.5, target='all', component='descriptor')
+    assert np.all(new.restart_parameters['radial_descriptor_sigma'][pair] == 0.5)
+    # network_weights untouched
+    np.testing.assert_array_equal(
+        new.restart_parameters['ann_sigma'][s]['w0'], m.restart_parameters['ann_sigma'][s]['w0']
+    )
+
+    new2 = m.set_restart_sigma(
+        strategy='constant', value=0.5, target='all', component='network_weights'
+    )
+    assert np.all(new2.restart_parameters['ann_sigma'][s]['w0'] == 0.5)
+    # descriptor untouched
+    np.testing.assert_array_equal(
+        new2.restart_parameters['radial_descriptor_sigma'][pair],
+        m.restart_parameters['radial_descriptor_sigma'][pair],
+    )
+
+
+def test_set_restart_sigma_invalid_strategy_raises():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='strategy'):
+        m.set_restart_sigma(strategy='bogus')
+
+
+def test_set_restart_sigma_invalid_target_raises():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='target'):
+        m.set_restart_sigma(target='bogus')
+
+
+def test_set_restart_sigma_invalid_component_raises():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='component'):
+        m.set_restart_sigma(component='bogus')
+
+
+def test_set_restart_sigma_missing_required_kwargs_raise():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='constant'):
+        m.set_restart_sigma(strategy='constant')
+    with pytest.raises(ValueError, match='scale_sigma'):
+        m.set_restart_sigma(strategy='scale_sigma')
+    with pytest.raises(ValueError, match='uniform'):
+        m.set_restart_sigma(strategy='uniform')
+    with pytest.raises(ValueError, match='normal'):
+        m.set_restart_sigma(strategy='normal')
+
+
+def test_write_restart_raises_on_unset_sigma():
+    """write_restart() refuses to serialize a model with any unset (NaN) sigma."""
+    m = _load_nep4()
+    added = m.add_species(['Bi'], seed=0)
+    with pytest.raises(ValueError, match='NaN'):
+        added.write_restart('/dev/null')
+
+
+def test_write_restart_raises_when_not_loaded():
+    """write_restart() raises a clear error when restart_parameters is None."""
+    m = read_model(NEP4_FILE)  # no restart file
+    assert m.restart_parameters is None
+    with pytest.raises(ValueError, match='restart_parameters'):
+        m.write_restart('/dev/null')

@@ -42,32 +42,39 @@ It is thereby possible not only to query but to manipulate the model and write t
 
 Modifying NEP models
 --------------------
-A loaded :class:`Model <calorine.nep.model.Model>` can be edited in place and written
-back to disk. Species can be added, removed, or filtered via
+A loaded :class:`Model <calorine.nep.model.Model>` can be edited in place and written back to disk.
+Species can be added, removed, or filtered via
 :meth:`add_species <calorine.nep.model.Model.add_species>`,
 :meth:`remove_species <calorine.nep.model.Model.remove_species>`, and
-:meth:`keep_species <calorine.nep.model.Model.keep_species>`. The species order can be
-permuted via :meth:`reorder <calorine.nep.model.Model.reorder>` to align two models
-used jointly by GPUMD. The network architecture can be extended or reduced via
+:meth:`keep_species <calorine.nep.model.Model.keep_species>`.
+The species order can be permuted via :meth:`reorder <calorine.nep.model.Model.reorder>` to align two models used jointly by GPUMD.
+The network architecture can be extended or reduced via
 :meth:`augment <calorine.nep.model.Model.augment>` and
-:meth:`prune <calorine.nep.model.Model.prune>`. These two methods also cover two
-architectural special cases. A ``potential`` model can be promoted to a charge-aware
-``potential_with_charges`` (qNEP) model by passing ``charge_head=True`` together with
-the desired :attr:`charge_mode <calorine.nep.model.Model.charge_mode>` (``1`` or
-``2``, selecting between two Ewald-summation variants). Higher-body descriptor terms
-(``has_q_112``, ``has_q_123``, ``has_q_233``, ``has_q_134``) can be added or removed
-alongside the angular cutoff order
-(:attr:`l_max_3b/4b/5b <calorine.nep.model.Model.l_max_3b>`).
+:meth:`prune <calorine.nep.model.Model.prune>`.
+These two methods also cover two architectural special cases.
+A ``potential`` model can be promoted to a charge-aware ``potential_with_charges`` (qNEP) model by passing ``charge_head=True`` together with the desired :attr:`charge_mode <calorine.nep.model.Model.charge_mode>` (``1`` or ``2``, selecting between two Ewald-summation variants).
+Higher-body descriptor terms (``has_q_112``, ``has_q_123``, ``has_q_233``, ``has_q_134``) can be added or removed alongside the angular cutoff order (:attr:`l_max_3b/4b/5b <calorine.nep.model.Model.l_max_3b>`).
 
-All of the above except ``reorder`` require the optimizer state of the model
-(:attr:`restart_parameters <calorine.nep.model.Model.restart_parameters>`, the SNES
-sigma values) to already be loaded, since these methods carry the adaptive sigma
-convention for surviving and newly added parameters over into the modified model. This
-state is read alongside ``nep.txt`` by passing ``restart_file=...`` to
-:func:`read_model <calorine.nep.read_model>` (or via a separate call to
-:meth:`Model.read_restart <calorine.nep.model.Model.read_restart>`). It is written
-back out via the same ``restart_file`` argument to
-:meth:`Model.write <calorine.nep.model.Model.write>`.
+``add_species`` and ``augment`` require the optimizer state of the model (:attr:`restart_parameters <calorine.nep.model.Model.restart_parameters>`, the SNES mean/sigma values) to already be loaded, since they must extend it with entries for the parameters they create.
+This state is read alongside ``nep.txt`` by passing ``restart_file=...`` to :func:`read_model <calorine.nep.read_model>` (or via a separate call to :meth:`Model.read_restart <calorine.nep.model.Model.read_restart>`).
+It is written back out via the same ``restart_file`` argument to :meth:`Model.write <calorine.nep.model.Model.write>`, or explicitly via :meth:`Model.write_restart <calorine.nep.model.Model.write_restart>`.
+
+None of ``add_species``, ``remove_species``, ``keep_species``, ``augment``, or ``prune`` ever assign a sigma value themselves.
+Parameters that already existed keep their exact prior ``mu``/``sigma``.
+Parameters newly created by ``add_species``/``augment`` get an initialized ``mu`` but an *unset* (``NaN``) sigma.
+:meth:`Model.write_restart <calorine.nep.model.Model.write_restart>` refuses to write while any sigma is unset.
+:meth:`Model.set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>` is the single method that assigns sigma values.
+It supports several strategies (``scale_mu``, ``constant``, ``scale_sigma``, ``uniform``, ``normal``), restricted by ``target`` (``'unset'``/``'set'``/``'all'``) and optionally by ``species``/``component``.
+Typical recipes:
+
+- Fill in the gaps after ``add_species``/``augment``:
+  ``model.add_species(['X']).set_restart_sigma()``
+- Bootstrap a restart from a plain ``nep.txt`` (``restart_parameters is None``):
+  ``model.set_restart_sigma()``
+- Re-open sigma for the existing parameters after ``remove_species``/``prune``:
+  ``model.remove_species([...]).set_restart_sigma(target='all')``
+- Freeze the descriptor, train only the network weights:
+  ``model.set_restart_sigma(strategy='constant', value=0.0, component='descriptor', target='all')``
 
 See the :doc:`Modifying NEP models tutorial </get_started/nep_model_modification>` for
 worked examples.

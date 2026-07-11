@@ -267,37 +267,191 @@ def _adaptive_sigma(mu_arr, sigma_factor: float, sigma_floor: float) -> np.ndarr
     return np.maximum(sigma_floor, sigma_factor * np.abs(mu_arr))
 
 
-def _apply_adaptive_sigma_to_restart(restart_params, keys, sigma_factor, sigma_floor):
-    """Apply adaptive SNES sigma to every parameter in *restart_params* in-place.
+_RESTART_COMPONENTS = ('network_weights', 'descriptor', 'charge_head')
 
-    Covers per-species ANN weights (w0, b0, w1, optional w1_charge), the global b1
-    scalar, the optional sqrt_epsilon_infinity scalar, and all radial/angular descriptor
-    weight pairs. *keys* is the list of per-species ANN keys to update.
+
+def _restart_leaves(model, restart_params, component=None, species=None):
+    """Yield ``(mu, sigma_container, sigma_key)`` for every leaf entry of
+    *restart_params* that matches the requested *component*/*species* filters.
+
+    ``sigma_container[sigma_key]`` is either a numpy array or a scalar float;
+    together with ``mu`` (same shape/type) this is everything
+    :func:`_apply_sigma_strategy` needs to read and update one leaf.
+
+    *component* selects among ``'network_weights'`` (w0, b0, w1, and the global
+    b1 bias), ``'descriptor'`` (radial/angular descriptor weight pairs), and
+    ``'charge_head'`` (w1_charge and sqrt_epsilon_infinity). ``None`` means all
+    three. *species* restricts per-species entries (and descriptor pairs
+    involving that species) to the given species; global scalars (b1,
+    sqrt_epsilon_infinity) are only included when *species* is ``None``, since
+    they are not owned by a single species.
     """
-    for s in keys:
-        ann_mu = restart_params['ann_mu'][s]
-        ann_sigma = restart_params['ann_sigma'][s]
-        ann_sigma['w0'] = _adaptive_sigma(ann_mu['w0'], sigma_factor, sigma_floor)
-        ann_sigma['b0'] = _adaptive_sigma(ann_mu['b0'], sigma_factor, sigma_floor)
-        ann_sigma['w1'] = _adaptive_sigma(ann_mu['w1'], sigma_factor, sigma_floor)
-        if 'w1_charge' in ann_mu:
-            ann_sigma['w1_charge'] = _adaptive_sigma(
-                ann_mu['w1_charge'], sigma_factor, sigma_floor
+    if component is None:
+        wanted = set(_RESTART_COMPONENTS)
+    else:
+        wanted = {component} if isinstance(component, str) else set(component)
+        unknown = wanted - set(_RESTART_COMPONENTS)
+        if unknown:
+            raise ValueError(
+                f'Unknown component(s) {sorted(unknown)}; expected any of '
+                f'{_RESTART_COMPONENTS}'
             )
-    b1_mu = restart_params['ann_mu']['b1']
-    restart_params['ann_sigma']['b1'] = float(_adaptive_sigma(b1_mu, sigma_factor, sigma_floor))
-    if 'sqrt_epsilon_infinity' in restart_params['ann_mu']:
-        sei_mu = restart_params['ann_mu']['sqrt_epsilon_infinity']
-        restart_params['ann_sigma']['sqrt_epsilon_infinity'] = float(
-            _adaptive_sigma(sei_mu, sigma_factor, sigma_floor)
+
+    if species is None:
+        species_filter = None
+    else:
+        species_filter = {species} if isinstance(species, str) else set(species)
+
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    ann_mu, ann_sigma = restart_params['ann_mu'], restart_params['ann_sigma']
+
+    if 'network_weights' in wanted:
+        for s in keys:
+            if species_filter is not None and s not in species_filter:
+                continue
+            for pname in ('w0', 'b0', 'w1', 'w0_polar', 'b0_polar', 'w1_polar'):
+                if pname in ann_mu[s]:
+                    yield ann_mu[s][pname], ann_sigma[s], pname
+        if species_filter is None:
+            for pname in ('b1', 'b1_polar'):
+                if pname in ann_mu:
+                    yield ann_mu[pname], ann_sigma, pname
+
+    if 'charge_head' in wanted:
+        for s in keys:
+            if species_filter is not None and s not in species_filter:
+                continue
+            if 'w1_charge' in ann_mu[s]:
+                yield ann_mu[s]['w1_charge'], ann_sigma[s], 'w1_charge'
+        if species_filter is None and 'sqrt_epsilon_infinity' in ann_mu:
+            yield ann_mu['sqrt_epsilon_infinity'], ann_sigma, 'sqrt_epsilon_infinity'
+
+    if 'descriptor' in wanted:
+        for desc_type in ('radial', 'angular'):
+            mu_dict = restart_params[f'{desc_type}_descriptor_mu']
+            sigma_dict = restart_params[f'{desc_type}_descriptor_sigma']
+            for pair, mu_val in mu_dict.items():
+                if species_filter is not None and not (species_filter & set(pair)):
+                    continue
+                yield mu_val, sigma_dict, pair
+
+
+def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng, **kw):
+    """Update ``sigma_container[sigma_key]`` in place at the positions selected
+    by *target* (``'unset'`` -> NaN entries, ``'set'`` -> non-NaN entries,
+    ``'all'`` -> everything), using *mu* and *strategy* to compute new values.
+    """
+    sigma = sigma_container[sigma_key]
+    if np.isscalar(sigma) or isinstance(sigma, (float, int)):
+        current = float(sigma)
+        is_unset = np.isnan(current)
+        apply_here = (
+            target == 'all' or (target == 'unset' and is_unset)
+            or (target == 'set' and not is_unset)
         )
-    for desc_type in ['radial', 'angular']:
-        sigma_key = f'{desc_type}_descriptor_sigma'
-        mu_key = f'{desc_type}_descriptor_mu'
-        for pair in restart_params[sigma_key]:
-            restart_params[sigma_key][pair] = _adaptive_sigma(
-                restart_params[mu_key][pair], sigma_factor, sigma_floor
+        if not apply_here:
+            return
+        mu_val = float(mu)
+        if strategy == 'constant':
+            new_val = kw['value']
+        elif strategy == 'scale_mu':
+            new_val = float(_adaptive_sigma(np.array(mu_val), kw['factor'], kw['floor']))
+        elif strategy == 'scale_sigma':
+            if is_unset:
+                raise ValueError(
+                    f"strategy='scale_sigma' requires an existing sigma value, but "
+                    f'{sigma_key!r} is unset (NaN); set it first, e.g. with '
+                    "target='unset'."
+                )
+            new_val = current * kw['factor']
+        elif strategy == 'uniform':
+            new_val = float(rng.uniform(kw['low'], kw['high']))
+        elif strategy == 'normal':
+            new_val = float(abs(rng.normal(kw['mean'], kw['std'])))
+        else:
+            raise ValueError(f'Unknown strategy {strategy!r}')
+        sigma_container[sigma_key] = float(new_val)
+        return
+
+    sigma_arr = sigma_container[sigma_key]
+    mu_arr = np.asarray(mu, dtype=float)
+    if target == 'unset':
+        mask = np.isnan(sigma_arr)
+    elif target == 'set':
+        mask = ~np.isnan(sigma_arr)
+    else:
+        mask = np.ones_like(sigma_arr, dtype=bool)
+    if not np.any(mask):
+        return
+
+    if strategy == 'constant':
+        sigma_arr[mask] = kw['value']
+    elif strategy == 'scale_mu':
+        sigma_arr[mask] = _adaptive_sigma(mu_arr[mask], kw['factor'], kw['floor'])
+    elif strategy == 'scale_sigma':
+        if np.any(np.isnan(sigma_arr[mask])):
+            raise ValueError(
+                f"strategy='scale_sigma' requires existing sigma values, but "
+                f'{sigma_key!r} has unset (NaN) entries within the selected '
+                "target; set them first, e.g. with target='unset'."
             )
+        sigma_arr[mask] = sigma_arr[mask] * kw['factor']
+    elif strategy == 'uniform':
+        sigma_arr[mask] = rng.uniform(kw['low'], kw['high'], size=int(np.sum(mask)))
+    elif strategy == 'normal':
+        sigma_arr[mask] = np.abs(rng.normal(kw['mean'], kw['std'], size=int(np.sum(mask))))
+    else:
+        raise ValueError(f'Unknown strategy {strategy!r}')
+
+
+def _new_restart_parameters_from_model(model) -> RestartParameters:
+    """Build a fresh restart-parameters dict from a model's current (trained)
+    parameters: ``mu`` is copied from the model, ``sigma`` is set to ``NaN``
+    everywhere (unset), to be filled in via :meth:`Model.set_restart_sigma`.
+    """
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    suffixes = ['', '_polar'] if model.model_type == 'polarizability' else ['']
+
+    ann_mu, ann_sigma = {}, {}
+    for s in keys:
+        params = model.ann_parameters[s]
+        mu_entry, sigma_entry = {}, {}
+        for suffix in suffixes:
+            for base in ('w0', 'b0', 'w1', 'w1_charge'):
+                pname = f'{base}{suffix}'
+                if pname in params:
+                    arr = np.array(params[pname], dtype=float)
+                    mu_entry[pname] = arr.copy()
+                    sigma_entry[pname] = np.full(arr.shape, np.nan)
+        ann_mu[s] = mu_entry
+        ann_sigma[s] = sigma_entry
+
+    for suffix in suffixes:
+        b1_key = f'b1{suffix}'
+        if b1_key in model.ann_parameters:
+            ann_mu[b1_key] = float(model.ann_parameters[b1_key])
+            ann_sigma[b1_key] = float('nan')
+    if model.sqrt_epsilon_infinity is not None:
+        ann_mu['sqrt_epsilon_infinity'] = float(model.sqrt_epsilon_infinity)
+        ann_sigma['sqrt_epsilon_infinity'] = float('nan')
+
+    radial_mu = {
+        k: np.array(v, dtype=float).copy() for k, v in model.radial_descriptor_weights.items()
+    }
+    radial_sigma = {k: np.full(v.shape, np.nan) for k, v in radial_mu.items()}
+    angular_mu = {
+        k: np.array(v, dtype=float).copy() for k, v in model.angular_descriptor_weights.items()
+    }
+    angular_sigma = {k: np.full(v.shape, np.nan) for k, v in angular_mu.items()}
+
+    return {
+        'ann_mu': ann_mu,
+        'ann_sigma': ann_sigma,
+        'radial_descriptor_mu': radial_mu,
+        'radial_descriptor_sigma': radial_sigma,
+        'angular_descriptor_mu': angular_mu,
+        'angular_descriptor_sigma': angular_sigma,
+    }
 
 
 def _recalculate_parameter_counts(new) -> None:
@@ -518,7 +672,10 @@ class Model:
         dict
             Keys ``version``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max``,
             and ``neuron`` (plus ``zbl`` when applicable) with values in the format
-            expected by :func:`write_nepfile <calorine.nep.write_nepfile>`.
+            expected by :func:`write_nepfile <calorine.nep.write_nepfile>`. ``zbl`` is the
+            single outer cutoff value the ``nep.in`` ``zbl`` keyword expects (the inner
+            cutoff is always half of it), not the ``(inner, outer)`` pair stored in
+            :attr:`zbl`.
 
         """
         l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b,
@@ -543,31 +700,25 @@ class Model:
             'neuron': self.n_neuron,
         }
         if self.zbl is not None:
-            params['zbl'] = list(self.zbl)
+            params['zbl'] = self.zbl[1]
         return params
 
-    def remove_species(self,
-                       species: list[str],
-                       sigma_factor: float = 0.1,
-                       sigma_floor: float = 1e-6) -> 'Model':
+    def remove_species(self, species: list[str]) -> 'Model':
         """Remove one or more species from the model.
 
         Returns a new :class:`Model` with the specified species removed.
         The source model is not modified.
 
-        If ``restart_parameters`` are loaded, the surviving parameters receive
-        adaptive SNES sigma values: ``sigma = max(sigma_floor, sigma_factor * |mu|)``,
-        re-opening the search distribution while preserving dormant parameters.
+        If ``restart_parameters`` are loaded, they are pruned to match (the
+        entries for the removed species/pairs are dropped); the surviving
+        entries are left exactly as they were. Use :meth:`set_restart_sigma`
+        explicitly afterwards if you want to re-open the SNES search width for
+        the surviving parameters before continuing training.
 
         Parameters
         ----------
         species
             Species names to remove.
-        sigma_factor
-            Used only when restart is loaded: ``sigma = max(sigma_floor, sigma_factor * |mu|)``
-            for surviving parameters.
-        sigma_floor
-            Minimum sigma for surviving parameters when restart is loaded.
 
         Returns
         -------
@@ -610,9 +761,8 @@ class Model:
             new.radial_cutoff = [self.radial_cutoff[i] for i in indices]
             new.angular_cutoff = [self.angular_cutoff[i] for i in indices]
 
-        # Prune and optionally re-open restart parameters
+        # Prune restart parameters to match; survivors are left untouched
         if new.restart_parameters is not None:
-            ann_keys = types_to_keep if self.version in [4, 5] else ['all_species']
             for param_type in ['mu', 'sigma']:
                 ann_key = f'ann_{param_type}'
                 if self.version in [4, 5]:
@@ -632,20 +782,12 @@ class Model:
                         if k[0] in types_to_keep and k[1] in types_to_keep
                     }
 
-            # Apply adaptive sigma to all surviving parameters
-            _apply_adaptive_sigma_to_restart(
-                new.restart_parameters, ann_keys, sigma_factor, sigma_floor
-            )
-
         # Recalculate parameter counts
         _recalculate_parameter_counts(new)
 
         return new
 
-    def keep_species(self,
-                     species: list[str],
-                     sigma_factor: float = 0.1,
-                     sigma_floor: float = 1e-6) -> 'Model':
+    def keep_species(self, species: list[str]) -> 'Model':
         """Retain only the specified species, removing all others.
 
         Convenience complement to :meth:`remove_species`. Useful when the set
@@ -656,12 +798,6 @@ class Model:
         ----------
         species
             Species names to keep. All other species are removed.
-        sigma_factor
-            Passed to :meth:`remove_species`. Controls adaptive sigma for
-            surviving parameters when restart is loaded.
-        sigma_floor
-            Passed to :meth:`remove_species`. Minimum sigma for surviving
-            parameters.
 
         Returns
         -------
@@ -679,7 +815,7 @@ class Model:
                 f'Species not in model: {unknown}'
             )
         to_remove = [s for s in self.types if s not in species]
-        return self.remove_species(to_remove, sigma_factor=sigma_factor, sigma_floor=sigma_floor)
+        return self.remove_species(to_remove)
 
     def reorder(self, order: list[str]) -> 'Model':
         """Reorder the species in the model.
@@ -733,20 +869,19 @@ class Model:
                     species: list[str],
                     radial_cutoff: float | list[float] = None,
                     angular_cutoff: float | list[float] = None,
-                    sigma_new: float = 0.1,
-                    sigma_factor: float = 0.1,
-                    sigma_floor: float = 1e-6,
                     seed: int | None = None) -> 'Model':
         """Add one or more species to the model.
 
         Returns a new :class:`Model` with the requested species added. New ANN
         sub-networks and descriptor weight pairs are initialised by drawing
         ``mu`` uniformly from [-1, 1] (matching the GPUMD fresh-model
-        initialisation), with ``sigma = sigma_new`` in the restart.
-        Charge-specific parameters (``w1_charge``) are kept at ``mu = 0`` to
-        preserve stability, also matching GPUMD.
-        Existing parameters receive adaptive sigma:
-        ``sigma = max(sigma_floor, sigma_factor * |mu|)``.
+        initialisation); the corresponding restart sigma entries are left
+        unset (``NaN``) — call :meth:`set_restart_sigma` afterwards to
+        initialize them (e.g. ``model.add_species(['X']).set_restart_sigma()``
+        fills only the new entries by default). Charge-specific parameters
+        (``w1_charge``) are kept at ``mu = 0`` to preserve stability, also
+        matching GPUMD. Existing parameters (``mu`` and ``sigma``) are left
+        untouched.
 
         Only supported for NEP4 models. For NEP3 the ANN is shared across all
         species and adding a per-species sub-network is not meaningful.
@@ -763,14 +898,6 @@ class Model:
         angular_cutoff
             Angular cutoff(s) for the new species, in Å. Same requirements as
             ``radial_cutoff``.
-        sigma_new
-            SNES sigma assigned to all newly created parameters. Defaults to
-            ``0.1``, matching the GPUMD ``sigma0`` default.
-        sigma_factor
-            Controls sigma for *existing* parameters:
-            ``sigma = max(sigma_floor, sigma_factor * |mu|)``.
-        sigma_floor
-            Minimum sigma for existing parameters.
         seed
             Seed for the random number generator used to draw the initial ``mu``
             values. Pass an integer for reproducible initialisation.
@@ -828,12 +955,7 @@ class Model:
         def _rand(shape):
             return rng.uniform(-1.0, 1.0, size=shape)
 
-        # Step 1: Adaptive sigma for existing parameters
-        _apply_adaptive_sigma_to_restart(
-            new.restart_parameters, list(self.types), sigma_factor, sigma_floor
-        )
-
-        # Step 2: New ANN sub-networks
+        # Step 1: New ANN sub-networks
         w1_shape = (n_neuron,) if is_charged else (1, n_neuron)
         for s_new in species:
             w0_vals = _rand((n_neuron, n_descriptor))
@@ -846,17 +968,17 @@ class Model:
 
             mu_entry = {'w0': w0_vals, 'b0': b0_vals, 'w1': w1_vals}
             sigma_entry = {
-                'w0': np.full((n_neuron, n_descriptor), sigma_new),
-                'b0': np.full((n_neuron, 1), sigma_new),
-                'w1': np.full(w1_shape, sigma_new),
+                'w0': np.full((n_neuron, n_descriptor), np.nan),
+                'b0': np.full((n_neuron, 1), np.nan),
+                'w1': np.full(w1_shape, np.nan),
             }
             if is_charged:
                 mu_entry['w1_charge'] = np.zeros(n_neuron)
-                sigma_entry['w1_charge'] = np.full(n_neuron, sigma_new)
+                sigma_entry['w1_charge'] = np.full(n_neuron, np.nan)
             new.restart_parameters['ann_mu'][s_new] = mu_entry
             new.restart_parameters['ann_sigma'][s_new] = sigma_entry
 
-        # Step 3: New descriptor weight pairs
+        # Step 2: New descriptor weight pairs
         n_r = (self.n_max_radial + 1, self.n_basis_radial + 1)
         n_a = (self.n_max_angular + 1, self.n_basis_angular + 1)
         existing_pairs = set(self.radial_descriptor_weights)
@@ -872,16 +994,16 @@ class Model:
             new.angular_descriptor_weights[pair] = a_vals.copy()
             new.restart_parameters['radial_descriptor_mu'][pair] = r_vals
             new.restart_parameters['angular_descriptor_mu'][pair] = a_vals
-            new.restart_parameters['radial_descriptor_sigma'][pair] = np.full(n_r, sigma_new)
-            new.restart_parameters['angular_descriptor_sigma'][pair] = np.full(n_a, sigma_new)
+            new.restart_parameters['radial_descriptor_sigma'][pair] = np.full(n_r, np.nan)
+            new.restart_parameters['angular_descriptor_sigma'][pair] = np.full(n_a, np.nan)
 
-        # Step 4: Update types and typewise cutoffs
+        # Step 3: Update types and typewise cutoffs
         new.types = tuple(all_types_after)
         if uses_typewise:
             new.radial_cutoff = list(self.radial_cutoff) + rc_list
             new.angular_cutoff = list(self.angular_cutoff) + ac_list
 
-        # Step 5: Recalculate parameter counts
+        # Step 4: Recalculate parameter counts
         _recalculate_parameter_counts(new)
 
         return new
@@ -1055,7 +1177,30 @@ class Model:
         ----------
         filename
             Output file name.
+
+        Raises
+        ------
+        ValueError
+            If ``restart_parameters`` is not loaded, or if any restart sigma
+            value is unset (``NaN``), e.g. because :meth:`add_species` or
+            :meth:`augment` were called without a follow-up
+            :meth:`set_restart_sigma` to initialize the sigma of the newly
+            created parameters.
         """
+        if self.restart_parameters is None:
+            raise ValueError(
+                'restart_parameters is not loaded; nothing to write. Pass restart_file= '
+                'to read_model(), call Model.read_restart(), or call '
+                'Model.set_restart_sigma() to bootstrap one from the current model '
+                'parameters before write_restart().'
+            )
+        for _, sigma_container, sigma_key in _restart_leaves(self, self.restart_parameters):
+            if np.any(np.isnan(np.asarray(sigma_container[sigma_key], dtype=float))):
+                raise ValueError(
+                    f'restart_parameters contains an unset (NaN) sigma value for '
+                    f'{sigma_key!r}. Call Model.set_restart_sigma() to initialize it '
+                    'before write_restart().'
+                )
         keys = self.types if self.version in (4, 5) else ['all_species']
         suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
         columns = []
@@ -1113,6 +1258,124 @@ class Model:
         with open(filename, 'w') as f:
             f.writelines(joined)
 
+    def set_restart_sigma(self,
+                          strategy: str = 'scale_mu',
+                          *,
+                          value: float = None,
+                          factor: float = None,
+                          floor: float = 1e-6,
+                          low: float = None,
+                          high: float = None,
+                          mean: float = None,
+                          std: float = None,
+                          species: str | list[str] = None,
+                          component: str | list[str] = None,
+                          target: str = 'unset',
+                          seed: int | None = None) -> 'Model':
+        """Assign SNES restart sigma values.
+
+        Returns a new :class:`Model` with sigma values updated according to
+        *strategy*, at the positions selected by *target*/*species*/*component*.
+        ``mu`` and every other field are left unchanged. This is the only
+        method that ever assigns sigma values; the structural methods
+        (:meth:`remove_species`, :meth:`keep_species`, :meth:`add_species`,
+        :meth:`augment`, :meth:`prune`) leave survivors' sigma untouched and
+        mark newly created parameters' sigma as unset (``NaN``) rather than
+        computing a value inline.
+
+        If ``restart_parameters`` is not loaded, it is created first: ``mu`` is
+        copied from the model's current (trained) parameters, and every sigma
+        is initialized as unset (``NaN``). This makes it possible to bootstrap
+        a ``nep.restart`` file "from scratch" for a plain ``nep.txt`` model.
+
+        Parameters
+        ----------
+        strategy
+            How to compute new sigma values at the selected positions:
+
+            - ``'constant'``: ``sigma = value``.
+            - ``'scale_mu'`` (default): ``sigma = max(floor, factor * |mu|)``,
+              re-opening the SNES search width in proportion to each
+              parameter's magnitude. ``factor`` defaults to ``0.1`` for this
+              strategy.
+            - ``'scale_sigma'``: ``sigma = sigma * factor``. Requires the
+              selected sigma values to already be set (not ``NaN``).
+            - ``'uniform'``: draw ``sigma ~ U(low, high)``.
+            - ``'normal'``: draw ``sigma = |N(mean, std)|``.
+        value
+            Sigma value for ``strategy='constant'``.
+        factor
+            Scale factor for ``strategy='scale_mu'`` (default ``0.1`` if not
+            given) or ``strategy='scale_sigma'`` (required).
+        floor
+            Minimum sigma for ``strategy='scale_mu'``.
+        low, high
+            Bounds for ``strategy='uniform'``.
+        mean, std
+            Parameters of the normal distribution for ``strategy='normal'``.
+        species
+            Restrict the update to one or more species (and descriptor pairs
+            involving them). ``None`` (default) applies to all species; global
+            parameters (the shared bias, ``sqrt_epsilon_infinity``) are only
+            included when ``species`` is ``None``.
+        component
+            Restrict the update to one or more of ``'network_weights'``,
+            ``'descriptor'``, ``'charge_head'``. ``None`` (default) applies to
+            all three.
+        target
+            Which existing sigma values to update: ``'unset'`` (default) only
+            fills in ``NaN`` entries (e.g. those left by :meth:`add_species`/
+            :meth:`augment`); ``'set'`` only updates already-set entries;
+            ``'all'`` updates every selected entry regardless of its current
+            value.
+        seed
+            Seed for the random number generator used by the ``'uniform'`` and
+            ``'normal'`` strategies. Pass an integer for reproducibility.
+
+        Returns
+        -------
+        Model
+            New model with updated restart sigma values.
+
+        Raises
+        ------
+        ValueError
+            If ``strategy``/``target``/``component`` is not recognized, if a
+            strategy-specific required argument is missing, or if
+            ``strategy='scale_sigma'`` is applied to a still-unset (``NaN``)
+            sigma value.
+        """
+        valid_strategies = {'constant', 'scale_mu', 'scale_sigma', 'uniform', 'normal'}
+        if strategy not in valid_strategies:
+            raise ValueError(
+                f'strategy must be one of {sorted(valid_strategies)}; got {strategy!r}'
+            )
+        if target not in ('unset', 'set', 'all'):
+            raise ValueError(f"target must be 'unset', 'set', or 'all'; got {target!r}")
+        if strategy == 'constant' and value is None:
+            raise ValueError("strategy='constant' requires value.")
+        if strategy == 'scale_mu' and factor is None:
+            factor = 0.1
+        if strategy == 'scale_sigma' and factor is None:
+            raise ValueError("strategy='scale_sigma' requires factor.")
+        if strategy == 'uniform' and (low is None or high is None):
+            raise ValueError("strategy='uniform' requires low and high.")
+        if strategy == 'normal' and (mean is None or std is None):
+            raise ValueError("strategy='normal' requires mean and std.")
+
+        new = copy.deepcopy(self)
+        if new.restart_parameters is None:
+            new.restart_parameters = _new_restart_parameters_from_model(new)
+
+        rng = np.random.default_rng(seed)
+        kw = dict(value=value, factor=factor, floor=floor, low=low, high=high, mean=mean, std=std)
+        for mu, sigma_container, sigma_key in _restart_leaves(
+            new, new.restart_parameters, component, species
+        ):
+            _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng, **kw)
+
+        return new
+
     def augment(self,
                 n_neuron: int = None,
                 l_max_4b: int = None,
@@ -1122,21 +1385,16 @@ class Model:
                 has_q_233: bool = None,
                 has_q_134: bool = None,
                 charge_head: bool = False,
-                charge_mode: int = 1,
-                sigma_new: float = 0.01,
-                sigma_factor: float = 0.1,
-                sigma_floor: float = 1e-6) -> 'Model':
+                charge_mode: int = 1) -> 'Model':
         """Augment the model by adding neurons, descriptor terms, or a charge output head.
 
         Returns a new :class:`Model` with the requested structural changes applied.
-        The source model is not modified. Existing parameter values are preserved exactly;
-        new parameters are initialized to zero. The restart SNES statistics are updated
-        as follows:
-
-        - Existing parameters: ``sigma = max(sigma_floor, sigma_factor * |mu|)``, which
-          re-opens the SNES search distribution while keeping parameters that were driven
-          toward zero effectively dormant.
-        - New parameters: ``mu = 0``, ``sigma = sigma_new``.
+        The source model is not modified. Existing parameter values (``mu`` and
+        ``sigma``) are preserved exactly; new parameters are initialized to
+        ``mu = 0``, with the corresponding restart sigma left unset (``NaN``).
+        Call :meth:`set_restart_sigma` afterwards to initialize the new sigma
+        entries (e.g. ``model.augment(n_neuron=40).set_restart_sigma()`` fills
+        only the new entries by default).
 
         Parameters
         ----------
@@ -1163,14 +1421,6 @@ class Model:
             1 corresponds to a qNEP model, including both real- and reciprocal-space
             contributions. 2 corresponds to a qNEP model, including the reciprocal-space
             contribution only. Only meaningful when ``charge_head=True``.
-        sigma_new
-            SNES sigma assigned to all newly created parameters.
-        sigma_factor
-            Controls the sigma for *existing* parameters:
-            ``sigma = max(sigma_floor, sigma_factor * |mu|)``.
-        sigma_floor
-            Minimum sigma for existing parameters; keeps near-zero (dormant) parameters
-            from being accidentally re-activated.
 
         Returns
         -------
@@ -1250,10 +1500,7 @@ class Model:
 
         keys = self.types if self.version in (4, 5) else ['all_species']
 
-        # Step 1: Apply adaptive sigma to all existing parameters (re-open SNES search width)
-        _apply_adaptive_sigma_to_restart(new.restart_parameters, keys, sigma_factor, sigma_floor)
-
-        # Step 2: Expand descriptor dimensions (new columns in w0, new q_scaler entries)
+        # Step 1: Expand descriptor dimensions (new columns in w0, new q_scaler entries)
         if delta_desc > 0:
             for s in keys:
                 old_w0 = new.ann_parameters[s]['w0']  # (n_neuron_old, old_n_desc)
@@ -1266,11 +1513,11 @@ class Model:
                 )
                 old_sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
                 new.restart_parameters['ann_sigma'][s]['w0'] = np.hstack(
-                    [old_sigma_w0, np.full((self.n_neuron, delta_desc), sigma_new)]
+                    [old_sigma_w0, np.full((self.n_neuron, delta_desc), np.nan)]
                 )
             new.q_scaler = list(new.q_scaler) + [1.0] * delta_desc
 
-        # Step 3: Expand neuron count (new rows in w0/b0, new columns in w1)
+        # Step 2: Expand neuron count (new rows in w0/b0, new columns in w1)
         if delta_neuron > 0:
             for s in keys:
                 # w0: append new rows
@@ -1299,7 +1546,7 @@ class Model:
                 )
                 cur_sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
                 new.restart_parameters['ann_sigma'][s]['w0'] = np.vstack(
-                    [cur_sigma_w0, np.full((delta_neuron, new_n_desc), sigma_new)]
+                    [cur_sigma_w0, np.full((delta_neuron, new_n_desc), np.nan)]
                 )
                 # restart b0
                 cur_mu_b0 = new.restart_parameters['ann_mu'][s]['b0']
@@ -1308,7 +1555,7 @@ class Model:
                 )
                 cur_sigma_b0 = new.restart_parameters['ann_sigma'][s]['b0']
                 new.restart_parameters['ann_sigma'][s]['b0'] = np.vstack(
-                    [cur_sigma_b0, np.full((delta_neuron, 1), sigma_new)]
+                    [cur_sigma_b0, np.full((delta_neuron, 1), np.nan)]
                 )
                 # restart w1
                 cur_mu_w1 = new.restart_parameters['ann_mu'][s]['w1']
@@ -1316,9 +1563,9 @@ class Model:
                             else np.zeros((1, delta_neuron)))
                 new.restart_parameters['ann_mu'][s]['w1'] = np.hstack([cur_mu_w1, zeros_w1])
                 cur_sigma_w1 = new.restart_parameters['ann_sigma'][s]['w1']
-                zeros_w1 = (np.full(delta_neuron, sigma_new) if cur_sigma_w1.ndim == 1
-                            else np.full((1, delta_neuron), sigma_new))
-                new.restart_parameters['ann_sigma'][s]['w1'] = np.hstack([cur_sigma_w1, zeros_w1])
+                nan_w1 = (np.full(delta_neuron, np.nan) if cur_sigma_w1.ndim == 1
+                          else np.full((1, delta_neuron), np.nan))
+                new.restart_parameters['ann_sigma'][s]['w1'] = np.hstack([cur_sigma_w1, nan_w1])
                 if 'w1_charge' in new.restart_parameters['ann_mu'][s]:
                     cur = new.restart_parameters['ann_mu'][s]['w1_charge']
                     new.restart_parameters['ann_mu'][s]['w1_charge'] = np.hstack(
@@ -1326,10 +1573,10 @@ class Model:
                     )
                     cur = new.restart_parameters['ann_sigma'][s]['w1_charge']
                     new.restart_parameters['ann_sigma'][s]['w1_charge'] = np.hstack(
-                        [cur, np.full(delta_neuron, sigma_new)]
+                        [cur, np.full(delta_neuron, np.nan)]
                     )
 
-        # Step 4: Add charge output head
+        # Step 3: Add charge output head
         if charge_head:
             new.model_type = 'potential_with_charges'
             new.charge_mode = charge_mode
@@ -1346,13 +1593,13 @@ class Model:
                 cur_sigma_w1 = new.restart_parameters['ann_sigma'][s]['w1']
                 new.restart_parameters['ann_sigma'][s]['w1'] = cur_sigma_w1[0, :]
                 new.restart_parameters['ann_sigma'][s]['w1_charge'] = np.full(
-                    new_n_neuron, sigma_new
+                    new_n_neuron, np.nan
                 )
 
             new.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] = 1.0
-            new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'] = float(sigma_new)
+            new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'] = float('nan')
 
-        # Step 5: Update header metadata
+        # Step 4: Update header metadata
         new.l_max_4b = new_l_max_4b
         new.l_max_5b = new_l_max_5b
         new.has_q_112 = new_has_q_112
@@ -1362,7 +1609,7 @@ class Model:
         new.n_descriptor_angular = new_n_desc_angular
         new.n_neuron = new_n_neuron
 
-        # Step 6: Recalculate parameter counts
+        # Step 5: Recalculate parameter counts
         _recalculate_parameter_counts(new)
 
         return new
@@ -1375,9 +1622,7 @@ class Model:
               has_q_123: bool = None,
               has_q_233: bool = None,
               has_q_134: bool = None,
-              charge_head: bool = False,
-              sigma_factor: float = 0.1,
-              sigma_floor: float = 1e-6) -> 'Model':
+              charge_head: bool = False) -> 'Model':
         """Prune the model by removing neurons, disabling descriptor terms, or removing
         the charge output head.
 
@@ -1386,8 +1631,10 @@ class Model:
         selected by importance score averaged over species:
         ``importance[n] = mean_s(||w0_s[n,:]||_2 * |w1_s[n]|)``.
 
-        All surviving parameters receive adaptive SNES sigma:
-        ``sigma = max(sigma_floor, sigma_factor * |mu|)``.
+        Surviving parameters (``mu`` and ``sigma``) are left exactly as they
+        were. Use :meth:`set_restart_sigma` explicitly afterwards if you want
+        to re-open the SNES search width for the survivors before continuing
+        training.
 
         Parameters
         ----------
@@ -1414,11 +1661,6 @@ class Model:
             ``potential_with_charges`` model, converting it back to ``potential``.
             Removes ``w1_charge`` per species and ``sqrt_epsilon_infinity`` from
             the restart.
-        sigma_factor
-            Controls sigma for surviving parameters:
-            ``sigma = max(sigma_floor, sigma_factor * |mu|)``.
-        sigma_floor
-            Minimum sigma for surviving parameters.
 
         Returns
         -------
@@ -1485,10 +1727,7 @@ class Model:
         new = copy.deepcopy(self)
         keys = self.types if self.version in (4, 5) else ['all_species']
 
-        # Step 1: Adaptive sigma for all existing parameters
-        _apply_adaptive_sigma_to_restart(new.restart_parameters, keys, sigma_factor, sigma_floor)
-
-        # Step 2: Neuron pruning — keep the most important neurons
+        # Step 1: Neuron pruning — keep the most important neurons
         if new_n_neuron < self.n_neuron:
             importances = []
             for s in keys:
@@ -1520,7 +1759,7 @@ class Model:
                     if 'w1_charge' in rp:
                         rp['w1_charge'] = rp['w1_charge'][keep_idx]
 
-        # Step 3: Descriptor column pruning (disabling higher-body terms)
+        # Step 2: Descriptor column pruning (disabling higher-body terms)
         n_per = self.n_max_angular + 1
         hb_terms = [
             (self.l_max_4b, new_l_max_4b),
@@ -1548,7 +1787,7 @@ class Model:
                     rp['w0'] = rp['w0'][:, keep_cols]
             new.q_scaler = [new.q_scaler[i] for i in keep_cols]
 
-        # Step 4: Charge head removal
+        # Step 3: Charge head removal
         if charge_head:
             new.model_type = 'potential'
             new.charge_mode = 0
@@ -1564,7 +1803,7 @@ class Model:
             del new.restart_parameters['ann_mu']['sqrt_epsilon_infinity']
             del new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity']
 
-        # Step 5: Update header fields
+        # Step 4: Update header fields
         new.n_neuron = new_n_neuron
         new.l_max_4b = new_l_max_4b
         new.l_max_5b = new_l_max_5b
@@ -1579,7 +1818,7 @@ class Model:
                          + (new_has_q_134 > 0))
         new.n_descriptor_angular = (self.n_max_angular + 1) * new_l_max_enh
 
-        # Step 6: Recalculate parameter counts
+        # Step 5: Recalculate parameter counts
         _recalculate_parameter_counts(new)
 
         return new
