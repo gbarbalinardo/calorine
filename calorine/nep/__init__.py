@@ -9,6 +9,8 @@ from .io import (
 )
 from .model import read_model
 from .nep import (
+    apply_energy_offsets,
+    determine_energy_offsets,
     get_descriptors,
     get_dipole,
     get_dipole_gradient,
@@ -25,6 +27,8 @@ __all__ = [
     'read_model',
     'read_structures',
     'get_parity_data',
+    'apply_energy_offsets',
+    'determine_energy_offsets',
     'get_descriptors',
     'get_dipole',
     'get_dipole_gradient',
