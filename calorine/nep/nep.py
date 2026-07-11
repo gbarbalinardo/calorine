@@ -1,15 +1,17 @@
 import contextlib
 import os
 import warnings
+from collections import Counter
 from pathlib import Path
-from typing import List, Optional, Tuple, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from ase import Atoms
+from ase.calculators.singlepoint import SinglePointCalculator
 
 import _nepy
 from calorine.env import calorine_getenv
-from calorine.nep.model import _get_nep_contents
+from calorine.nep.model import Model, _get_nep_contents
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
@@ -934,3 +936,105 @@ def _polarizability_gradient_cpp(
     # Convert to 3x3
     polarizability_gradient = _polarizability_gradient_to_3x3(pg)
     return polarizability_gradient[:, components, :, :]  # Only return the relevant components
+
+
+def determine_energy_offsets(
+    structures: List[Atoms],
+    reference: Union[str, Model, None] = None,
+    command: Optional[str] = None,
+) -> Dict[str, float]:
+    """Determines a per-species energy offset (reference energy shift) ``mu_i`` for a set
+    of structures, by fitting ``E_target - E_reference = sum_i n_i * mu_i`` via ordinary
+    least squares, where ``n_i`` is the number of atoms of species ``i`` in a structure.
+    The fit never includes a constant term, since a structure-size-independent constant
+    would distort per-atom energy comparisons between structures of different sizes.
+
+    If ``reference`` is ``None``, the offsets are fitted directly against the target
+    energies of ``structures`` themselves, which is useful, for example, to obtain
+    isolated-atom-style reference energies before training a model from scratch. If
+    ``reference`` is given, either as a path to a NEP model in ``nep.txt`` format or as a
+    :class:`Model <calorine.nep.model.Model>` object, the offsets are instead fitted
+    against the residual between the target energies and the energies predicted by
+    ``reference``, e.g., to correct for an energy-scale mismatch when fine-tuning a
+    reference model such as NEP89 on data from a different reference method.
+
+    Parameters
+    ----------
+    structures
+        Structures with target energies attached, e.g., via an ASE calculator.
+    reference
+        Path to a NEP model in ``nep.txt`` format, or a :class:`Model
+        <calorine.nep.model.Model>` object, to fit the offsets against. If ``None``,
+        the offsets are fitted directly against the target energies of ``structures``.
+    command
+        Command used to invoke the ``nep`` executable when ``reference`` is given.
+        Default: ``nep``, or the value of the ``CALORINE_NEP_COMMAND`` environment
+        variable if set.
+
+    Returns
+    -------
+    Per-species energy offsets in eV, keyed by chemical symbol.
+    """
+    target_energies = np.array([atoms.get_potential_energy() for atoms in structures])
+    if reference is None:
+        reference_energies = np.zeros(len(structures))
+    else:
+        from calorine.tools import batch_predict_properties
+        predicted_structures = batch_predict_properties(structures, reference, command=command)
+        reference_energies = np.array(
+            [atoms.get_potential_energy() for atoms in predicted_structures])
+
+    species = sorted({s for atoms in structures for s in atoms.get_chemical_symbols()})
+    X = np.zeros((len(structures), len(species)))
+    for i, atoms in enumerate(structures):
+        counts = Counter(atoms.get_chemical_symbols())
+        for j, s in enumerate(species):
+            X[i, j] = counts.get(s, 0)
+    y = target_energies - reference_energies
+    coeffs, *_ = np.linalg.lstsq(X, y, rcond=None)
+    return dict(zip(species, coeffs))
+
+
+def apply_energy_offsets(structures: List[Atoms], offsets: Dict[str, float]) -> List[Atoms]:
+    """Applies a per-species energy offset, as determined by
+    :func:`determine_energy_offsets <calorine.nep.determine_energy_offsets>`, to the
+    target energies of a set of structures. Forces and stresses, if present, are passed
+    through unchanged.
+
+    Parameters
+    ----------
+    structures
+        Structures with target energies attached, e.g., via an ASE calculator.
+    offsets
+        Per-species energy offsets in eV, keyed by chemical symbol, as returned by
+        :func:`determine_energy_offsets <calorine.nep.determine_energy_offsets>`.
+
+    Returns
+    -------
+    A new list of :class:`Atoms <ase.Atoms>` objects, in the same order as
+    :attr:`structures`, with corrected target energies. The input :attr:`structures`
+    are not modified.
+    """
+    missing_species = {
+        s for atoms in structures for s in atoms.get_chemical_symbols()} - offsets.keys()
+    if missing_species:
+        raise ValueError(
+            f'offsets is missing the following species found in structures: '
+            f'{sorted(missing_species)}')
+
+    corrected = []
+    for atoms in structures:
+        new_atoms = atoms.copy()
+        results = atoms.calc.results if atoms.calc is not None else {}
+        properties = {}
+        if 'energy' in results:
+            counts = Counter(atoms.get_chemical_symbols())
+            shift = sum(counts.get(s, 0) * offsets[s] for s in counts)
+            properties['energy'] = atoms.get_potential_energy() - shift
+        if 'forces' in results:
+            properties['forces'] = atoms.get_forces()
+        if 'stress' in results:
+            properties['stress'] = atoms.get_stress()
+        new_atoms.calc = SinglePointCalculator(new_atoms, **properties)
+        corrected.append(new_atoms)
+    return corrected
