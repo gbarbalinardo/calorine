@@ -21,6 +21,8 @@ There are also several functions for analyzing the training process, including, 
 Correcting per-species energy offsets
 --------------------------------------
 A per-species energy-reference shift can be determined with :func:`determine_energy_offsets <calorine.nep.determine_energy_offsets>` and applied to the target energies of a set of structures with :func:`apply_energy_offsets <calorine.nep.apply_energy_offsets>`, e.g., to correct an energy-scale mismatch before fine-tuning a reference model such as NEP89 on data from a different reference method, or to obtain isolated-atom-style reference energies before training a model from scratch.
+This can also be useful when the reference data exhibit a large spread in energies, which can lead to ill-behaved training.
+This is, for example, the case for all-electron DFT codes such as FHI-aims and Wien2k, for which the spread in total energies can reach thousands of eV per atom.
 
 .. autofunction:: calorine.nep.determine_energy_offsets
 .. autofunction:: calorine.nep.apply_energy_offsets
