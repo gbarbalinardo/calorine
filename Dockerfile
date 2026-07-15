@@ -62,7 +62,6 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     phono3py \
     resins \
     seekpath \
-    git+https://github.com/pace-neutrons/resins.git \
     git+https://gitlab.com/materials-modeling/dynasor.git
 
 # Install GPUMD

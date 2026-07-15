@@ -59,8 +59,9 @@ RUN pip3 install --no-cache-dir --break-system-packages --timeout 1000 \
     hiphive \
     matplotlib \
     phonopy \
+    phono3py \
+    resins \
     seekpath \
-    git+https://github.com/pace-neutrons/resins.git \
     git+https://gitlab.com/materials-modeling/dynasor.git
 
 # Install GPUMD
@@ -69,7 +70,7 @@ RUN \
   cd GPUMD && \
   git checkout master && \
   cd src && \
-  make CFLAGS="-std=c++14 -O3 -arch=sm_80 -DDEBUG" -j4 && \
+  make CFLAGS="-std=c++17 -O3 -arch=sm_80 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \
   cd ../.. && \
   rm -fr GPUMD
