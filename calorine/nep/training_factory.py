@@ -1,7 +1,7 @@
 import warnings
 from os import makedirs
 from pathlib import Path
-from os.path import exists, join as join_path
+from os.path import exists, join as join_path, relpath
 from typing import NamedTuple
 
 import numpy as np
@@ -257,8 +257,7 @@ def setup_fine_tuning_nep89(parameters: NamedTuple,
     if rootdir is None:
         raise ValueError('The keyword `rootdir` must be set for setup_training.')
     directory = Path(f'{rootdir}/nepmodel_full')
-    fine_tune_paths = [str(Path(file).relative_to(directory, walk_up=True))
-                       for file in [nep, restart]]
+    fine_tune_paths = [relpath(file, directory) for file in [nep, restart]]
 
     fine_tuning = (dict(fine_tune=fine_tune_paths) | parameters | nep89_parameters)
     setup_training(fine_tuning, **kwargs_to_setup_training)
