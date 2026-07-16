@@ -4,9 +4,15 @@ import warnings
 import numpy as np
 import pytest
 from pandas import DataFrame
+from ase.units import _c as c_SI
 
 from calorine.gpumd import read_dpdt
-from calorine.tools import get_dielectric_function
+from calorine.tools import (
+    get_absorption_coefficient,
+    get_dielectric_function,
+    get_dielectric_function_from_refractive_index,
+    get_refractive_index,
+)
 from calorine.tools.kramers_kronig import (
     apply_kramers_kronig,
     _hilbert,
@@ -375,3 +381,205 @@ def test_apply_kramers_kronig_tensor():
     for lbl in _VOIGT_LABELS:
         assert f'epsilon_real_{lbl}' in result.columns
         assert np.isfinite(result[f'epsilon_real_{lbl}'].to_numpy()).all()
+
+
+# ── get_refractive_index ─────────────────────────────────────────────────────
+
+def test_get_refractive_index_columns(dielectric_df):
+    """refractive_index_real_* and refractive_index_imag_* should be appended for all
+    6 Voigt components."""
+    result = get_refractive_index(dielectric_df)
+    for lbl in _VOIGT_LABELS:
+        assert f'refractive_index_real_{lbl}' in result.columns
+        assert f'refractive_index_imag_{lbl}' in result.columns
+
+
+def test_get_refractive_index_known_value():
+    """A 3-4-5 triangle: eps_real=3, eps_imag=4 -> |eps|=5 -> n=2, kappa=1 exactly."""
+    df = DataFrame({'epsilon_real': [3.0], 'epsilon_imag': [4.0]})
+    result = get_refractive_index(df)
+    assert np.allclose(result['refractive_index_real'], 2.0)
+    assert np.allclose(result['refractive_index_imag'], 1.0)
+
+
+def test_get_refractive_index_vacuum():
+    """Vacuum (eps=1+0j) should give n=1, kappa=0."""
+    df = DataFrame({'epsilon_real': [1.0], 'epsilon_imag': [0.0]})
+    result = get_refractive_index(df)
+    assert np.allclose(result['refractive_index_real'], 1.0)
+    assert np.allclose(result['refractive_index_imag'], 0.0)
+
+
+def test_get_refractive_index_all_finite(dielectric_df):
+    """n should be finite and non-negative everywhere; kappa should be finite and carry
+    the same sign as epsilon_imag."""
+    result = get_refractive_index(dielectric_df)
+    for lbl in _VOIGT_LABELS:
+        n = result[f'refractive_index_real_{lbl}'].to_numpy()
+        kappa = result[f'refractive_index_imag_{lbl}'].to_numpy()
+        eps_imag = dielectric_df[f'epsilon_imag_{lbl}'].to_numpy()
+        assert np.isfinite(n).all() and (n >= 0).all()
+        assert np.isfinite(kappa).all()
+        np.testing.assert_array_equal(np.sign(kappa), np.sign(eps_imag))
+
+
+def test_get_refractive_index_missing_real_part_raises():
+    """Missing epsilon_real* columns should raise ValueError."""
+    raw = read_dpdt(dpdt_file)
+    df_imag = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, return_real_part=False)
+    with pytest.raises(ValueError, match='missing columns'):
+        get_refractive_index(df_imag)
+
+
+def test_get_refractive_index_no_epsilon_columns_raises():
+    """A DataFrame with no epsilon_imag* column should raise ValueError."""
+    df = DataFrame({'angular_frequency': [1.0, 2.0]})
+    with pytest.raises(ValueError, match='epsilon_imag'):
+        get_refractive_index(df)
+
+
+def test_get_refractive_index_no_mutation(dielectric_df):
+    """get_refractive_index should not mutate the input DataFrame."""
+    cols_before = list(dielectric_df.columns)
+    get_refractive_index(dielectric_df)
+    assert list(dielectric_df.columns) == cols_before
+
+
+# ── get_absorption_coefficient ───────────────────────────────────────────────
+
+def test_get_absorption_coefficient_known_value():
+    """alpha = 2*kappa*omega/(100*c); choosing omega = 50*c gives alpha = 1.0 exactly."""
+    omega_rad_s = 50.0 * c_SI
+    df = DataFrame({
+        'angular_frequency': [omega_rad_s * 1e-12],
+        'refractive_index_imag': [1.0],
+    })
+    result = get_absorption_coefficient(df)
+    assert np.allclose(result['absorption_coefficient'], 1.0)
+
+
+def test_get_absorption_coefficient_vacuum(dielectric_df):
+    """kappa=0 (vacuum) should give alpha=0."""
+    df = DataFrame({'angular_frequency': [10.0], 'refractive_index_imag': [0.0]})
+    result = get_absorption_coefficient(df)
+    assert np.allclose(result['absorption_coefficient'], 0.0)
+
+
+def test_get_absorption_coefficient_columns(dielectric_df):
+    """absorption_coefficient_* should be appended for all 6 Voigt components."""
+    df_nk = get_refractive_index(dielectric_df)
+    result = get_absorption_coefficient(df_nk)
+    for lbl in _VOIGT_LABELS:
+        assert f'absorption_coefficient_{lbl}' in result.columns
+
+
+def test_get_absorption_coefficient_direct_matches_via_refractive_index(dielectric_df):
+    """Deriving kappa internally from epsilon should match using precomputed kappa."""
+    direct = get_absorption_coefficient(dielectric_df)
+    via_nk = get_absorption_coefficient(get_refractive_index(dielectric_df))
+    for lbl in _VOIGT_LABELS:
+        assert np.allclose(direct[f'absorption_coefficient_{lbl}'].to_numpy(),
+                           via_nk[f'absorption_coefficient_{lbl}'].to_numpy())
+
+
+def test_get_absorption_coefficient_missing_angular_frequency_raises():
+    """Missing angular_frequency should raise ValueError."""
+    df = DataFrame({'refractive_index_imag': [0.0, 1.0]})
+    with pytest.raises(ValueError, match='angular_frequency'):
+        get_absorption_coefficient(df)
+
+
+def test_get_absorption_coefficient_no_kappa_source_raises():
+    """A DataFrame with no refractive_index_imag* or epsilon* columns should raise."""
+    df = DataFrame({'angular_frequency': [1.0, 2.0]})
+    with pytest.raises(ValueError, match='refractive_index_imag'):
+        get_absorption_coefficient(df)
+
+
+def test_get_absorption_coefficient_missing_epsilon_real_raises():
+    """epsilon_imag present without a matching epsilon_real should raise ValueError."""
+    df = DataFrame({'angular_frequency': [1.0, 2.0], 'epsilon_imag': [0.1, 0.2]})
+    with pytest.raises(ValueError, match='epsilon_real'):
+        get_absorption_coefficient(df)
+
+
+def test_get_absorption_coefficient_no_mutation(dielectric_df):
+    """get_absorption_coefficient should not mutate the input DataFrame."""
+    df_nk = get_refractive_index(dielectric_df)
+    cols_before = list(df_nk.columns)
+    get_absorption_coefficient(df_nk)
+    assert list(df_nk.columns) == cols_before
+
+
+# ── get_dielectric_function_from_refractive_index ───────────────────────────
+
+def test_get_dielectric_function_from_refractive_index_roundtrip(dielectric_df):
+    """epsilon -> (n, kappa) -> epsilon should recover the original values."""
+    df_nk = get_refractive_index(dielectric_df)
+    df_back = get_dielectric_function_from_refractive_index(df_nk)
+    for lbl in _VOIGT_LABELS:
+        assert np.allclose(df_back[f'epsilon_real_{lbl}'].to_numpy(),
+                           dielectric_df[f'epsilon_real_{lbl}'].to_numpy())
+        assert np.allclose(df_back[f'epsilon_imag_{lbl}'].to_numpy(),
+                           dielectric_df[f'epsilon_imag_{lbl}'].to_numpy())
+
+
+def test_get_dielectric_function_from_refractive_index_from_alpha(dielectric_df):
+    """epsilon -> (n, alpha) -> epsilon should recover the original values (round trip
+    through the absorption coefficient's cm^-1 conversion)."""
+    df_nk = get_refractive_index(dielectric_df)
+    df_nk_alpha = get_absorption_coefficient(df_nk)
+    cols = ['angular_frequency', 'wavenumber_invcm']
+    cols += [f'refractive_index_real_{lbl}' for lbl in _VOIGT_LABELS]
+    cols += [f'absorption_coefficient_{lbl}' for lbl in _VOIGT_LABELS]
+    df_n_alpha = df_nk_alpha[cols]
+
+    df_back = get_dielectric_function_from_refractive_index(df_n_alpha)
+    for lbl in _VOIGT_LABELS:
+        assert np.allclose(df_back[f'epsilon_real_{lbl}'].to_numpy(),
+                           dielectric_df[f'epsilon_real_{lbl}'].to_numpy(), atol=1e-6)
+        assert np.allclose(df_back[f'epsilon_imag_{lbl}'].to_numpy(),
+                           dielectric_df[f'epsilon_imag_{lbl}'].to_numpy(), atol=1e-6)
+
+
+def test_get_dielectric_function_from_refractive_index_prefers_kappa():
+    """When both refractive_index_imag and absorption_coefficient are present (and
+    inconsistent), the kappa-derived epsilon should win."""
+    df = DataFrame({
+        'angular_frequency': [10.0],
+        'refractive_index_real': [2.0],
+        'refractive_index_imag': [1.0],
+        'absorption_coefficient': [999.0],
+    })
+    result = get_dielectric_function_from_refractive_index(df)
+    assert np.allclose(result['epsilon_real'], 2.0 ** 2 - 1.0 ** 2)
+    assert np.allclose(result['epsilon_imag'], 2.0 * 2.0 * 1.0)
+
+
+def test_get_dielectric_function_from_refractive_index_no_real_columns_raises():
+    """A DataFrame with no refractive_index_real* column should raise ValueError."""
+    df = DataFrame({'angular_frequency': [1.0, 2.0]})
+    with pytest.raises(ValueError, match='refractive_index_real'):
+        get_dielectric_function_from_refractive_index(df)
+
+
+def test_get_dielectric_function_from_refractive_index_no_kappa_source_raises():
+    """refractive_index_real present with neither kappa nor alpha should raise."""
+    df = DataFrame({'refractive_index_real': [1.0, 2.0]})
+    with pytest.raises(ValueError, match='refractive_index_imag'):
+        get_dielectric_function_from_refractive_index(df)
+
+
+def test_get_dielectric_function_from_refractive_index_alpha_without_omega_raises():
+    """absorption_coefficient present without angular_frequency should raise."""
+    df = DataFrame({'refractive_index_real': [1.0], 'absorption_coefficient': [0.5]})
+    with pytest.raises(ValueError, match='angular_frequency'):
+        get_dielectric_function_from_refractive_index(df)
+
+
+def test_get_dielectric_function_from_refractive_index_no_mutation(dielectric_df):
+    """get_dielectric_function_from_refractive_index should not mutate the input."""
+    df_nk = get_refractive_index(dielectric_df)
+    cols_before = list(df_nk.columns)
+    get_dielectric_function_from_refractive_index(df_nk)
+    assert list(df_nk.columns) == cols_before
