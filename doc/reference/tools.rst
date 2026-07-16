@@ -24,9 +24,12 @@ Spectra
 -------
 .. autofunction:: calorine.tools.apply_kramers_kronig
 .. autofunction:: calorine.tools.apply_quantum_correction
+.. autofunction:: calorine.tools.get_absorption_coefficient
 .. autofunction:: calorine.tools.get_dielectric_function
+.. autofunction:: calorine.tools.get_dielectric_function_from_refractive_index
 .. autofunction:: calorine.tools.get_ir_spectrum
 .. autofunction:: calorine.tools.get_raman_spectrum
+.. autofunction:: calorine.tools.get_refractive_index
 
 Structure manipulation
 ----------------------

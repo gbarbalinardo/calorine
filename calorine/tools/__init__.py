@@ -16,6 +16,11 @@ from .structures import (
 )
 from .stiffness import get_elastic_stiffness_tensor
 from .kramers_kronig import apply_kramers_kronig
+from .refractive_index import (
+    get_absorption_coefficient,
+    get_dielectric_function_from_refractive_index,
+    get_refractive_index,
+)
 from .spectra import (apply_quantum_correction, get_dielectric_function,
                       get_ir_spectrum, get_raman_spectrum)
 
@@ -24,9 +29,11 @@ __all__ = [
     'apply_kramers_kronig',
     'apply_quantum_correction',
     'batch_predict_properties',
+    'get_absorption_coefficient',
     'get_autocorrelation_function',
     'get_correlation_length',
     'get_dielectric_function',
+    'get_dielectric_function_from_refractive_index',
     'get_entropy',
     'get_error_estimate',
     'get_elastic_stiffness_tensor',
@@ -34,6 +41,7 @@ __all__ = [
     'get_ir_spectrum',
     'get_primitive_structure',
     'get_raman_spectrum',
+    'get_refractive_index',
     'get_rtc_from_hac',
     'get_spacegroup',
     'get_wyckoff_sites',
