@@ -96,7 +96,8 @@ def get_spacegroup(
     """
     if not spglib_available:
         raise ImportError('\
-                spglib must be available in order for this function to work.')  # pragma: no cover
+                spglib must be available in order for this function to work, \
+                or you are using a too old version (less than 2.7).')  # pragma: no cover
 
     if style == 'international':
         symbol_type = 0
@@ -139,7 +140,8 @@ def get_primitive_structure(
     """
     if not spglib_available:
         raise ImportError('\
-                spglib must be available in order for this function to work.')  # pragma: no cover
+                spglib must be available in order for this function to work, \
+                or you are using a too old version (less than 2.7).')  # pragma: no cover
 
     structure_tuple = (
         structure.get_cell(),
@@ -259,7 +261,8 @@ def get_wyckoff_sites(
     """
     if not spglib_available:
         raise ImportError('\
-                spglib must be available in order for this function to work.')  # pragma: no cover
+                spglib must be available in order for this function to work, \
+                or you are using a too old version (less than 2.7).')  # pragma: no cover
 
     structure_copy = structure.copy()
     if map_occupations is not None:
