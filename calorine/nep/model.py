@@ -336,6 +336,90 @@ def _restart_leaves(model, restart_params, component=None, species=None):
                 yield mu_val, sigma_dict, pair
 
 
+_CHARGE_HEAD_PARAMETERS = ('w1_charge', 'sqrt_epsilon_infinity')
+
+
+def _parameter_component(name: str) -> str:
+    """Return the restart component that the ANN parameter head *name* belongs to.
+
+    Mirrors the grouping that :func:`_restart_leaves` applies to a loaded restart, for code
+    that walks the parameters of the model instead.
+    """
+    base = name[:-len('_polar')] if name.endswith('_polar') else name
+    if base in _CHARGE_HEAD_PARAMETERS:
+        return 'charge_head'
+    return 'network_weights'
+
+
+def _leaf_get(container, key):
+    """Read a parameter leaf from *container*, which is either a dict or the model itself."""
+    return container[key] if isinstance(container, dict) else getattr(container, key)
+
+
+def _leaf_set(container, key, value):
+    """Write a parameter leaf to *container*, which is either a dict or the model itself."""
+    if isinstance(container, dict):
+        container[key] = value
+    else:
+        setattr(container, key, value)
+
+
+def _model_parameter_leaves(model, component=None, species=None):
+    """Yield ``(container, key, species, name)`` for every parameter of *model*, so that the
+    leaf can be read via :func:`_leaf_get` and written via :func:`_leaf_set`.
+
+    This is the counterpart of :func:`_restart_leaves` for the parameters of the model
+    itself. *species* is the species that owns the leaf, or ``None`` for the global scalars
+    and the descriptor pairs, and *name* is the name of the parameter head as used in
+    ``restart_parameters``, so that both can be used to look up the matching restart entry.
+
+    The *component*/*species* filters work exactly as in :func:`_restart_leaves`: global
+    scalars are only included when *species* is ``None``, and a descriptor pair is included
+    when either of its two species is selected.
+    """
+    if component is None:
+        wanted = set(_RESTART_COMPONENTS)
+    else:
+        wanted = {component} if isinstance(component, str) else set(component)
+        unknown = wanted - set(_RESTART_COMPONENTS)
+        if unknown:
+            raise ValueError(
+                f'Unknown component(s) {sorted(unknown)}; expected any of '
+                f'{_RESTART_COMPONENTS}'
+            )
+
+    if species is None:
+        species_filter = None
+    else:
+        species_filter = {species} if isinstance(species, str) else set(species)
+
+    keys = model.types if model.version in (4, 5) else ['all_species']
+
+    for s in keys:
+        if species_filter is not None and s not in species_filter:
+            continue
+        for name in model.ann_parameters[s]:
+            if _parameter_component(name) in wanted:
+                yield model.ann_parameters[s], name, s, name
+
+    if species_filter is None:
+        for name in model.ann_parameters:
+            if name in keys:
+                continue  # per-species dictionaries, handled above
+            if _parameter_component(name) in wanted:
+                yield model.ann_parameters, name, None, name
+        if model.sqrt_epsilon_infinity is not None and 'charge_head' in wanted:
+            yield model, 'sqrt_epsilon_infinity', None, 'sqrt_epsilon_infinity'
+
+    if 'descriptor' in wanted:
+        for descriptor_type in ('radial', 'angular'):
+            weights = getattr(model, f'{descriptor_type}_descriptor_weights')
+            for pair in weights:
+                if species_filter is not None and not (species_filter & set(pair)):
+                    continue
+                yield weights, pair, None, f'{descriptor_type}_descriptor'
+
+
 def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng, **kw):
     """Update ``sigma_container[sigma_key]`` in place at the positions selected
     by *target* (``'unset'`` -> NaN entries, ``'set'`` -> non-NaN entries,
@@ -404,6 +488,48 @@ def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng,
         raise ValueError(f'Unknown strategy {strategy!r}')
 
 
+def _draw_values(strategy, rng, size=None, **kw):
+    """Return parameter values drawn according to *strategy*: a single float if *size* is
+    ``None``, otherwise an array of *size* values.
+
+    Unlike the sigma strategies of :func:`_apply_sigma_strategy`, the drawn values are not
+    forced to be positive, since a parameter value may have either sign.
+    """
+    if strategy == 'constant':
+        return float(kw['value']) if size is None else np.full(size, float(kw['value']))
+    if strategy == 'uniform':
+        return (float(rng.uniform(kw['low'], kw['high'])) if size is None
+                else rng.uniform(kw['low'], kw['high'], size=size))
+    if strategy == 'normal':
+        return (float(rng.normal(kw['mean'], kw['std'])) if size is None
+                else rng.normal(kw['mean'], kw['std'], size=size))
+    raise ValueError(f'Unknown strategy {strategy!r}')
+
+
+def _restart_leaf_for(restart_parameters, species, name, key):
+    """Return ``(mu_container, sigma_container, restart_key)`` for the restart entry that
+    corresponds to the model parameter leaf described by *species*, *name*, and *key*, or
+    ``None`` if the restart has no counterpart for it.
+    """
+    if name.endswith('_descriptor'):
+        mu_container = restart_parameters[f'{name}_mu']
+        sigma_container = restart_parameters[f'{name}_sigma']
+        restart_key = key
+    elif species is None:
+        mu_container = restart_parameters['ann_mu']
+        sigma_container = restart_parameters['ann_sigma']
+        restart_key = name
+    else:
+        mu_container = restart_parameters['ann_mu'][species]
+        sigma_container = restart_parameters['ann_sigma'][species]
+        restart_key = name
+    if restart_key not in sigma_container or restart_key not in mu_container:
+        # A parameter head that the restart layout does not carry, e.g. the per-species b1
+        # of a NEP5 model. Whether such a parameter is new cannot be told from a sigma.
+        return None
+    return mu_container, sigma_container, restart_key
+
+
 def _restart_sigma_counts(model, component=None) -> dict[str, int]:
     """Return the number of restart sigma entries of *model* as a dict with the keys
     ``'total'``, ``'frozen'`` (sigma of exactly zero) and ``'unset'`` (sigma of ``NaN``),
@@ -424,50 +550,22 @@ def _restart_sigma_counts(model, component=None) -> dict[str, int]:
     return {'total': total, 'frozen': frozen, 'unset': unset}
 
 
-_CHARGE_HEAD_PARAMETERS = ('w1_charge', 'sqrt_epsilon_infinity')
-
-
-def _parameter_component(name: str) -> str:
-    """Return the restart component that the ANN parameter head *name* belongs to.
-
-    Mirrors the grouping that :func:`_restart_leaves` applies to a loaded restart, for the
-    case where the counts have to come from the model parameters instead.
-    """
-    base = name[:-len('_polar')] if name.endswith('_polar') else name
-    if base in _CHARGE_HEAD_PARAMETERS:
-        return 'charge_head'
-    return 'network_weights'
-
-
 def _model_parameter_counts(model) -> dict[str, dict[str, int]]:
     """Return ``{component: {'total': n}}`` for the current parameters of *model*.
 
     Used when no restart is loaded, so there are no sigma values to split into frozen and
-    unset entries. The ``q_scaler`` entries are excluded, since they are not fit parameters
-    and have no restart counterpart.
+    unset entries. The traversal goes through :func:`_model_parameter_leaves`, which also
+    drives :meth:`Model.initialize_parameters`, so the two cannot disagree on which
+    component a parameter head belongs to. The ``q_scaler`` entries are excluded, since they
+    are not fit parameters and have no restart counterpart.
     """
     counts = {}
-
-    def add(component, size):
-        counts.setdefault(component, {'total': 0})['total'] += int(size)
-
-    species_keys = model.types if model.version in (4, 5) else ['all_species']
-    for name, value in model.ann_parameters.items():
-        if name in species_keys:
-            for head, array in value.items():
-                add(_parameter_component(head), np.asarray(array).size)
-        else:
-            # global scalars, i.e. b1 and b1_polar
-            add(_parameter_component(name), np.asarray(value).size)
-    if model.sqrt_epsilon_infinity is not None:
-        # not a key of ann_parameters, just as in _new_restart_parameters_from_model
-        add(_parameter_component('sqrt_epsilon_infinity'), 1)
-    for descriptor_type in ('radial', 'angular'):
-        for array in getattr(model, f'{descriptor_type}_descriptor_weights').values():
-            add('descriptor', np.asarray(array).size)
-
-    return {component: counts[component]
-            for component in _RESTART_COMPONENTS if component in counts}
+    for component in _RESTART_COMPONENTS:
+        total = sum(int(np.asarray(_leaf_get(container, key)).size)
+                    for container, key, _, _ in _model_parameter_leaves(model, component))
+        if total > 0:
+            counts[component] = {'total': total}
+    return counts
 
 
 def _new_restart_parameters_from_model(model) -> RestartParameters:
@@ -1062,7 +1160,8 @@ class Model:
         fills only the new entries by default). Charge-specific parameters
         (``w1_charge``) are kept at ``mu = 0`` to preserve stability, also
         matching GPUMD. Existing parameters (``mu`` and ``sigma``) are left
-        untouched.
+        untouched. Call :meth:`initialize_parameters` to draw the new values from
+        a different distribution instead, or to give ``w1_charge`` a non-zero start.
 
         Only supported for NEP4 models. For NEP3 the ANN is shared across all
         species and adding a per-species sub-network is not meaningful.
@@ -1439,6 +1538,173 @@ class Model:
         with open(filename, 'w') as f:
             f.writelines(joined)
 
+    def initialize_parameters(self,
+                              strategy: str = 'uniform',
+                              *,
+                              value: float = None,
+                              low: float = None,
+                              high: float = None,
+                              mean: float = None,
+                              std: float = None,
+                              species: str | list[str] = None,
+                              component: str | list[str] = None,
+                              target: str = 'unset',
+                              seed: int | None = None) -> 'Model':
+        """Initialize parameter values from a distribution.
+
+        Returns a new :class:`Model` in which the parameters selected by
+        *target*/*species*/*component* are drawn according to *strategy*. The source model is
+        not modified. Every sigma value is left exactly as it was, so
+        :meth:`set_restart_sigma` remains the only method that assigns sigma.
+
+        Both the parameter values of the model (:attr:`ann_parameters`, the descriptor
+        weights, and :attr:`sqrt_epsilon_infinity`, i.e. what goes into ``nep.txt``) and the
+        corresponding ``mu`` entries of :attr:`restart_parameters` (the SNES mean, i.e. what
+        goes into ``nep.restart``) are written, exactly as :meth:`add_species` does for the
+        sub-network it creates. Only the selected positions are touched, since for a trained
+        model the two are not the same thing: ``nep.txt`` holds the best parameters found so
+        far while the restart holds the mean of the search distribution.
+
+        The main use is to give the parameters created by :meth:`augment` a starting point
+        other than zero::
+
+            model.augment(n_neuron=40) \\
+                 .initialize_parameters(strategy='uniform', low=-1, high=1, seed=42) \\
+                 .set_restart_sigma(strategy='constant', value=0.0, target='set') \\
+                 .set_restart_sigma(target='unset')
+
+        The order matters. :meth:`initialize_parameters` has to come before the
+        :meth:`set_restart_sigma` call that fills the unset sigma values, because an unset
+        sigma is what marks a parameter as new. Initializing the values first also makes the
+        default sigma strategy meaningful for the new parameters, since
+        ``strategy='scale_mu'`` computes ``sigma = max(floor, factor * |mu|)``, which is just
+        the floor as long as ``mu`` is zero.
+
+        Parameters
+        ----------
+        strategy
+            How to draw the new values at the selected positions:
+
+            - ``'uniform'`` (default): ``value ~ U(low, high)``. Drawing from
+              ``U(-1, 1)`` reproduces what :meth:`add_species` does for a new sub-network.
+            - ``'constant'``: every selected parameter is set to ``value``.
+            - ``'normal'``: ``value ~ N(mean, std)``.
+
+            The values are used as drawn, including negative ones.
+        value
+            Value for ``strategy='constant'``.
+        low, high
+            Bounds for ``strategy='uniform'``.
+        mean, std
+            Parameters of the normal distribution for ``strategy='normal'``.
+        species
+            Restrict the update to one or more species (and descriptor pairs involving them).
+            ``None`` (default) applies to all species; global parameters (the shared bias,
+            ``sqrt_epsilon_infinity``) are only included when ``species`` is ``None``.
+        component
+            Restrict the update to one or more of ``'network_weights'``, ``'descriptor'``,
+            ``'charge_head'``. ``None`` (default) applies to all of them.
+        target
+            Which parameters to initialize, selected by the state of the corresponding
+            *sigma*: ``'unset'`` (default) only the parameters whose sigma is unset (``NaN``),
+            i.e. those newly created by :meth:`augment` or :meth:`add_species`; ``'set'`` only
+            those that are already part of the search; ``'all'`` every selected parameter.
+            A value of zero is not used as the marker, since it is neither sufficient
+            (``augment(charge_head=True)`` creates ``sqrt_epsilon_infinity = 1.0``) nor
+            necessary (a trained parameter may be zero).
+        seed
+            Seed for the random number generator. Pass an integer for reproducibility.
+
+        Returns
+        -------
+        Model
+            New model with the selected parameter values initialized.
+
+        Raises
+        ------
+        ValueError
+            If ``restart_parameters`` is not loaded, if ``strategy``/``target``/``component``
+            is not recognized, or if a strategy-specific required argument is missing.
+
+        Example
+        -------
+        Give the neurons that :meth:`augment` added a random starting point::
+
+            >>> model = read_model('nep.txt', restart_file='nep.restart')
+            >>> grown = model.augment(n_neuron=40)
+            >>> grown.ann_parameters['Pb']['w0'][30:].any()      # new rows are zero
+            False
+            >>> initialized = grown.initialize_parameters(low=-1, high=1, seed=42)
+            >>> initialized.ann_parameters['Pb']['w0'][30:].any()
+            True
+        """
+        valid_strategies = {'constant', 'uniform', 'normal'}
+        if strategy not in valid_strategies:
+            raise ValueError(
+                f'strategy must be one of {sorted(valid_strategies)}; got {strategy!r}'
+            )
+        if target not in ('unset', 'set', 'all'):
+            raise ValueError(f"target must be 'unset', 'set', or 'all'; got {target!r}")
+        if strategy == 'constant' and value is None:
+            raise ValueError("strategy='constant' requires value.")
+        if strategy == 'uniform' and (low is None or high is None):
+            raise ValueError("strategy='uniform' requires low and high.")
+        if strategy == 'normal' and (mean is None or std is None):
+            raise ValueError("strategy='normal' requires mean and std.")
+        if self.restart_parameters is None:
+            raise ValueError(
+                'restart_parameters must be loaded before calling initialize_parameters(), '
+                'since the sigma values are what mark a parameter as new. Pass restart_file= '
+                'to read_model(), call model.read_restart(), or call '
+                'Model.set_restart_sigma() to bootstrap one first.'
+            )
+
+        new = copy.deepcopy(self)
+        rng = np.random.default_rng(seed)
+        kw = dict(value=value, low=low, high=high, mean=mean, std=std)
+
+        for container, key, owner, name in _model_parameter_leaves(new, component, species):
+            restart_leaf = _restart_leaf_for(new.restart_parameters, owner, name, key)
+            if restart_leaf is None:
+                continue
+            mu_container, sigma_container, restart_key = restart_leaf
+            sigma = sigma_container[restart_key]
+
+            if np.isscalar(sigma) or isinstance(sigma, (float, int)):
+                is_unset = np.isnan(float(sigma))
+                apply_here = (
+                    target == 'all' or (target == 'unset' and is_unset)
+                    or (target == 'set' and not is_unset)
+                )
+                if not apply_here:
+                    continue
+                new_value = float(_draw_values(strategy, rng, **kw))
+                _leaf_set(container, key, new_value)
+                mu_container[restart_key] = new_value
+                continue
+
+            values = _leaf_get(container, key)
+            mu = mu_container[restart_key]
+            if np.shape(values) != np.shape(sigma) or np.shape(mu) != np.shape(sigma):
+                raise ValueError(
+                    f'Shape mismatch for {name!r}: the model holds {np.shape(values)} while '
+                    f'the restart holds {np.shape(mu)}. initialize_parameters() cannot map '
+                    'the two onto each other.'
+                )
+            if target == 'unset':
+                mask = np.isnan(sigma)
+            elif target == 'set':
+                mask = ~np.isnan(sigma)
+            else:
+                mask = np.ones_like(sigma, dtype=bool)
+            if not np.any(mask):
+                continue
+            drawn = _draw_values(strategy, rng, size=int(np.count_nonzero(mask)), **kw)
+            values[mask] = drawn
+            mu[mask] = drawn
+
+        return new
+
     def set_restart_sigma(self,
                           strategy: str = 'scale_mu',
                           *,
@@ -1460,9 +1726,10 @@ class Model:
         ``mu`` and every other field are left unchanged. This is the only
         method that ever assigns sigma values; the structural methods
         (:meth:`remove_species`, :meth:`keep_species`, :meth:`add_species`,
-        :meth:`augment`, :meth:`prune`) leave survivors' sigma untouched and
-        mark newly created parameters' sigma as unset (``NaN``) rather than
-        computing a value inline.
+        :meth:`augment`, :meth:`prune`) leave the sigma of the parameters they keep
+        untouched and mark newly created parameters' sigma as unset (``NaN``) rather
+        than computing a value inline. Parameter values are assigned by
+        :meth:`initialize_parameters` instead, which in turn never touches a sigma.
 
         If ``restart_parameters`` is not loaded, it is created first: ``mu`` is
         copied from the model's current (trained) parameters, and every sigma
@@ -1575,7 +1842,9 @@ class Model:
         ``mu = 0``, with the corresponding restart sigma left unset (``NaN``).
         Call :meth:`set_restart_sigma` afterwards to initialize the new sigma
         entries (e.g. ``model.augment(n_neuron=40).set_restart_sigma()`` fills
-        only the new entries by default).
+        only the new entries by default). To give the new parameters a starting
+        value other than zero, call :meth:`initialize_parameters` before that, since
+        an unset sigma is what marks a parameter as new.
 
         Parameters
         ----------
