@@ -85,6 +85,12 @@ Typical recipes:
 - Freeze the descriptor, train only the network weights:
   ``model.set_restart_sigma(strategy='constant', value=0.0, component='descriptor', target='all')``
 
+How many parameters each step affects can be read off the model.
+:attr:`n_frozen_parameters <calorine.nep.model.Model.n_frozen_parameters>` counts the parameters with a sigma of zero and :attr:`n_unset_parameters <calorine.nep.model.Model.n_unset_parameters>` those with an unset sigma.
+Both are ``None`` when ``restart_parameters`` is not loaded, and both are included in the printed representation of the model.
+:attr:`parameter_counts <calorine.nep.model.Model.parameter_counts>` breaks the same numbers down by category, using the same categories as the ``component`` argument, which shows how many parameters a component-restricted call reaches.
+It also works without ``restart_parameters``, in which case it reports the parameters of the model itself and only the totals per category, since there are then no sigma values to split on.
+
 See the :doc:`Modifying NEP models tutorial </get_started/nep_model_modification>` for
 worked examples.
 

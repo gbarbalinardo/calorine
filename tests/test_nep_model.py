@@ -2495,6 +2495,203 @@ def test_write_restart_raises_when_not_loaded():
 
 
 # ---------------------------------------------------------------------------
+# n_frozen_parameters / n_unset_parameters / parameter_counts
+# ---------------------------------------------------------------------------
+
+def _count_restart_entries(model):
+    """Count the restart sigma entries of a model directly, without going through
+    the _restart_leaves helper that the properties under test use."""
+    restart = model.restart_parameters
+    ann_sigma = restart['ann_sigma']
+    species_keys = model.types if model.version in (4, 5) else ['all_species']
+    total = 0
+    for key, value in ann_sigma.items():
+        if key in species_keys:
+            for array in value.values():
+                total += np.asarray(array).size
+        else:
+            # global scalars, i.e. b1 (b1_polar) and sqrt_epsilon_infinity
+            total += np.asarray(value).size
+    for descriptor_type in ('radial', 'angular'):
+        for array in restart[f'{descriptor_type}_descriptor_sigma'].values():
+            total += np.asarray(array).size
+    return total
+
+
+@pytest.mark.parametrize('nep_file', [NEP4_FILE, NEP3_FILE])
+def test_parameter_state_counts_none_without_restart(nep_file):
+    """The two sigma-derived counts are None when restart_parameters is not loaded, while
+    parameter_counts reports the totals of the model without a frozen/unset split."""
+    m = read_model(nep_file)
+    assert m.restart_parameters is None
+    assert m.n_frozen_parameters is None
+    assert m.n_unset_parameters is None
+    counts = m.parameter_counts
+    assert set(counts) == {'network_weights', 'descriptor'}
+    for category in counts.values():
+        assert set(category) == {'total'}
+        assert category['total'] > 0
+
+
+@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
+def test_parameter_state_counts_zero_after_reading_restart(load):
+    """A model read from a restart file has no frozen and no unset parameters."""
+    m = load()
+    assert m.n_frozen_parameters == 0
+    assert m.n_unset_parameters == 0
+
+
+@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
+def test_n_frozen_parameters_counts_every_entry_when_all_frozen(load):
+    """Freezing everything makes n_frozen_parameters equal the total number of
+    restart entries."""
+    m = load().set_restart_sigma(strategy='constant', value=0.0, target='all')
+    assert m.n_unset_parameters == 0
+    assert m.n_frozen_parameters == _count_restart_entries(m)
+
+
+def test_n_unset_parameters_counts_new_parameters():
+    """add_species() leaves exactly the parameters of the new sub-network unset."""
+    m = _load_nep4()
+    added = m.add_species(['Bi'], seed=0)
+    expected = _count_restart_entries(added) - _count_restart_entries(m)
+    assert expected > 0
+    assert added.n_unset_parameters == expected
+    assert added.n_frozen_parameters == 0
+
+
+def test_parameter_state_counts_track_freeze_then_fill_recipe():
+    """The freeze-then-fill recipe is visible in the counts at every step."""
+    grown = _load_nep4().augment(n_neuron=40)
+    n_new = grown.n_unset_parameters
+    assert n_new > 0
+    assert grown.n_frozen_parameters == 0
+
+    frozen = grown.set_restart_sigma(strategy='constant', value=0.0, target='set')
+    # Freezing the already trained parameters leaves the new ones unset.
+    assert frozen.n_unset_parameters == n_new
+    n_frozen = frozen.n_frozen_parameters
+    assert n_frozen == _count_restart_entries(frozen) - n_new
+
+    filled = frozen.set_restart_sigma(target='unset')
+    assert filled.n_unset_parameters == 0
+    assert filled.n_frozen_parameters == n_frozen
+
+
+def test_n_unset_parameters_agrees_with_write_restart(tmp_path):
+    """write_restart() succeeds if and only if n_unset_parameters is zero."""
+    grown = _load_nep4().augment(n_neuron=40)
+    assert grown.n_unset_parameters > 0
+    with pytest.raises(ValueError, match='NaN'):
+        grown.write_restart(tmp_path / 'nep.restart')
+
+    filled = grown.set_restart_sigma()
+    assert filled.n_unset_parameters == 0
+    filled.write_restart(tmp_path / 'nep.restart')
+
+
+@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
+def test_parameter_counts_categories_add_up(load):
+    """The per-category totals cover every restart entry exactly once, and the frozen
+    and unset counts per category add up to the two overall counts."""
+    # Freeze one category and grow another, so that both counts are non-trivial.
+    original = load()
+    m = original.augment(n_neuron=original.n_neuron + 10).set_restart_sigma(
+        strategy='constant', value=0.0, component='descriptor', target='all')
+    counts = m.parameter_counts
+    assert m.n_frozen_parameters > 0
+    assert m.n_unset_parameters > 0
+    assert set(counts) == {'network_weights', 'descriptor'}
+    assert sum(c['total'] for c in counts.values()) == _count_restart_entries(m)
+    assert sum(c['frozen'] for c in counts.values()) == m.n_frozen_parameters
+    assert sum(c['unset'] for c in counts.values()) == m.n_unset_parameters
+
+
+def test_parameter_counts_matches_component_restricted_sigma_update():
+    """A component-restricted set_restart_sigma() reaches exactly the number of
+    parameters that the corresponding category reports."""
+    m = _load_nep4()
+    counts = m.parameter_counts
+    for component, expected in counts.items():
+        frozen = m.set_restart_sigma(strategy='constant', value=0.0,
+                                     component=component, target='all')
+        assert frozen.n_frozen_parameters == expected['total']
+        assert frozen.parameter_counts[component]['frozen'] == expected['total']
+
+
+def test_parameter_counts_includes_charge_head_only_for_charge_models():
+    """The charge_head category appears once the model has a charge head."""
+    m = _load_nep4()
+    assert 'charge_head' not in m.parameter_counts
+
+    qnep = m.augment(charge_head=True, charge_mode=1)
+    charge_head = qnep.parameter_counts['charge_head']
+    # One w1_charge row of n_neuron weights per species, plus sqrt_epsilon_infinity.
+    assert charge_head['total'] == len(m.types) * m.n_neuron + 1
+    # The charge head is new, so all of it is unset and none of it is frozen.
+    assert charge_head['unset'] == charge_head['total']
+    assert charge_head['frozen'] == 0
+    assert qnep.n_unset_parameters == charge_head['total']
+
+
+@pytest.mark.parametrize('nep_file', [
+    NEP3_FILE,
+    NEP4_FILE,
+    'tests/nep_models/nep5_PbTe.txt',
+    'tests/nep_models/qnep_BTO.txt',
+    'tests/nep_models/nep4_polarizability_water_tnep.txt',
+    'tests/nep_models/nep4_dipole_water.txt',
+])
+def test_parameter_counts_without_restart_cover_every_parameter(nep_file):
+    """Without a restart the category totals account for every parameter of the model
+    except the scalers, which are not fit parameters."""
+    m = read_model(nep_file)
+    counts = m.parameter_counts
+    assert all(set(category) == {'total'} for category in counts.values())
+    assert sum(c['total'] for c in counts.values()) + len(m.q_scaler) == m.n_parameters
+
+
+def test_parameter_counts_without_restart_charge_head():
+    """The charge_head category is reported for a charge model read from nep.txt alone."""
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    charge_head = m.parameter_counts['charge_head']
+    # One w1_charge row of n_neuron weights per species, plus sqrt_epsilon_infinity.
+    assert charge_head['total'] == len(m.types) * m.n_neuron + 1
+    assert 'charge_head' not in read_model(NEP4_FILE).parameter_counts
+
+
+def test_parameter_counts_without_restart_counts_both_polarizability_networks():
+    """For a polarizability model the network_weights category covers the base and the
+    _polar network, while n_ann_parameters counts one of the two."""
+    m = read_model('tests/nep_models/nep4_polarizability_water_tnep.txt')
+    assert m.parameter_counts['network_weights']['total'] == 2 * m.n_ann_parameters
+
+
+@pytest.mark.parametrize('nep_file,restart_file',
+                         [(NEP3_FILE, NEP3_RESTART), (NEP4_FILE, NEP4_RESTART)])
+def test_parameter_counts_agree_with_and_without_restart(nep_file, restart_file):
+    """The category totals derived from the model parameters match those derived from the
+    restart entries, so the two groupings cannot drift apart."""
+    without_restart = read_model(nep_file).parameter_counts
+    with_restart = read_model(nep_file, restart_file=restart_file).parameter_counts
+    assert set(without_restart) == set(with_restart)
+    for category, expected in without_restart.items():
+        assert with_restart[category]['total'] == expected['total']
+
+
+def test_parameter_state_counts_appear_in_representations():
+    """Both counts are part of __str__ and _repr_html_ once a restart is loaded."""
+    m = read_model(NEP4_FILE)
+    assert 'restart_parameters     : not available' in str(m)
+    assert 'not available' in m._repr_html_()
+
+    loaded = _load_nep4().set_restart_sigma(strategy='constant', value=0.0, target='all')
+    summary = f'available ({loaded.n_frozen_parameters} frozen, 0 unset)'
+    assert summary in str(loaded)
+    assert summary in loaded._repr_html_()
+
+
+# ---------------------------------------------------------------------------
 # Higher-body descriptor flags in the l_max line
 # ---------------------------------------------------------------------------
 
