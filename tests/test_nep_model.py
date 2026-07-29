@@ -2592,8 +2592,8 @@ def _restart_leaf_map(model):
     return leaves
 
 
-@pytest.mark.parametrize('nep_file,restart_file,structure', RESTART_MODELS)
-def test_restart_leaves_reaches_every_ann_parameter(nep_file, restart_file, structure):
+@pytest.mark.parametrize('nep_file,restart_file,_structure', RESTART_MODELS)
+def test_restart_leaves_reaches_every_ann_parameter(nep_file, restart_file, _structure):
     """Every entry of ann_mu must be reachable through _restart_leaves.
 
     _restart_leaves drives set_restart_sigma, the write_restart NaN guard, and the restart
@@ -2629,8 +2629,6 @@ def test_augment_preserves_trained_parameters_and_leaves_new_sigma_unset(
     """
     model = read_model(nep_file, restart_file=restart_file)
     kwargs = make_kwargs(model)
-    if kwargs is None:
-        pytest.skip('growth axis does not apply to this model')
     augmented = model.augment(**kwargs)
 
     before, after = _restart_leaf_map(model), _restart_leaf_map(augmented)
@@ -2671,8 +2669,6 @@ def test_augment_preserves_predictions(nep_file, restart_file, structure, make_k
     """
     model = read_model(nep_file, restart_file=restart_file)
     kwargs = make_kwargs(model)
-    if kwargs is None:
-        pytest.skip('growth axis does not apply to this model')
     atoms = structure()
     atoms.calc = CPUNEP(nep_file)
     energy_before, forces_before = atoms.get_potential_energy(), atoms.get_forces()
