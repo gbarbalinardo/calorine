@@ -404,6 +404,72 @@ def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng,
         raise ValueError(f'Unknown strategy {strategy!r}')
 
 
+def _restart_sigma_counts(model, component=None) -> dict[str, int]:
+    """Return the number of restart sigma entries of *model* as a dict with the keys
+    ``'total'``, ``'frozen'`` (sigma of exactly zero) and ``'unset'`` (sigma of ``NaN``),
+    restricted to *component* if given.
+
+    The traversal goes through :func:`_restart_leaves`, so every parameter head
+    registered there is covered automatically. Scalar leaves (``b1``,
+    ``sqrt_epsilon_infinity``) count as one entry each.
+    """
+    total, frozen, unset = 0, 0, 0
+    for _, sigma_container, sigma_key in _restart_leaves(
+        model, model.restart_parameters, component
+    ):
+        sigma = np.asarray(sigma_container[sigma_key], dtype=float)
+        total += int(sigma.size)
+        frozen += int(np.count_nonzero(sigma == 0.0))
+        unset += int(np.count_nonzero(np.isnan(sigma)))
+    return {'total': total, 'frozen': frozen, 'unset': unset}
+
+
+_CHARGE_HEAD_PARAMETERS = ('w1_charge', 'sqrt_epsilon_infinity')
+
+
+def _parameter_component(name: str) -> str:
+    """Return the restart component that the ANN parameter head *name* belongs to.
+
+    Mirrors the grouping that :func:`_restart_leaves` applies to a loaded restart, for the
+    case where the counts have to come from the model parameters instead.
+    """
+    base = name[:-len('_polar')] if name.endswith('_polar') else name
+    if base in _CHARGE_HEAD_PARAMETERS:
+        return 'charge_head'
+    return 'network_weights'
+
+
+def _model_parameter_counts(model) -> dict[str, dict[str, int]]:
+    """Return ``{component: {'total': n}}`` for the current parameters of *model*.
+
+    Used when no restart is loaded, so there are no sigma values to split into frozen and
+    unset entries. The ``q_scaler`` entries are excluded, since they are not fit parameters
+    and have no restart counterpart.
+    """
+    counts = {}
+
+    def add(component, size):
+        counts.setdefault(component, {'total': 0})['total'] += int(size)
+
+    species_keys = model.types if model.version in (4, 5) else ['all_species']
+    for name, value in model.ann_parameters.items():
+        if name in species_keys:
+            for head, array in value.items():
+                add(_parameter_component(head), np.asarray(array).size)
+        else:
+            # global scalars, i.e. b1 and b1_polar
+            add(_parameter_component(name), np.asarray(value).size)
+    if model.sqrt_epsilon_infinity is not None:
+        # not a key of ann_parameters, just as in _new_restart_parameters_from_model
+        add(_parameter_component('sqrt_epsilon_infinity'), 1)
+    for descriptor_type in ('radial', 'angular'):
+        for array in getattr(model, f'{descriptor_type}_descriptor_weights').values():
+            add('descriptor', np.asarray(array).size)
+
+    return {component: counts[component]
+            for component in _RESTART_COMPONENTS if component in counts}
+
+
 def _new_restart_parameters_from_model(model) -> RestartParameters:
     """Build a fresh restart-parameters dict from a model's current (trained)
     parameters: ``mu`` is copied from the model, ``sigma`` is set to ``NaN``
@@ -567,6 +633,9 @@ class Model:
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
         py:meth:`~Model.read_restart` method. Defaults to None.
+        The state of the sigma values is summarized by the
+        :attr:`~Model.n_frozen_parameters` and :attr:`~Model.n_unset_parameters`
+        properties, and broken down per category by :attr:`~Model.parameter_counts`.
     """
 
     version: int
@@ -620,7 +689,7 @@ class Model:
             if fld not in self._special_fields:
                 value = getattr(self, fld)
                 if fld == 'restart_parameters':
-                    value = 'available' if value is not None else 'not available'
+                    value = self._restart_availability()
                 s += [f'{fld:22} : {value}']
         return '\n'.join(s)
 
@@ -635,7 +704,7 @@ class Model:
             if fld not in self._special_fields:
                 value = getattr(self, fld)
                 if fld == 'restart_parameters':
-                    value = 'available' if value is not None else 'not available'
+                    value = self._restart_availability()
                 s += [
                     f'<tr><td style="text-align: left;">{fld:22}</td>'
                     f'<td>{value}</td><tr>'
@@ -702,6 +771,118 @@ class Model:
         if self.zbl is not None:
             params['zbl'] = self.zbl[1]
         return params
+
+    @property
+    def n_frozen_parameters(self) -> int | None:
+        """Number of frozen restart parameters, i.e. parameters whose SNES sigma is
+        exactly zero and which are therefore excluded from the search during a restart.
+
+        Returns
+        -------
+        int or None
+            Number of parameters with a sigma of zero, or ``None`` if
+            ``restart_parameters`` is not loaded.
+
+        Example
+        -------
+        Freeze everything that has already been trained and check the result::
+
+            >>> model = read_model('nep4_PbTe.txt', restart_file='nep4_PbTe.restart')
+            >>> frozen = model.set_restart_sigma(strategy='constant', value=0.0,
+            ...                                  target='set')
+            >>> frozen.n_frozen_parameters
+            2281
+        """
+        if self.restart_parameters is None:
+            return None
+        return _restart_sigma_counts(self)['frozen']
+
+    @property
+    def n_unset_parameters(self) -> int | None:
+        """Number of restart parameters whose SNES sigma is unset (``NaN``), i.e.
+        parameters created by :meth:`augment` or :meth:`add_species` that have not yet
+        been given a search width by :meth:`set_restart_sigma`.
+
+        :meth:`write_restart` refuses to write while this count is non-zero.
+
+        Returns
+        -------
+        int or None
+            Number of parameters with an unset sigma, or ``None`` if
+            ``restart_parameters`` is not loaded.
+
+        Example
+        -------
+        Check how many parameters an architecture change created::
+
+            >>> model = read_model('nep4_PbTe.txt', restart_file='nep4_PbTe.restart')
+            >>> model.n_unset_parameters
+            0
+            >>> model.augment(n_neuron=40).n_unset_parameters
+            640
+        """
+        if self.restart_parameters is None:
+            return None
+        return _restart_sigma_counts(self)['unset']
+
+    @property
+    def parameter_counts(self) -> dict[str, dict[str, int]]:
+        """Number of parameters per category, i.e. per component of
+        :attr:`restart_parameters`.
+
+        The categories are the same ones that the ``component`` argument of
+        :meth:`set_restart_sigma` accepts, so this shows how many parameters a
+        component-restricted call reaches. Only the categories that the model actually
+        has are included: ``'charge_head'`` is absent for models without charges.
+
+        With ``restart_parameters`` loaded, the counts describe the entries of the restart
+        and are split into frozen and unset ones. Without it, they describe the current
+        parameters of the model and only the totals are available, since there are no sigma
+        values to split on. The totals exclude the :attr:`q_scaler` entries, which are not
+        fit parameters and have no restart counterpart, so they sum to
+        :attr:`n_parameters` minus the length of :attr:`q_scaler`.
+
+        Returns
+        -------
+        dict
+            Dictionary keyed by category. Each value holds the number of entries in total
+            (``'total'``) and, if ``restart_parameters`` is loaded, the number that are
+            frozen (``'frozen'``, sigma of zero) and the number that are unset
+            (``'unset'``, sigma of ``NaN``).
+
+        Example
+        -------
+        For a plain model only the totals are reported::
+
+            >>> read_model('nep4_PbTe.txt').parameter_counts
+            {'network_weights': {'total': 1921}, 'descriptor': {'total': 360}}
+
+        With a restart loaded, the sigma values split each category further. Freeze the
+        descriptor and check which category the frozen parameters are in::
+
+            >>> model = read_model('nep4_PbTe.txt', restart_file='nep4_PbTe.restart')
+            >>> frozen = model.set_restart_sigma(strategy='constant', value=0.0,
+            ...                                  component='descriptor', target='all')
+            >>> frozen.parameter_counts
+            {'network_weights': {'total': 1921, 'frozen': 0, 'unset': 0},
+             'descriptor': {'total': 360, 'frozen': 360, 'unset': 0}}
+        """
+        if self.restart_parameters is None:
+            return _model_parameter_counts(self)
+        counts = {}
+        for component in _RESTART_COMPONENTS:
+            component_counts = _restart_sigma_counts(self, component)
+            if component_counts['total'] > 0:
+                counts[component] = component_counts
+        return counts
+
+    def _restart_availability(self) -> str:
+        """Return the one-line summary of the restart-parameter state used by
+        :meth:`__str__` and :meth:`_repr_html_`."""
+        if self.restart_parameters is None:
+            return 'not available'
+        return (f'available ({self.n_frozen_parameters} frozen, '
+                f'{self.n_unset_parameters} unset)')
 
     def remove_species(self, species: list[str]) -> 'Model':
         """Remove one or more species from the model.
