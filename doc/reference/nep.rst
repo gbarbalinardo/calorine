@@ -85,6 +85,20 @@ Typical recipes:
 - Freeze the descriptor, train only the network weights:
   ``model.set_restart_sigma(strategy='constant', value=0.0, component='descriptor', target='all')``
 
+Parameter *values* are assigned by :meth:`Model.initialize_parameters <calorine.nep.model.Model.initialize_parameters>`, which is the counterpart of ``set_restart_sigma`` and never touches a sigma.
+It draws the selected parameters from a distribution (``uniform``, ``constant``, or ``normal``) and accepts the same ``target``/``species``/``component`` selectors as :meth:`Model.set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>`, writing both the values of the model itself and the corresponding ``mu`` entries of the restart.
+The main use is to give the parameters created by ``augment`` a starting point other than zero:
+
+.. code-block:: python
+
+   model.augment(n_neuron=40) \
+        .initialize_parameters(strategy='uniform', low=-1, high=1, seed=42) \
+        .set_restart_sigma(strategy='constant', value=0.0, target='set') \
+        .set_restart_sigma(target='unset')
+
+``initialize_parameters`` has to come before the ``set_restart_sigma`` call that fills the unset sigma values, since an unset sigma is what marks a parameter as new.
+Initializing the values first also makes the default sigma strategy meaningful for those parameters, because ``scale_mu`` computes ``sigma = max(floor, factor * |mu|)``, which is just the floor as long as ``mu`` is zero.
+
 How many parameters each step affects can be read off the model.
 :attr:`n_frozen_parameters <calorine.nep.model.Model.n_frozen_parameters>` counts the parameters with a sigma of zero and :attr:`n_unset_parameters <calorine.nep.model.Model.n_unset_parameters>` those with an unset sigma.
 Both are ``None`` when ``restart_parameters`` is not loaded, and both are included in the printed representation of the model.

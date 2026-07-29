@@ -2899,3 +2899,244 @@ def test_augment_charge_head_preserves_predictions(tmp_path):
     grown.calc = CPUNEP(fname)
     np.testing.assert_allclose(grown.get_potential_energy(), energy_before, atol=1e-12)
     np.testing.assert_allclose(grown.get_forces(), forces_before, atol=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# initialize_parameters
+# ---------------------------------------------------------------------------
+
+def _model_value_map(model):
+    """Map a stable path to the parameter values of *model*, i.e. the counterpart of
+    ``_restart_leaf_map`` for what goes into ``nep.txt``."""
+    values = {}
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    for species in keys:
+        for name, value in model.ann_parameters[species].items():
+            values[('ann', species, name)] = value
+    for name, value in model.ann_parameters.items():
+        if not isinstance(value, dict):  # the global scalars b1 and b1_polar
+            values[('ann', name)] = value
+    if model.sqrt_epsilon_infinity is not None:
+        values[('ann', 'sqrt_epsilon_infinity')] = model.sqrt_epsilon_infinity
+    for kind in ('radial', 'angular'):
+        for pair, value in getattr(model, f'{kind}_descriptor_weights').items():
+            values[(kind, pair)] = value
+    return values
+
+
+@pytest.mark.parametrize('nep_file,restart_file,structure', RESTART_MODELS)
+@pytest.mark.parametrize('make_kwargs', GROWTH_AXES)
+def test_initialize_parameters_fills_new_values_only(
+    nep_file, restart_file, structure, make_kwargs
+):
+    """initialize_parameters() must draw a value for every parameter that augment() created
+    and leave every trained parameter and every sigma exactly as it was."""
+    model = read_model(nep_file, restart_file=restart_file)
+    augmented = model.augment(**make_kwargs(model))
+    initialized = augmented.initialize_parameters(
+        strategy='uniform', low=-1.0, high=1.0, seed=42
+    )
+
+    before_values, after_values = _model_value_map(augmented), _model_value_map(initialized)
+    before_restart, after_restart = _restart_leaf_map(augmented), _restart_leaf_map(initialized)
+    assert set(before_values) == set(after_values)
+
+    n_initialized = 0
+    for path, sigma in ((p, s) for p, (_, s) in before_restart.items()):
+        old_value = np.atleast_1d(before_values[path]).astype(float)
+        new_value = np.atleast_1d(after_values[path]).astype(float)
+        old_mu = np.atleast_1d(before_restart[path][0]).astype(float)
+        new_mu, new_sigma = (np.atleast_1d(a) for a in after_restart[path])
+        is_new = np.isnan(np.atleast_1d(sigma))
+
+        # every position augment() created is drawn, the others are untouched
+        assert np.all(np.abs(new_value[is_new]) <= 1.0), f'{path}: drawn outside [-1, 1]'
+        np.testing.assert_array_equal(
+            new_value[~is_new], old_value[~is_new], err_msg=f'{path}: trained value changed'
+        )
+        np.testing.assert_array_equal(
+            new_mu[~is_new], old_mu[~is_new], err_msg=f'{path}: trained mu changed'
+        )
+        # the model and the restart mean agree on the initialized positions
+        np.testing.assert_array_equal(
+            new_value[is_new], new_mu[is_new], err_msg=f'{path}: value and mu disagree'
+        )
+        # sigma is untouched, NaN pattern included
+        np.testing.assert_array_equal(
+            new_sigma, np.atleast_1d(sigma), err_msg=f'{path}: sigma changed'
+        )
+        n_initialized += int(np.count_nonzero(is_new))
+
+    assert n_initialized > 0, 'the growth axis created no new parameters'
+
+
+def test_initialize_parameters_target_set_and_all():
+    """target='set' initializes the trained parameters and leaves the new ones alone,
+    target='all' initializes both."""
+    augmented = _load_nep4().augment(n_neuron=35)
+    n_neuron_before = _load_nep4().n_neuron
+
+    only_set = augmented.initialize_parameters(strategy='constant', value=9.0, target='set')
+    w0 = only_set.ann_parameters['Pb']['w0']
+    assert np.all(w0[:n_neuron_before] == 9.0)
+    assert not w0[n_neuron_before:].any()
+    assert only_set.ann_parameters['b1'] == 9.0
+    assert only_set.restart_parameters['ann_mu']['b1'] == 9.0
+
+    everything = augmented.initialize_parameters(strategy='constant', value=9.0, target='all')
+    assert np.all(everything.ann_parameters['Pb']['w0'] == 9.0)
+
+
+def test_initialize_parameters_constant_zero_is_a_noop_after_augment():
+    """The parameters augment() creates are already zero, so initializing them to zero
+    cannot change anything."""
+    augmented = _load_nep4().augment(n_neuron=35)
+    unchanged = augmented.initialize_parameters(strategy='constant', value=0.0)
+    for path, value in _model_value_map(augmented).items():
+        np.testing.assert_array_equal(
+            np.atleast_1d(_model_value_map(unchanged)[path]), np.atleast_1d(value),
+            err_msg=f'{path} changed'
+        )
+
+
+def test_initialize_parameters_seed_is_reproducible():
+    """The same seed gives the same values, a different seed does not."""
+    augmented = _load_nep4().augment(n_neuron=35)
+    kwargs = dict(strategy='normal', mean=0.0, std=0.5)
+    first = augmented.initialize_parameters(**kwargs, seed=1).ann_parameters['Pb']['w0']
+    same = augmented.initialize_parameters(**kwargs, seed=1).ann_parameters['Pb']['w0']
+    other = augmented.initialize_parameters(**kwargs, seed=2).ann_parameters['Pb']['w0']
+    np.testing.assert_array_equal(first, same)
+    assert not np.array_equal(first[30:], other[30:])
+
+
+@pytest.mark.parametrize('component,expected_kinds', [
+    ('network_weights', ('ann',)),
+    ('descriptor', ('radial', 'angular')),
+])
+def test_initialize_parameters_component_filter(component, expected_kinds):
+    """A component-restricted call must reach every parameter of that component and leave
+    the other components untouched."""
+    model = _load_nep4()
+    initialized = model.initialize_parameters(
+        strategy='constant', value=7.0, component=component, target='all'
+    )
+    before, after = _model_value_map(model), _model_value_map(initialized)
+    for path, value in after.items():
+        if path[0] in expected_kinds:
+            assert np.all(np.atleast_1d(value) == 7.0), f'{path} was not initialized'
+        else:
+            np.testing.assert_array_equal(
+                np.atleast_1d(value), np.atleast_1d(before[path]),
+                err_msg=f'{path} should not have been touched'
+            )
+
+
+def test_initialize_parameters_species_filter():
+    """A species-restricted call must leave the other species untouched."""
+    augmented = _load_nep4().augment(n_neuron=35)
+    initialized = augmented.initialize_parameters(strategy='constant', value=7.0, species='Pb')
+    assert np.all(initialized.ann_parameters['Pb']['w0'][30:] == 7.0)
+    assert not initialized.ann_parameters['Te']['w0'][30:].any()
+    # the global bias is not owned by a single species, so it stays out of the update
+    assert initialized.ann_parameters['b1'] == augmented.ann_parameters['b1']
+
+
+def test_initialize_parameters_charge_head():
+    """Promoting to qNEP creates w1_charge and the sqrt_epsilon_infinity scalar; both are
+    initialized, in the model and in the restart mean alike."""
+    promoted = _load_nep4().augment(charge_head=True)
+    assert promoted.sqrt_epsilon_infinity == 1.0
+    assert not promoted.ann_parameters['Pb']['w1_charge'].any()
+
+    initialized = promoted.initialize_parameters(strategy='constant', value=0.25)
+    assert initialized.sqrt_epsilon_infinity == 0.25
+    assert initialized.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == 0.25
+    assert np.isnan(initialized.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'])
+    for species in initialized.types:
+        assert np.all(initialized.ann_parameters[species]['w1_charge'] == 0.25)
+        assert np.all(initialized.restart_parameters['ann_mu'][species]['w1_charge'] == 0.25)
+
+
+def test_initialize_parameters_skips_heads_without_restart_counterpart():
+    """A NEP5 model keeps a per-species b1 that the restart layout does not carry. It cannot
+    be told whether such a parameter is new, so it is left alone rather than raising."""
+    model = read_model('tests/nep_models/nep5_PbTe.txt').set_restart_sigma(
+        strategy='constant', value=0.1
+    )
+    initialized = model.initialize_parameters(strategy='constant', value=4.0, target='all')
+    assert np.all(initialized.ann_parameters['Te']['w0'] == 4.0)
+    assert initialized.ann_parameters['Te']['b1'] == model.ann_parameters['Te']['b1']
+
+
+def test_initialize_parameters_round_trip(tmp_path):
+    """Initialized values survive a write and read of nep.txt and nep.restart."""
+    initialized = (
+        _load_nep4()
+        .augment(n_neuron=35)
+        .initialize_parameters(strategy='uniform', low=-1.0, high=1.0, seed=3)
+        .set_restart_sigma()
+    )
+    nep_file = str(tmp_path / 'nep.txt')
+    restart_file = str(tmp_path / 'nep.restart')
+    initialized.write(nep_file, restart_file=restart_file)
+
+    reloaded = read_model(nep_file, restart_file=restart_file)
+    for path, value in _model_value_map(initialized).items():
+        np.testing.assert_allclose(
+            np.atleast_1d(_model_value_map(reloaded)[path]).astype(float),
+            np.atleast_1d(value).astype(float), atol=1e-6, err_msg=f'{path} not preserved'
+        )
+    np.testing.assert_allclose(
+        reloaded.restart_parameters['ann_mu']['Pb']['w0'],
+        initialized.restart_parameters['ann_mu']['Pb']['w0'], atol=1e-6
+    )
+
+
+def test_initialize_parameters_changes_predictions(tmp_path):
+    """An augmented model reproduces the original predictions, and initializing the new
+    parameters is what makes it depart from them."""
+    model = _load_nep4()
+    atoms = _pbte_bulk()
+    atoms.calc = CPUNEP(NEP4_FILE)
+    energy_before = atoms.get_potential_energy()
+
+    augmented = model.augment(n_neuron=35)
+    augmented_file = str(tmp_path / 'augmented.txt')
+    augmented.write(augmented_file)
+    same = _pbte_bulk()
+    same.calc = CPUNEP(augmented_file)
+    np.testing.assert_allclose(same.get_potential_energy(), energy_before, atol=1e-12)
+
+    initialized_file = str(tmp_path / 'initialized.txt')
+    augmented.initialize_parameters(strategy='uniform', low=-1.0, high=1.0, seed=5).write(
+        initialized_file
+    )
+    changed = _pbte_bulk()
+    changed.calc = CPUNEP(initialized_file)
+    assert not np.isclose(changed.get_potential_energy(), energy_before, atol=1e-6)
+
+
+def test_initialize_parameters_raises_when_restart_not_loaded():
+    """The sigma values define the selection, so a restart is required."""
+    model = read_model(NEP4_FILE)
+    assert model.restart_parameters is None
+    with pytest.raises(ValueError, match='restart_parameters'):
+        model.initialize_parameters(strategy='constant', value=1.0)
+
+
+def test_initialize_parameters_invalid_arguments_raise():
+    """Unknown strategy/target/component and missing strategy arguments are rejected."""
+    model = _load_nep4()
+    with pytest.raises(ValueError, match='strategy'):
+        model.initialize_parameters(strategy='bogus')
+    with pytest.raises(ValueError, match='target'):
+        model.initialize_parameters(strategy='constant', value=1.0, target='bogus')
+    with pytest.raises(ValueError, match='component'):
+        model.initialize_parameters(strategy='constant', value=1.0, component='bogus')
+    with pytest.raises(ValueError, match='constant'):
+        model.initialize_parameters(strategy='constant')
+    with pytest.raises(ValueError, match='uniform'):
+        model.initialize_parameters(strategy='uniform')
+    with pytest.raises(ValueError, match='normal'):
+        model.initialize_parameters(strategy='normal')
