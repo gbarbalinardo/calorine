@@ -2101,39 +2101,44 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   tokens = get_tokens(input);
   if (tokens.size() < 4) {
     print_tokens(tokens);
-    std::cout << "l_max line should have 3 to 6 values." << std::endl;
+    std::cout << "This line should be l_max l_max_3body has_q_222 has_q_1111 [has_q_112] "
+                 "[has_q_123] [has_q_233] [has_q_134]." << std::endl;
     exit(1);
   }
 
   paramb.L_max = get_int_from_token(tokens[1], __FILE__, __LINE__);
   paramb.num_L = paramb.L_max;
 
-  int tok2 = get_int_from_token(tokens[2], __FILE__, __LINE__);
-  if (tok2 > 1) {
-    // old format: has_q_222 encoded as 0 or 2, tokens[3] = has_q_1111 (0 or 1)
-    int L_max_5body = get_int_from_token(tokens[3], __FILE__, __LINE__);
-    if (tok2 == 2) {
-      paramb.has_q_222 = 1;
-      paramb.num_L += 1;
-    }
-    if (L_max_5body == 1) {
-      paramb.has_q_1111 = 1;
-      paramb.num_L += 1;
-    }
-  } else {
-    // new format: explicit 0/1 boolean flags
-    paramb.has_q_222 = tok2;
-    paramb.has_q_1111 = get_int_from_token(tokens[3], __FILE__, __LINE__);
-    if (tokens.size() >= 5)
-      paramb.has_q_112 = get_int_from_token(tokens[4], __FILE__, __LINE__);
-    if (tokens.size() >= 6)
-      paramb.has_q_123 = get_int_from_token(tokens[5], __FILE__, __LINE__);
-    if (tokens.size() >= 7)
-      paramb.has_q_233 = get_int_from_token(tokens[6], __FILE__, __LINE__);
-    if (tokens.size() >= 8)
-      paramb.has_q_134 = get_int_from_token(tokens[7], __FILE__, __LINE__);
-    paramb.num_L += paramb.has_q_222 + paramb.has_q_1111 + paramb.has_q_112
-                  + paramb.has_q_123 + paramb.has_q_233 + paramb.has_q_134;
+  // Mirrors read_nep_potential in GPUMD's src/force/nep.cu.  Note that GPUMD writes
+  // has_q_222 as 2 rather than 1 (see fprintf in src/main_nep/fitness.cu), so every flag
+  // must be tested for truth rather than summed into num_L.
+  paramb.has_q_222 = get_int_from_token(tokens[2], __FILE__, __LINE__);
+  paramb.has_q_1111 = get_int_from_token(tokens[3], __FILE__, __LINE__);
+  if (tokens.size() >= 5)
+    paramb.has_q_112 = get_int_from_token(tokens[4], __FILE__, __LINE__);
+  if (tokens.size() >= 6)
+    paramb.has_q_123 = get_int_from_token(tokens[5], __FILE__, __LINE__);
+  if (tokens.size() >= 7)
+    paramb.has_q_233 = get_int_from_token(tokens[6], __FILE__, __LINE__);
+  if (tokens.size() >= 8)
+    paramb.has_q_134 = get_int_from_token(tokens[7], __FILE__, __LINE__);
+  if (paramb.has_q_222) {
+    paramb.num_L += 1;
+  }
+  if (paramb.has_q_1111) {
+    paramb.num_L += 1;
+  }
+  if (paramb.has_q_112) {
+    paramb.num_L += 1;
+  }
+  if (paramb.has_q_123) {
+    paramb.num_L += 1;
+  }
+  if (paramb.has_q_233) {
+    paramb.num_L += 1;
+  }
+  if (paramb.has_q_134) {
+    paramb.num_L += 1;
   }
 
   paramb.dim_angular = (paramb.n_max_angular + 1) * paramb.num_L;

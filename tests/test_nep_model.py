@@ -3,11 +3,18 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from ase.build import bulk
+from ase.build import bulk, molecule
 from ase.io import read
 
 from calorine.calculators import CPUNEP
-from calorine.nep import get_dipole, get_polarizability, read_model, write_nepfile
+from calorine.nep import (
+    get_descriptors,
+    get_dipole,
+    get_polarizability,
+    read_model,
+    write_nepfile,
+)
+from calorine.nep.model import _restart_leaves
 
 
 def test_read_potential_case1():
@@ -2485,3 +2492,217 @@ def test_write_restart_raises_when_not_loaded():
     assert m.restart_parameters is None
     with pytest.raises(ValueError, match='restart_parameters'):
         m.write_restart('/dev/null')
+
+
+# ---------------------------------------------------------------------------
+# Higher-body descriptor flags in the l_max line
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('flag', ['has_q_112', 'has_q_123', 'has_q_233', 'has_q_134'])
+def test_higher_body_flag_descriptor_dimension_matches_engine(flag, tmp_path):
+    """The descriptor dimension derived by the engine must match the one the model reports.
+
+    GPUMD writes the four-body flag as ``2`` rather than ``1``, so a reader that treats any
+    value above 1 as an older format silently discards the ``has_q_*`` flags that follow it
+    and then evaluates a shorter descriptor than the model file actually carries. Predictions
+    are wrong rather than the read failing, so compare the two dimensions explicitly.
+    """
+    model = _load_nep4()
+    augmented = model.augment(**{flag: True})
+    fname = str(tmp_path / 'nep.txt')
+    augmented.write(fname)
+
+    atoms = bulk('PbTe', 'rocksalt', a=6.5).repeat(2)
+    n_expected = augmented.n_descriptor_radial + augmented.n_descriptor_angular
+    n_actual = get_descriptors(atoms, model_filename=fname).shape[1]
+    assert n_actual == n_expected, (
+        f'{flag}: engine derived {n_actual} descriptor components, model reports {n_expected}'
+    )
+
+
+def test_augment_charge_head_requires_nep4():
+    """charge_head=True on a NEP3 model must raise rather than write an unreadable model.
+
+    GPUMD only accepts nep4_charge1/nep4_charge2 for the qNEP charge modes, so a
+    nep3_charge1 model could be written but not read back.
+    """
+    model = _load_nep3()
+    with pytest.raises(ValueError, match='NEP4'):
+        model.augment(charge_head=True)
+
+
+# ---------------------------------------------------------------------------
+# Structural invariants of augment()
+#
+# These guard design contracts that flake8 cannot see: that every parameter head is
+# reachable through the restart helpers, that augment() never disturbs a trained
+# parameter, and that an augmented model reproduces the model it grew from.
+# ---------------------------------------------------------------------------
+
+def _pbte_bulk():
+    return bulk('PbTe', 'rocksalt', a=6.5).repeat(2)
+
+
+def _benzene_molecule():
+    mol = molecule('C6H6')
+    mol.center(vacuum=4.0)
+    return mol
+
+
+# (nep_file, restart_file, structure factory) for every model that ships restart data.
+# augment() needs restart_parameters, so models without a .restart cannot appear here.
+RESTART_MODELS = [
+    pytest.param(NEP3_FILE, NEP3_RESTART, _benzene_molecule, id='nep3_benzene'),
+    pytest.param(NEP4_FILE, NEP4_RESTART, _pbte_bulk, id='nep4_PbTe'),
+]
+
+# Growth axes that enlarge the model without changing its model_type. charge_head is
+# excluded because it does change model_type; it has its own test below.
+GROWTH_AXES = [
+    pytest.param(lambda m: dict(n_neuron=m.n_neuron + 5), id='n_neuron'),
+    pytest.param(lambda m: dict(l_max_5b=1), id='l_max_5b'),
+    pytest.param(lambda m: dict(has_q_112=True), id='has_q_112'),
+    pytest.param(lambda m: dict(has_q_134=True), id='has_q_134'),
+]
+
+
+def _restart_leaf_map(model):
+    """Map a stable path to the ``(mu, sigma)`` pair of every restart leaf of *model*.
+
+    ``_restart_leaves`` yields the live sigma container, which differs between two model
+    objects, so it cannot be used to pair leaves across an augment(). Walking
+    ``restart_parameters`` by key gives paths that are comparable between models.
+    """
+    leaves = {}
+    restart = model.restart_parameters
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    for species in keys:
+        for name in restart['ann_mu'][species]:
+            leaves[('ann', species, name)] = (
+                restart['ann_mu'][species][name], restart['ann_sigma'][species][name]
+            )
+    for name, value in restart['ann_mu'].items():
+        if not isinstance(value, dict):  # the global scalars b1 and sqrt_epsilon_infinity
+            leaves[('ann', name)] = (value, restart['ann_sigma'][name])
+    for kind in ('radial', 'angular'):
+        for pair in restart[f'{kind}_descriptor_mu']:
+            leaves[(kind, pair)] = (
+                restart[f'{kind}_descriptor_mu'][pair], restart[f'{kind}_descriptor_sigma'][pair]
+            )
+    return leaves
+
+
+@pytest.mark.parametrize('nep_file,restart_file,structure', RESTART_MODELS)
+def test_restart_leaves_reaches_every_ann_parameter(nep_file, restart_file, structure):
+    """Every entry of ann_mu must be reachable through _restart_leaves.
+
+    _restart_leaves drives set_restart_sigma, the write_restart NaN guard, and the restart
+    bootstrap, so a parameter head that it does not yield is silently exempt from all three.
+    A newly added head that nobody registers would then be written out as literal ``nan``.
+    """
+    model = read_model(nep_file, restart_file=restart_file)
+    yielded = {
+        key for _, _, key in _restart_leaves(model, model.restart_parameters)
+        if isinstance(key, str)
+    }
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    for species in keys:
+        missing = set(model.restart_parameters['ann_mu'][species]) - yielded
+        assert not missing, f'{species}: heads unreachable via _restart_leaves: {sorted(missing)}'
+    scalars = {
+        name for name, value in model.restart_parameters['ann_mu'].items()
+        if not isinstance(value, dict)
+    }
+    assert not scalars - yielded, f'global scalars unreachable: {sorted(scalars - yielded)}'
+
+
+@pytest.mark.parametrize('nep_file,restart_file,structure', RESTART_MODELS)
+@pytest.mark.parametrize('make_kwargs', GROWTH_AXES)
+def test_augment_preserves_trained_parameters_and_leaves_new_sigma_unset(
+    nep_file, restart_file, structure, make_kwargs
+):
+    """augment() must not disturb a trained parameter, and every parameter it creates must
+    have mu = 0 and an unset (NaN) sigma.
+
+    This is the semantic form of the contract; unlike a dangling name it survives flake8, so
+    a stale eager-sigma assignment would only be caught here.
+    """
+    model = read_model(nep_file, restart_file=restart_file)
+    kwargs = make_kwargs(model)
+    if kwargs is None:
+        pytest.skip('growth axis does not apply to this model')
+    augmented = model.augment(**kwargs)
+
+    before, after = _restart_leaf_map(model), _restart_leaf_map(augmented)
+    dropped = set(before) - set(after)
+    assert not dropped, f'augment() dropped leaves: {sorted(dropped)}'
+
+    for path, (mu_old, sigma_old) in before.items():
+        mu_new, sigma_new = after[path]
+        mu_old, sigma_old = np.atleast_1d(mu_old), np.atleast_1d(sigma_old)
+        mu_new, sigma_new = np.atleast_1d(mu_new), np.atleast_1d(sigma_new)
+
+        if mu_new.shape == mu_old.shape:
+            slices = Ellipsis
+        else:
+            slices = tuple(slice(0, n) for n in mu_old.shape)
+        np.testing.assert_array_equal(mu_new[slices], mu_old, err_msg=f'{path}: mu changed')
+        np.testing.assert_array_equal(
+            sigma_new[slices], sigma_old, err_msg=f'{path}: sigma changed'
+        )
+
+        n_created = mu_new.size - mu_old.size
+        assert np.count_nonzero(np.isnan(sigma_new)) == (
+            np.count_nonzero(np.isnan(sigma_old)) + n_created
+        ), f'{path}: {n_created} new parameters but their sigma is not all unset'
+        assert np.count_nonzero(mu_new) == np.count_nonzero(mu_old), (
+            f'{path}: new parameters were not initialized to zero'
+        )
+
+
+@pytest.mark.parametrize('nep_file,restart_file,structure', RESTART_MODELS)
+@pytest.mark.parametrize('make_kwargs', GROWTH_AXES)
+def test_augment_preserves_predictions(nep_file, restart_file, structure, make_kwargs, tmp_path):
+    """An augmented model must reproduce the model it grew from.
+
+    Every parameter augment() adds is zero, so the augmented model sits at the same point in
+    parameter space and a restart continues from the state the original model reached. This
+    also catches descriptor-layout errors, which array-level assertions cannot see.
+    """
+    model = read_model(nep_file, restart_file=restart_file)
+    kwargs = make_kwargs(model)
+    if kwargs is None:
+        pytest.skip('growth axis does not apply to this model')
+    atoms = structure()
+    atoms.calc = CPUNEP(nep_file)
+    energy_before, forces_before = atoms.get_potential_energy(), atoms.get_forces()
+
+    fname = str(tmp_path / 'nep.txt')
+    model.augment(**kwargs).write(fname)
+
+    grown = structure()
+    grown.calc = CPUNEP(fname)
+    np.testing.assert_allclose(grown.get_potential_energy(), energy_before, atol=1e-12)
+    np.testing.assert_allclose(grown.get_forces(), forces_before, atol=1e-12)
+
+
+def test_augment_charge_head_preserves_predictions(tmp_path):
+    """Promoting a plain model to qNEP must also leave predictions untouched.
+
+    The charge head starts at zero, so every atom carries zero charge and the added Coulomb
+    term contributes nothing.
+    """
+    model = _load_nep4()
+    atoms = _pbte_bulk()
+    atoms.calc = CPUNEP(NEP4_FILE)
+    energy_before, forces_before = atoms.get_potential_energy(), atoms.get_forces()
+
+    fname = str(tmp_path / 'nep.txt')
+    promoted = model.augment(charge_head=True)
+    assert promoted.model_type == 'potential_with_charges'
+    promoted.write(fname)
+
+    grown = _pbte_bulk()
+    grown.calc = CPUNEP(fname)
+    np.testing.assert_allclose(grown.get_potential_energy(), energy_before, atol=1e-12)
+    np.testing.assert_allclose(grown.get_forces(), forces_before, atol=1e-12)

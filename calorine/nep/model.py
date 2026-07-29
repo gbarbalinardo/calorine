@@ -1469,6 +1469,12 @@ class Model:
                 f'charge_head=True requires model_type="potential"; '
                 f'got "{self.model_type}".'
             )
+        if charge_head and self.version != 4:
+            # GPUMD only accepts nep4_charge1/nep4_charge2 for the qNEP charge modes, so a
+            # nep3_charge1 model would be written but could not be read back.
+            raise ValueError(
+                f'charge_head=True requires a NEP4 model; got version {self.version}.'
+            )
         if charge_head and charge_mode not in (1, 2):
             raise ValueError(f'charge_mode must be 1 or 2; got {charge_mode}.')
         if self.restart_parameters is None:
