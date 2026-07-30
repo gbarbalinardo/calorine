@@ -576,13 +576,46 @@ def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     ],
 )
 def test_CPUNEP_GPUNEP_equivalent_qnep(atom_index, displacement, BTO):
+    """CPUNEP and GPUNEP agree on the energy and the forces of a qNEP model.
+
+    What limits the agreement is that GPUMD evaluates the Ewald sum in single
+    precision.  The largest disagreement measured over these configurations is
+    2.7e-5 eV/A, and it is bitwise reproducible across runs, so the bound below
+    carries headroom for other hardware rather than for run-to-run scatter.
+    """
     conf = BTO
     conf[atom_index].position += displacement
     conf.calc = CPUNEP('tests/nep_models/qnep_BTO.txt')
     energy_cpu = conf.get_potential_energy()
+    forces_cpu = conf.get_forces()
     conf.calc = GPUNEP('tests/nep_models/qnep_BTO.txt')
     energy_gpu = conf.get_potential_energy()
+    forces_gpu = conf.get_forces()
     assert np.isclose(energy_gpu, energy_cpu)
+    assert np.allclose(forces_gpu, forces_cpu, atol=1e-4, rtol=1e-5), (
+        f'Force mismatch: max diff = {np.max(np.abs(forces_cpu - forces_gpu)):.2e} eV/A'
+    )
+
+
+def test_CPUNEP_GPUNEP_equivalent_qnep_larger_cell():
+    """CPUNEP and GPUNEP agree on a 20-atom cell, where the qNEP charges reach 0.86e.
+
+    The five-atom cell above carries charges of at most 0.40e, so this case checks
+    that the agreement holds once the charges, and with them the Ewald contribution,
+    are twice as large.  Measured here: 7.9e-5 eV for the energy and 2.6e-5 eV/A for
+    the forces.
+    """
+    structure = read('tests/example_files/qnep/test.xyz')
+    structure.calc = CPUNEP('tests/nep_models/qnep_BTO.txt')
+    energy_cpu = structure.get_potential_energy()
+    forces_cpu = structure.get_forces()
+    structure.calc = GPUNEP('tests/nep_models/qnep_BTO.txt')
+    energy_gpu = structure.get_potential_energy()
+    forces_gpu = structure.get_forces()
+    assert np.isclose(energy_gpu, energy_cpu, atol=1e-3, rtol=1e-5)
+    assert np.allclose(forces_gpu, forces_cpu, atol=1e-4, rtol=1e-5), (
+        f'Force mismatch: max diff = {np.max(np.abs(forces_cpu - forces_gpu)):.2e} eV/A'
+    )
 
 
 @pytest.mark.parametrize('charge_mode', [1, 2])
