@@ -16,6 +16,41 @@ from ..env import calorine_getenv
 from ..gpumd import write_xyz
 
 
+# Files that a previous run in the same directory leaves behind: the input files
+# GPUNEP writes itself, the result files it reads back, and the redirected stdout.
+# Any file ending in `.out` is counted as well, since that covers the output of
+# every GPUMD keyword without having to enumerate them.
+_PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz', 'stdout')
+
+
+def _find_previous_run_files(directory: str) -> List[str]:
+    """Return the names of the files in :attr:`directory` that indicate an
+    earlier calculation was run there.
+
+    The presence of such files, rather than a non-empty directory, is what
+    signals that results may be read back from an earlier calculation by
+    mistake. A directory holding only unrelated files, such as the ``nep.txt``
+    the model is loaded from, is not reported.
+
+    Parameters
+    ----------
+    directory
+        Directory to inspect.
+
+    Returns
+    -------
+        Sorted names of the files that indicate an earlier calculation,
+        empty if there are none.
+
+    Example
+    -------
+    >>> _find_previous_run_files('some_directory_with_a_thermo_out_file')
+    ['thermo.out']
+    """
+    return sorted(filename for filename in os.listdir(directory)
+                  if filename in _PREVIOUS_RUN_FILES or filename.endswith('.out'))
+
+
 class GPUMDShellProfile(OldShellProfile):
     """This class provides an ASE calculator for NEP calculations with
     GPUMD.
@@ -253,8 +288,11 @@ class GPUNEP(FileIOCalculator):
             (see GPUMD documentation for a complete list).
             Values can be either floats, integers, or lists/tuples.
         """
-        if len(os.listdir(self._directory)) > 0:
-            warnings.warn(f'{self._directory} is not empty.')
+        previous_run_files = _find_previous_run_files(self._directory)
+        if previous_run_files:
+            warnings.warn(f'{self._directory} already contains files from an earlier '
+                          f'calculation: {", ".join(previous_run_files)}. Results may be '
+                          'read from those rather than from the calculation about to run.')
 
         with open(os.path.join(self._directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced

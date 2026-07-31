@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 from ase import Atoms
@@ -216,13 +218,24 @@ def test_directory_argument_keeps_files_for_inspection(
         assert (tmp_path / 'nep_run' / fname).exists()
 
 
-def test_directory_argument_warns_if_not_empty(tmp_path, nep4_PbTe, PbTe_structures):
-    """Reusing the same non-empty directory across calls should warn, mirroring
+def test_directory_argument_warns_if_earlier_run_present(tmp_path, nep4_PbTe, PbTe_structures):
+    """Reusing the same directory across calls should warn, mirroring
     GPUNEP's behavior."""
     directory = str(tmp_path)
     batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
-    with pytest.warns(UserWarning, match='is not empty'):
+    with pytest.warns(UserWarning, match='contains files from an earlier run'):
         batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
+
+
+def test_directory_argument_does_not_warn_for_unrelated_files(
+    tmp_path, nep4_PbTe, PbTe_structures
+):
+    """A directory holding only files unrelated to an earlier run should not warn."""
+    (tmp_path / 'notes.txt').write_text('unrelated\n')
+    (tmp_path / 'structures.nc').write_bytes(b'unrelated')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        batch_predict_properties(PbTe_structures, nep4_PbTe, directory=str(tmp_path))
 
 
 def test_command_from_environment_variable(monkeypatch, nep4_PbTe, PbTe_structures):

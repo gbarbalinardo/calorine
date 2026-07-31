@@ -1,4 +1,6 @@
 import os
+import shutil
+import warnings
 
 import numpy as np
 import pytest
@@ -211,6 +213,39 @@ def test_run_custom_md_only_prepare(PbTe, calculator, custom_parameters):
         custom_parameters,
         calculator.model_filename,
     )
+
+
+def test_run_custom_md_does_not_warn_for_unrelated_files(
+    PbTe, custom_parameters, tmp_path
+):
+    """A directory holding only files unrelated to an earlier calculation should
+    not warn, including the ``nep.txt`` the model itself is loaded from."""
+    shutil.copy(nep4_fname, tmp_path / 'nep.txt')
+    (tmp_path / 'notes.txt').write_text('unrelated\n')
+    (tmp_path / 'trajectory.nc').write_bytes(b'unrelated')
+
+    calculator = GPUNEP(str(tmp_path / 'nep.txt'), directory=str(tmp_path))
+    PbTe.calc = calculator
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        calculator.run_custom_md(custom_parameters, only_prepare=True)
+
+
+def test_run_custom_md_warns_about_earlier_run_and_names_files(
+    PbTe, custom_parameters, tmp_path
+):
+    """Output left behind by an earlier calculation should warn, and the warning
+    should name the offending files."""
+    (tmp_path / 'thermo.out').write_text('0 0 0\n')
+
+    calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
+    PbTe.calc = calculator
+    with pytest.warns(UserWarning, match='contains files from an earlier calculation'):
+        calculator.run_custom_md(custom_parameters, only_prepare=True)
+
+    # A second preparation additionally picks up the files written by the first
+    with pytest.warns(UserWarning, match='model.xyz, run.in, thermo.out'):
+        calculator.run_custom_md(custom_parameters, only_prepare=True)
 
 
 @pytest.mark.parametrize(
@@ -601,7 +636,7 @@ def test_calculator_reuse(PbTe, calculator, expected_energy):
     new_structure = PbTe.repeat(2)
     new_structure.calc = calculator
     if not calculator._use_temporary_directory:
-        with pytest.warns(UserWarning, match='is not empty'):
+        with pytest.warns(UserWarning, match='contains files from an earlier calculation'):
             e = new_structure.get_potential_energy()
     else:
         e = new_structure.get_potential_energy()
