@@ -117,6 +117,33 @@ It also works without ``restart_parameters``, in which case it reports the param
 See the :doc:`Modifying NEP models tutorial </get_started/nep_model_modification>` for
 worked examples.
 
+Writing the training input for a modified model
+-----------------------------------------------
+Continuing the training of a modified model requires a ``nep.in`` file that describes the same architecture as the ``nep.txt`` file written by :meth:`Model.write <calorine.nep.model.Model.write>`.
+The ``nep`` executable checks the two against each other and refuses to run if they disagree, so a ``nep.in`` carried over unchanged from before a call to :meth:`augment <calorine.nep.model.Model.augment>` or :meth:`add_species <calorine.nep.model.Model.add_species>` is an error rather than an inconvenience.
+
+:meth:`Model.write_nepfile <calorine.nep.model.Model.write_nepfile>` takes every keyword that describes the model from the model itself, so the file it writes agrees with the model by construction::
+
+    model.write('nep.txt')
+    model.write_nepfile('nep.in')
+
+The keywords covered this way are ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max`` and ``neuron``, together with ``zbl`` and ``use_typewise_cutoff_zbl`` for a model with ZBL repulsion, and ``charge_mode`` for a charge-aware model.
+They are also available on their own via :attr:`Model.training_parameters <calorine.nep.model.Model.training_parameters>`.
+
+A file written like that carries no training parameters at all, since the model does not record them.
+To keep the ones from an earlier run, read that ``nep.in`` with :func:`read_nepfile <calorine.nep.read_nepfile>` and pass the result along::
+
+    parameters = read_nepfile('previous/nep.in')
+    model.write_nepfile('nep.in', parameters)
+
+Keywords such as ``generation``, ``batch``, ``population``, ``lambda_e`` and ``type_weight`` are then passed through unchanged.
+Keywords that describe the model are taken from the model instead, and a warning names each value that was discarded, since such a value belongs to whichever model that file was written for.
+A keyword that does not apply to the model at all is removed rather than carried over, which is the case that makes a hand-merged file inconsistent most easily: a ``zbl`` line left behind for a model without ZBL repulsion, or a ``charge_mode`` line left behind for a model without charges.
+
+Two keywords are only partly determined by the model.
+The ``flip_charge`` value that may follow the mode on the ``charge_mode`` line configures the training run, so it is kept while the mode itself comes from the model.
+A flexible ZBL potential cannot be expressed in ``nep.in`` at all, as it is requested by placing a ``zbl.in`` file next to it, and a model that uses one is reported with a warning.
+
 NEP model class
 ---------------
 .. autoclass:: calorine.nep.model.Model

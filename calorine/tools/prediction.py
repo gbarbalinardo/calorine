@@ -72,21 +72,12 @@ def batch_predict_properties(
             raise FileNotFoundError(f'{model} does not exist.')
         model_obj = read_model(model)
 
-    if model_obj.model_type in ('potential', 'potential_with_charges'):
-        model_type_int = 0
-    elif model_obj.model_type == 'dipole':
-        model_type_int = 1
-    elif model_obj.model_type == 'polarizability':
-        model_type_int = 2
-    else:
-        raise ValueError(f'Unknown model_type: {model_obj.model_type}')
-    charge_mode = model_obj.charge_mode
-
+    # `training_parameters` carries every nep.in keyword that describes the model, including
+    # `model_type` and, for a charge-aware model, `charge_mode` and the muNEP head layout
     parameters = dict(model_obj.training_parameters)
     parameters['prediction'] = 1
-    parameters['model_type'] = model_type_int
-    if charge_mode:
-        parameters['charge_mode'] = charge_mode
+    model_type_int = parameters['model_type']
+    charge_mode = parameters.get('charge_mode', 0)
 
     # If no directory is given, run in a temporary one that is cleaned up
     # afterward; otherwise keep the nep.in/nep.txt/train.xyz/*_train.out files

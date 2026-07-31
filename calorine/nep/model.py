@@ -2,12 +2,105 @@ import copy
 import re
 from dataclasses import dataclass
 from itertools import product
+from typing import Any, Iterable
+from warnings import warn
 
 import numpy as np
+
+from calorine.nep.io import _write_nepfile_to_path
 
 NetworkWeights = dict[str, dict[str, np.ndarray]]
 DescriptorWeights = dict[tuple[str, str], np.ndarray]
 RestartParameters = dict[str, dict[str, dict[str, np.ndarray]]]
+
+# the `model_type` value that each model type corresponds to in `nep.in`
+_MODEL_TYPE_TO_INT = {
+    'potential': 0,
+    'potential_with_charges': 0,
+    'dipole': 1,
+    'polarizability': 2,
+}
+
+# The `nep.in` keywords that describe the model rather than the training run. These are the
+# keywords that the `nep` executable checks against the `nep.txt` header (see
+# `Parameters::compare_with_nep_txt` in `src/main_nep/parameters.cu` of GPUMD), plus `mode`,
+# which it accepts as a synonym of `model_type`. `Model.write_nepfile` supplies all of them
+# from the model and discards any value given for them, so that a value belonging to another
+# model cannot reach the file.
+_MODEL_PARAMETERS = (
+    'version',
+    'model_type',
+    'mode',
+    'type',
+    'cutoff',
+    'n_max',
+    'basis_size',
+    'l_max',
+    'neuron',
+    'zbl',
+    'use_typewise_cutoff_zbl',
+    'charge_mode',
+)
+
+# the factor that the `nep` executable uses when `use_typewise_cutoff_zbl` carries no value
+_TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT = 0.7
+
+
+def _nepfile_tokens(value: Any) -> list[str]:
+    """Returns the value of a ``nep.in`` keyword as the list of whitespace separated tokens
+    that it is written as, so that values read from a file can be compared with values taken
+    from a model irrespective of how either is represented in Python.
+
+    Parameters
+    ----------
+    value
+        Value of a single ``nep.in`` keyword.
+    """
+    if isinstance(value, str):
+        return value.split()
+    if isinstance(value, Iterable):
+        return [f'{v}' for v in value]
+    return [f'{value}']
+
+
+def _same_nepfile_value(supplied: Any, model_value: Any) -> bool:
+    """Returns whether two values of a ``nep.in`` keyword agree, comparing token by token and
+    numerically where both tokens are numbers, so that e.g. ``6`` and ``6.0`` agree.
+
+    Parameters
+    ----------
+    supplied
+        Value to check, typically read from an existing ``nep.in`` file.
+    model_value
+        Value taken from the model, or ``None`` if the model does not set this keyword.
+    """
+    if model_value is None:
+        return False
+    left = _nepfile_tokens(supplied)
+    right = _nepfile_tokens(model_value)
+    if len(left) != len(right):
+        return False
+    for token_left, token_right in zip(left, right):
+        if token_left == token_right:
+            continue
+        try:
+            value_left, value_right = float(token_left), float(token_right)
+        except ValueError:
+            return False
+        if abs(value_left - value_right) > 1e-6 * (abs(value_left) + abs(value_right)):
+            return False
+    return True
+
+
+def _format_nepfile_value(value: Any) -> str:
+    """Returns the value of a ``nep.in`` keyword as it is written to file, for use in messages.
+
+    Parameters
+    ----------
+    value
+        Value of a single ``nep.in`` keyword.
+    """
+    return ' '.join(_nepfile_tokens(value))
 
 
 def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
@@ -897,24 +990,29 @@ class Model:
 
     @property
     def training_parameters(self) -> dict:
-        """Return model hyperparameters in the format accepted by :func:`write_nepfile
+        """Return the model parameters in the format accepted by :func:`write_nepfile
         <calorine.nep.write_nepfile>`.
 
-        Use this after any model modification (:meth:`augment`, :meth:`add_species`,
-        :meth:`remove_species`, :meth:`keep_species`) to produce the architecture fields
-        that must go into the new ``nep.in`` before training. Merge the result with your
-        existing training-specific parameters (``lambda_*``, ``generation``, ``batch``,
-        etc.) before calling :func:`write_nepfile <calorine.nep.write_nepfile>`.
+        The result covers every ``nep.in`` keyword that describes the model itself, i.e. the
+        keywords that the ``nep`` executable checks against the ``nep.txt`` header before
+        training. It carries no training parameters (``lambda_*``, ``generation``, ``batch``,
+        and the like). Use :meth:`write_nepfile` to combine the two and write the file, rather
+        than merging the dictionaries by hand.
 
         Returns
         -------
         dict
-            Keys ``version``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max``,
-            and ``neuron`` (plus ``zbl`` when applicable) with values in the format
-            expected by :func:`write_nepfile <calorine.nep.write_nepfile>`. ``zbl`` is the
-            single outer cutoff value the ``nep.in`` ``zbl`` keyword expects (the inner
+            Keys ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``,
+            ``l_max`` and ``neuron``, plus ``zbl`` and ``use_typewise_cutoff_zbl`` for a model
+            with ZBL repulsion, and ``charge_mode`` for a charge-aware model. ``zbl`` is the
+            single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
             cutoff is always half of it), not the ``(inner, outer)`` pair stored in
             :attr:`zbl`.
+
+        Raises
+        ------
+        ValueError
+            If :attr:`model_type` is not one of the known model types.
 
         """
         l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b,
@@ -929,8 +1027,14 @@ class Model:
         else:
             cutoff = [self.radial_cutoff, self.angular_cutoff]
 
+        if self.model_type not in _MODEL_TYPE_TO_INT:
+            raise ValueError(f'Unknown model_type: {self.model_type}')
+
+        # `type` must precede `cutoff`, which the `nep` executable sizes by the number of
+        # types, so the insertion order below is part of the contract.
         params = {
             'version': self.version,
+            'model_type': _MODEL_TYPE_TO_INT[self.model_type],
             'type': [len(self.types)] + list(self.types),
             'cutoff': cutoff,
             'n_max': [self.n_max_radial, self.n_max_angular],
@@ -939,8 +1043,103 @@ class Model:
             'neuron': self.n_neuron,
         }
         if self.zbl is not None:
-            params['zbl'] = self.zbl[1]
+            zbl_inner, zbl_outer = self.zbl
+            if zbl_inner == 0 and zbl_outer == 0:
+                # GPUMD writes `zbl 0 0` for a flexible ZBL potential, which is requested by
+                # placing a `zbl.in` file next to `nep.in` rather than through a keyword.
+                warn('This model uses a flexible ZBL potential, which cannot be expressed in '
+                     'nep.in. Place the zbl.in file of the model next to nep.in and set the '
+                     'zbl cutoff by hand.')
+            elif abs(zbl_inner - 0.5 * zbl_outer) > 1e-6 * abs(zbl_outer):
+                warn(f'The ZBL cutoffs of this model, {zbl_inner} and {zbl_outer} Å, are not '
+                     'expressible in nep.in, where the inner cutoff is always half of the '
+                     f'outer one. Writing zbl {zbl_outer}, which implies an inner cutoff of '
+                     f'{0.5 * zbl_outer} Å.')
+            params['zbl'] = zbl_outer
+            if self.zbl_typewise_cutoff_factor is not None:
+                params['use_typewise_cutoff_zbl'] = self.zbl_typewise_cutoff_factor
+        if self.charge_mode != 0:
+            params['charge_mode'] = self.charge_mode
         return params
+
+    def write_nepfile(self, filename: str, parameters: dict = None) -> None:
+        """Writes a ``nep.in`` file for this model.
+
+        The keywords that describe the model are taken from the model itself, via
+        :attr:`training_parameters`, so the resulting file is consistent with the ``nep.txt``
+        file written by :meth:`write`. This is the intended way to prepare the input for
+        training a model that :meth:`augment`, :meth:`add_species`, :meth:`remove_species`,
+        :meth:`keep_species` or :meth:`prune` has changed the architecture of.
+
+        Training parameters can be supplied via :attr:`parameters`, typically read from an
+        existing ``nep.in`` file with :func:`read_nepfile <calorine.nep.read_nepfile>`. Any
+        keyword in :attr:`parameters` that describes the model is discarded in favor of the
+        value of the model, with a warning naming what was dropped, since such a value refers
+        to whichever model that file was written for and not to this one.
+
+        Note that unlike :func:`write_nepfile <calorine.nep.write_nepfile>`, which takes the
+        name of a directory, this method takes the name of a file, as :meth:`write` and
+        :meth:`write_restart` do.
+
+        Parameters
+        ----------
+        filename
+            Name of the file to write, conventionally ``nep.in``.
+        parameters
+            Training parameters to include, such as ``generation``, ``batch`` and
+            ``lambda_e``. Keywords that describe the model are ignored.
+
+        Raises
+        ------
+        ValueError
+            If :attr:`model_type` is not one of the known model types.
+
+        Example
+        -------
+        Add a species to a model and write the input files needed to continue training it::
+
+            >>> from calorine.nep import read_model, read_nepfile
+            >>> model = read_model('nep.txt', restart_file='nep.restart')
+            >>> extended = model.add_species(['Cl'], seed=42)
+            >>> parameters = read_nepfile('nep.in')
+            >>> extended.write('new/nep.txt', restart_file='new/nep.restart')
+            >>> extended.write_nepfile('new/nep.in', parameters)
+
+        """
+        model_parameters = self.training_parameters
+        merged = dict(model_parameters)
+        discarded = []
+        for key, value in (parameters or {}).items():
+            if key not in _MODEL_PARAMETERS:
+                merged[key] = value
+                continue
+            model_value = model_parameters.get(key)
+            if key in ('model_type', 'mode'):
+                # the `nep` executable accepts `mode` as a synonym of `model_type`
+                model_value = model_parameters['model_type']
+            elif key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
+                # the bare keyword requests the default factor
+                value = _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT
+            elif key == 'charge_mode':
+                # `charge_mode <mode> [flip_charge]`, where flip_charge configures the
+                # training run rather than the model and is therefore kept
+                tokens = _nepfile_tokens(value)
+                if len(tokens) > 1 and model_value is not None:
+                    merged['charge_mode'] = [model_value] + tokens[1:]
+                    value = tokens[:1]
+            if not _same_nepfile_value(value, model_value):
+                discarded.append((key, value, model_value))
+        if discarded:
+            lines = []
+            for key, value, model_value in discarded:
+                supplied = _format_nepfile_value(value)
+                if model_value is None:
+                    lines.append(f'  {key}: {supplied} -> dropped, this model has no {key}')
+                else:
+                    lines.append(f'  {key}: {supplied} -> {_format_nepfile_value(model_value)}')
+            warn('The following nep.in parameters were overridden by the model:\n'
+                 + '\n'.join(lines))
+        _write_nepfile_to_path(merged, filename)
 
     @property
     def n_frozen_parameters(self) -> int | None:
