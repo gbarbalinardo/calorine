@@ -17,6 +17,41 @@ from calorine.nep.nep import set_default_cell
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
 
 
+# Files that an earlier prediction run in the same directory leaves behind: the
+# input files written here and the `*_train.out` files the `nep` executable
+# produces, the latter covered by the `.out` suffix. Mirrors
+# `_PREVIOUS_RUN_FILES` in calorine/calculators/gpunep.py, but lists the files of
+# the `nep` executable rather than those of `gpumd`.
+_PREVIOUS_RUN_FILES = ('nep.in', 'nep.txt', 'train.xyz')
+
+
+def _find_previous_run_files(directory: str) -> List[str]:
+    """Return the names of the files in :attr:`directory` that indicate an
+    earlier prediction run took place there.
+
+    The presence of such files, rather than a non-empty directory, is what
+    signals that results may be read back from an earlier run by mistake. A
+    directory holding only unrelated files is not reported.
+
+    Parameters
+    ----------
+    directory
+        Directory to inspect.
+
+    Returns
+    -------
+        Sorted names of the files that indicate an earlier run, empty if there
+        are none.
+
+    Example
+    -------
+    >>> _find_previous_run_files('some_directory_with_an_energy_train_out_file')
+    ['energy_train.out']
+    """
+    return sorted(filename for filename in os.listdir(directory)
+                  if filename in _PREVIOUS_RUN_FILES or filename.endswith('.out'))
+
+
 def batch_predict_properties(
     structures: List[Atoms],
     model: Union[str, Model],
@@ -87,8 +122,11 @@ def batch_predict_properties(
         directory = tempfile.mkdtemp()
     else:
         os.makedirs(directory, exist_ok=True)
-        if os.listdir(directory):
-            warnings.warn(f'{directory} is not empty.')
+        previous_run_files = _find_previous_run_files(directory)
+        if previous_run_files:
+            warnings.warn(f'{directory} already contains files from an earlier run: '
+                          f'{", ".join(previous_run_files)}. Results may be read from '
+                          'those rather than from the run about to take place.')
 
     try:
         if isinstance(model, Model):
