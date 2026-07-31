@@ -3058,15 +3058,20 @@ def test_initialize_parameters_charge_head():
         assert np.all(initialized.restart_parameters['ann_mu'][species]['w1_charge'] == 0.25)
 
 
-def test_initialize_parameters_skips_heads_without_restart_counterpart():
-    """A NEP5 model keeps a per-species b1 that the restart layout does not carry. It cannot
-    be told whether such a parameter is new, so it is left alone rather than raising."""
+def test_initialize_parameters_covers_the_nep5_per_species_bias():
+    """The per-species b1 of a NEP5 model is initialized along with every other head.
+
+    It used to be left alone, being the one head the restart layout did not carry, so
+    nothing could tell whether it was new.  Now that the restart carries it, an
+    initialization that claims to cover everything has to reach it as well.
+    """
     model = read_model('tests/nep_models/nep5_PbTe.txt').set_restart_sigma(
         strategy='constant', value=0.1
     )
     initialized = model.initialize_parameters(strategy='constant', value=4.0, target='all')
     assert np.all(initialized.ann_parameters['Te']['w0'] == 4.0)
-    assert initialized.ann_parameters['Te']['b1'] == model.ann_parameters['Te']['b1']
+    assert initialized.ann_parameters['Te']['b1'] == 4.0
+    assert initialized.ann_parameters['b1'] == 4.0
 
 
 def test_initialize_parameters_round_trip(tmp_path):
@@ -3140,3 +3145,94 @@ def test_initialize_parameters_invalid_arguments_raise():
         model.initialize_parameters(strategy='uniform')
     with pytest.raises(ValueError, match='normal'):
         model.initialize_parameters(strategy='normal')
+
+
+# ---- NEP5 restart support ----
+
+NEP5_FILE = 'tests/nep_models/nep5_PbTe.txt'
+
+
+def _nep5_with_restart():
+    """A NEP5 model carrying a bootstrapped restart tree with every sigma set."""
+    return read_model(NEP5_FILE).set_restart_sigma(
+        strategy='constant', value=0.1, target='unset')
+
+
+def test_nep5_restart_counts_match_the_model():
+    """The restart tree of a NEP5 model accounts for every ANN parameter.
+
+    NEP5 keeps a bias per species in addition to the global one.  While those were
+    missing from the restart machinery the bootstrapped tree came up two parameters
+    short for this two-species model, which is the symptom that anything walking the
+    restart, rather than the model, silently skipped them.
+    """
+    model = read_model(NEP5_FILE)
+    bootstrapped = _nep5_with_restart()
+    assert model.parameter_counts['network_weights']['total'] == model.n_ann_parameters
+    assert (bootstrapped.parameter_counts['network_weights']['total']
+            == model.n_ann_parameters)
+
+
+def test_nep5_restart_round_trip(tmp_path):
+    """write_restart and read_restart agree on a NEP5 model, biases included.
+
+    read_restart used to reject version 5 outright, so this whole path was unreachable.
+    """
+    model = _nep5_with_restart()
+    path = tmp_path / 'nep.restart'
+    model.write_restart(str(path))
+
+    rows = [line for line in open(path) if line.strip()]
+    assert len(rows) == model.n_ann_parameters + model.n_descriptor_parameters
+
+    reloaded = read_model(NEP5_FILE)
+    reloaded.read_restart(str(path))
+    written = model.restart_parameters['ann_mu']
+    read_back = reloaded.restart_parameters['ann_mu']
+    for species in model.types:
+        assert sorted(read_back[species]) == sorted(written[species])
+        for head, value in written[species].items():
+            assert np.allclose(np.asarray(read_back[species][head], dtype=float),
+                               np.asarray(value, dtype=float))
+    assert read_back['b1'] == pytest.approx(written['b1'])
+
+
+def test_nep5_restart_preserves_the_trained_biases(tmp_path):
+    """The per-species biases survive the round trip as themselves.
+
+    A layout error that placed the per-species bias in the wrong slot would still
+    round-trip a consistent tree, so this pins the values against the model rather
+    than against another copy of the restart.  They differ from the global bias and
+    from each other, so a swap would show.
+    """
+    model = read_model(NEP5_FILE)
+    path = tmp_path / 'nep.restart'
+    _nep5_with_restart().write_restart(str(path))
+    reloaded = read_model(NEP5_FILE)
+    reloaded.read_restart(str(path))
+
+    ann_mu = reloaded.restart_parameters['ann_mu']
+    for species in model.types:
+        assert ann_mu[species]['b1'] == pytest.approx(
+            float(model.ann_parameters[species]['b1']))
+    assert ann_mu['b1'] == pytest.approx(float(model.ann_parameters['b1']))
+
+
+def test_nep5_per_species_bias_takes_part_in_set_restart_sigma():
+    """set_restart_sigma reaches the per-species bias, so it can be frozen like any head."""
+    model = read_model(NEP5_FILE).set_restart_sigma(
+        strategy='constant', value=0.0, target='unset', component='network_weights')
+    for species in model.types:
+        assert model.restart_parameters['ann_sigma'][species]['b1'] == pytest.approx(0.0)
+
+
+def test_write_restart_rejects_an_unset_nep5_per_species_bias(tmp_path):
+    """The NaN guard covers the per-species bias too.
+
+    Without it an unset sigma there reached the file as a literal nan instead of
+    being reported.
+    """
+    model = _nep5_with_restart()
+    model.restart_parameters['ann_sigma'][model.types[0]]['b1'] = float('nan')
+    with pytest.raises(ValueError, match='b1'):
+        model.write_restart(str(tmp_path / 'nep.restart'))
