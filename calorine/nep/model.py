@@ -309,7 +309,9 @@ def _restart_leaves(model, restart_params, component=None, species=None):
         for s in keys:
             if species_filter is not None and s not in species_filter:
                 continue
-            for pname in ('w0', 'b0', 'w1', 'w0_polar', 'b0_polar', 'w1_polar'):
+            # b1 appears here only for NEP5, which carries a per-species bias alongside
+            # the global one handled below.  For every other version it is global only.
+            for pname in ('w0', 'b0', 'w1', 'b1', 'w0_polar', 'b0_polar', 'w1_polar', 'b1_polar'):
                 if pname in ann_mu[s]:
                     yield ann_mu[s][pname], ann_sigma[s], pname
         if species_filter is None:
@@ -524,8 +526,10 @@ def _restart_leaf_for(restart_parameters, species, name, key):
         sigma_container = restart_parameters['ann_sigma'][species]
         restart_key = name
     if restart_key not in sigma_container or restart_key not in mu_container:
-        # A parameter head that the restart layout does not carry, e.g. the per-species b1
-        # of a NEP5 model. Whether such a parameter is new cannot be told from a sigma.
+        # A parameter head that the restart tree in hand does not carry. Whether such a
+        # parameter is new cannot be told from a sigma, so it is left alone. Every head of
+        # every shipped model has a counterpart, so this guards against a tree assembled
+        # by other means rather than against any model type in particular.
         return None
     return mu_container, sigma_container, restart_key
 
@@ -587,6 +591,12 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
                     arr = np.array(params[pname], dtype=float)
                     mu_entry[pname] = arr.copy()
                     sigma_entry[pname] = np.full(arr.shape, np.nan)
+            # NEP5 adds a per-species bias to the global one, and it is a scalar
+            # rather than an array, matching how the model itself stores it.
+            bias_name = f'b1{suffix}'
+            if bias_name in params:
+                mu_entry[bias_name] = float(params[bias_name])
+                sigma_entry[bias_name] = float('nan')
         ann_mu[s] = mu_entry
         ann_sigma[s] = sigma_entry
 
@@ -1414,11 +1424,9 @@ class Model:
 
         if self.version == 3:
             n_networks = 1
-            n_bias = 1
-        elif self.version == 4:
+        elif self.version in (4, 5):
             # one hidden layer per atomic species
             n_networks = len(self.types)
-            n_bias = 1
         else:
             raise ValueError(f'Cannot load nep.restart for NEP model version {self.version}')
 
@@ -1426,6 +1434,11 @@ class Model:
         n_bias = len([s for s in self.ann_parameters.keys() if s.startswith('b1')])
         if self.sqrt_epsilon_infinity is not None:
             n_bias += 1  # charge models have sqrt_epsilon_infinity before b1
+        if self.version == 5:
+            # NEP5 carries one bias per species in addition to the global one.  Those live
+            # inside the per-species dicts rather than at the top level of ann_parameters,
+            # so the count above does not see them.
+            n_bias += len(self.types)
         n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
         restart = {}
 
@@ -1507,6 +1520,8 @@ class Model:
                     if f'w1_charge{suffix}' in ann_parameters[s]:
                         for v in ann_parameters[s][f'w1_charge{suffix}']:
                             column.append(f'{v:15.7e}')
+                    if f'b1{suffix}' in ann_parameters[s]:
+                        column.append(f'{ann_parameters[s][f"b1{suffix}"]:15.7e}')
                 if f'sqrt_epsilon_infinity{suffix}' in ann_parameters:
                     column.append(f'{ann_parameters[f"sqrt_epsilon_infinity{suffix}"]:15.7e}')
                 b1 = ann_parameters[f'b1{suffix}']
