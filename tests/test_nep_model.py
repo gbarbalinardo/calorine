@@ -14,7 +14,12 @@ from calorine.nep import (
     read_model,
     write_nepfile,
 )
-from calorine.nep.model import _restart_leaves
+from calorine.nep.model import (
+    _get_nep_contents,
+    _get_restart_contents,
+    _number_of_output_biases,
+    _restart_leaves,
+)
 
 
 def test_read_potential_case1():
@@ -3271,3 +3276,120 @@ def test_write_restart_rejects_an_unset_nep5_per_species_bias(tmp_path):
     model.restart_parameters['ann_sigma'][model.types[0]]['b1'] = float('nan')
     with pytest.raises(ValueError, match='b1'):
         model.write_restart(str(tmp_path / 'nep.restart'))
+
+
+# ---- polarizability restart support ----
+
+POLARIZABILITY_FILES = [
+    'tests/nep_models/nep3_polarizability_BaZrO3.txt',
+    'tests/nep_models/nep4_polarizability_water_tnep.txt',
+    'tests/nep_models/nep3_GPUMD@a33bdf9_BaZrO3_zbl_polarizability.txt',
+]
+
+RESTART_ORDERING_FILES = POLARIZABILITY_FILES + [
+    'tests/nep_models/nep4_dipole_water.txt',
+    'tests/nep_models/nep4_PbTe.txt',
+    'tests/nep_models/qnep_BTO.txt',
+    NEP5_FILE,
+]
+
+
+def _with_bootstrapped_restart(filename):
+    """A model carrying a bootstrapped restart tree with every sigma set."""
+    return read_model(filename).set_restart_sigma(
+        strategy='constant', value=0.1, target='unset')
+
+
+@pytest.mark.parametrize('version, n_types, is_model_with_charges, expected', [
+    (3, 3, False, 1),
+    (4, 2, False, 1),
+    (4, 2, True, 2),
+    (5, 2, False, 3),
+    (5, 4, False, 5),
+])
+def test_number_of_output_biases(version, n_types, is_model_with_charges, expected):
+    """The output-layer bias count follows from the version and the model type alone."""
+    assert _number_of_output_biases(version, n_types, is_model_with_charges) == expected
+
+
+def test_polarizability_output_biases_are_counted_per_network_pass():
+    """A polarizability model carries one output bias per network pass, not two in total.
+
+    The two passes contribute a `b1` and a `b1_polar` at the top level of
+    ``ann_parameters``, so counting those keys gives twice the number the layout of a
+    single pass calls for.  Both readers therefore derive the count from the version and
+    the model type instead, which is what this pins.
+    """
+    model = read_model(POLARIZABILITY_FILES[0])
+    top_level_biases = sorted(k for k in model.ann_parameters if k.startswith('b1'))
+    assert top_level_biases == ['b1', 'b1_polar']
+    assert _number_of_output_biases(model.version, len(model.types), False) == 1
+
+
+@pytest.mark.parametrize('filename', POLARIZABILITY_FILES)
+def test_polarizability_restart_round_trip(tmp_path, filename):
+    """write_restart and read_restart agree on a polarizability model.
+
+    Both network passes take part, so every head appears twice, once plain and once
+    with the ``_polar`` suffix.
+    """
+    model = _with_bootstrapped_restart(filename)
+    path = tmp_path / 'nep.restart'
+    model.write_restart(str(path))
+
+    rows = [line for line in open(path) if line.strip()]
+    # n_ann_parameters counts a single network pass, and a polarizability model has two
+    assert len(rows) == 2 * model.n_ann_parameters + model.n_descriptor_parameters
+
+    reloaded = read_model(filename)
+    reloaded.read_restart(str(path))
+    written = model.restart_parameters['ann_mu']
+    read_back = reloaded.restart_parameters['ann_mu']
+    keys = model.types if model.version in (4, 5) else ['all_species']
+    for species in keys:
+        assert sorted(read_back[species]) == sorted(written[species])
+        for head, value in written[species].items():
+            assert np.allclose(np.asarray(read_back[species][head], dtype=float),
+                               np.asarray(value, dtype=float))
+    for bias in ('b1', 'b1_polar'):
+        assert read_back[bias] == pytest.approx(written[bias])
+
+
+@pytest.mark.parametrize('filename', POLARIZABILITY_FILES)
+def test_polarizability_restart_preserves_the_trained_biases(tmp_path, filename):
+    """The global bias of each network pass survives the round trip as itself.
+
+    The two biases differ from each other, so a value written to the slot belonging to
+    the other pass would show here while still round-tripping a consistent tree.
+    """
+    model = read_model(filename)
+    path = tmp_path / 'nep.restart'
+    _with_bootstrapped_restart(filename).write_restart(str(path))
+    reloaded = read_model(filename)
+    reloaded.read_restart(str(path))
+
+    ann_mu = reloaded.restart_parameters['ann_mu']
+    for bias in ('b1', 'b1_polar'):
+        assert ann_mu[bias] == pytest.approx(float(model.ann_parameters[bias]))
+
+
+@pytest.mark.parametrize('filename', RESTART_ORDERING_FILES)
+def test_restart_mu_reproduces_the_nep_txt_body(tmp_path, filename):
+    """The mu column of a bootstrapped restart repeats the numeric body of nep.txt.
+
+    A round trip on its own passes even when a value lands in the wrong slot, as long
+    as both sides agree on the wrong slot, so the ordering is pinned against the model
+    file instead.  ``nep.restart`` holds the ANN and descriptor parameters in the same
+    order as ``nep.txt`` and stops before the trailing scaler, which makes the two
+    comparable value for value.
+    """
+    _, parameters = _get_nep_contents(filename)
+    model = _with_bootstrapped_restart(filename)
+    path = tmp_path / 'nep.restart'
+    model.write_restart(str(path))
+    mu, _ = _get_restart_contents(str(path))
+
+    n_scaler = model.n_descriptor_radial + model.n_descriptor_angular
+    expected = np.asarray(parameters[:len(parameters) - n_scaler])
+    assert len(mu) == len(expected)
+    assert np.array_equal(np.asarray(mu), expected)
