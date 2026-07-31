@@ -468,6 +468,41 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
                 assert l1 == l2
 
 
+# Every model in tests/nep_models/, collected by glob so a fixture added later is covered without
+# touching this list. nep3_v3.8_BaZrO3_polarizability.txt is excluded because read_model rejects it
+# on purpose: it is the fixture for the GPUMD <= 3.8 polarizability header error.
+_ROUND_TRIP_MODELS = sorted(
+    str(p) for p in Path('tests/nep_models').glob('*.txt')
+    if p.name != 'nep3_v3.8_BaZrO3_polarizability.txt'
+)
+
+
+@pytest.mark.parametrize('nep_file', _ROUND_TRIP_MODELS)
+def test_write_reproduces_nep_txt(tmp_path, nep_file):
+    """read_model() followed by Model.write() must reproduce nep.txt.
+
+    This pins the writer against every shipped model at once, the way test_write_nep_restart does
+    for nep.restart. It covers the header formatting in particular: GPUMD writes the float-valued
+    fields (cutoff and zbl) with %g, so a cutoff of 6 has to come back as `6` and not as
+    `6.0`.
+
+    Lines are compared after rstrip. GPUMD writes a trailing space on the type line, after the last
+    element name, and calorine deliberately does not reproduce it: emitting trailing whitespace to
+    match a quirk of the writer is not worth it, and it would become wrong if GPUMD dropped it. That
+    is the only difference the normalization hides.
+    """
+    written = tmp_path / 'nep.txt'
+    read_model(nep_file).write(written)
+
+    original = [line.rstrip() for line in open(nep_file).read().splitlines()]
+    new = [line.rstrip() for line in written.read_text().splitlines()]
+    assert len(new) == len(original), (
+        f'wrote {len(new)} lines, the original has {len(original)}'
+    )
+    for index, (expected, actual) in enumerate(zip(original, new)):
+        assert actual == expected, f'line {index} differs: {actual!r} != {expected!r}'
+
+
 @pytest.mark.parametrize('charge_mode', [1, 2])
 def test_write_charge_model_header_roundtrip(tmp_path, charge_mode):
     """The nep.txt header for a qNEP model must retain its charge_mode (1 or 2)
