@@ -145,6 +145,19 @@ def test_read_nepfile_charge_mode_with_flip_charge(tmpdir):
     assert settings['charge_mode'] == [1, 1]
 
 
+def test_read_nepfile_use_typewise_cutoff_zbl(tmpdir):
+    """Reads use_typewise_cutoff_zbl with a factor and as a bare keyword.
+
+    The `nep` executable accepts the keyword without a value, in which case it applies a
+    factor of 0.7, so there is no number to return.
+    """
+    p = tmpdir.join('nep.in')
+    p.write('zbl 2\nuse_typewise_cutoff_zbl 0.8\n')
+    assert read_nepfile(str(p))['use_typewise_cutoff_zbl'] == 0.8
+    p.write('zbl 2\nuse_typewise_cutoff_zbl\n')
+    assert read_nepfile(str(p))['use_typewise_cutoff_zbl'] == ''
+
+
 # --- read_loss ---
 def test_read_loss():
     """Reads a loss.out file"""

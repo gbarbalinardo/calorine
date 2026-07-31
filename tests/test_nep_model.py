@@ -19,6 +19,7 @@ from calorine.nep.model import (
     _get_restart_contents,
     _number_of_output_biases,
     _restart_leaves,
+    _same_nepfile_value,
 )
 
 
@@ -1991,6 +1992,260 @@ def test_training_parameters_roundtrip(tmp_path):
     assert p2['version'] == m.version
     assert int(p2['type'][0]) == len(m.types)
     assert p2['n_max'] == [m.n_max_radial, m.n_max_angular]
+
+
+@pytest.mark.parametrize('filename, expected', [
+    ('tests/nep_models/nep4_PbTe.txt', 0),
+    ('tests/nep_models/qnep_BTO.txt', 0),
+    ('tests/nep_models/nep4_dipole_water.txt', 1),
+    ('tests/nep_models/nep3_polarizability_BaZrO3.txt', 2),
+])
+def test_training_parameters_model_type(filename, expected):
+    """model_type is emitted as the integer that nep.in expects."""
+    assert read_model(filename).training_parameters['model_type'] == expected
+
+
+def test_training_parameters_unknown_model_type_raises():
+    """An unrecognized model_type is reported rather than written out as a wrong value."""
+    m = _load_nep4()
+    m.model_type = 'something_else'
+    with pytest.raises(ValueError, match='Unknown model_type'):
+        m.training_parameters
+
+
+def test_training_parameters_charge_mode():
+    """charge_mode is emitted for a charge-aware model and omitted otherwise."""
+    assert read_model('tests/nep_models/qnep_BTO.txt').training_parameters['charge_mode'] == 1
+    assert 'charge_mode' not in read_model(NEP4_FILE).training_parameters
+
+
+def test_training_parameters_type_precedes_cutoff():
+    """cutoff is sized by the number of types, so type has to be written first."""
+    keys = list(read_model('tests/nep_models/qnep_BTO.txt').training_parameters)
+    assert keys.index('type') < keys.index('cutoff')
+
+
+def test_training_parameters_use_typewise_cutoff_zbl():
+    """A typewise cutoff factor on the zbl line becomes use_typewise_cutoff_zbl."""
+    p = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt').training_parameters
+    assert p['zbl'] == 2
+    assert p['use_typewise_cutoff_zbl'] == 0.7
+    p = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt').training_parameters
+    assert 'use_typewise_cutoff_zbl' not in p
+
+
+def test_training_parameters_flexible_zbl_warns():
+    """A flexible ZBL potential cannot be expressed in nep.in, which is reported."""
+    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    m.zbl = (0.0, 0.0)
+    with pytest.warns(UserWarning, match='flexible ZBL'):
+        m.training_parameters
+
+
+def test_training_parameters_inconsistent_zbl_cutoffs_warn():
+    """nep.in ties the inner ZBL cutoff to half the outer one, so a model that
+    does not follow that relation cannot be reproduced exactly."""
+    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    m.zbl = (1.5, 2.0)
+    with pytest.warns(UserWarning, match='not expressible in nep.in'):
+        p = m.training_parameters
+    assert p['zbl'] == 2.0
+
+
+_ALWAYS_WRITTEN_KEYWORDS = {'version', 'model_type', 'type', 'cutoff', 'n_max', 'basis_size',
+                            'l_max', 'neuron'}
+
+
+@pytest.mark.parametrize('filename, optional', [
+    ('tests/nep_models/nep4_PbTe.txt', set()),
+    ('tests/nep_models/qnep_BTO.txt', {'charge_mode'}),
+    ('tests/nep_models/nep3_v3.8_CH_zbl.txt', {'zbl'}),
+    ('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt', {'zbl', 'use_typewise_cutoff_zbl'}),
+])
+def test_training_parameters_covers_every_checked_keyword(filename, optional):
+    """training_parameters covers every nep.in keyword that the nep executable compares
+    against the nep.txt header, so a file written from it cannot be flagged as inconsistent.
+
+    The reference is Parameters::compare_with_nep_txt in src/main_nep/parameters.cu of GPUMD.
+    The cases below cover the keywords that are always written together with each of the
+    optional ones, and nothing beyond them, so a keyword that stops being written or that
+    starts being written for the wrong kind of model is caught here.
+    """
+    p = read_model(filename).training_parameters
+    assert set(p) == _ALWAYS_WRITTEN_KEYWORDS | optional
+
+
+# ---------------------------------------------------------------------------
+# write_nepfile() tests
+# ---------------------------------------------------------------------------
+
+
+def test_write_nepfile_model_parameters_only(tmp_path):
+    """Without any training parameters the file holds exactly the model keywords."""
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    m.write_nepfile(str(tmp_path / 'nep.in'))
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert set(written) == set(m.training_parameters)
+    assert written['neuron'] == m.n_neuron
+    assert written['type'] == [len(m.types)] + list(m.types)
+
+
+def test_write_nepfile_keeps_training_parameters(tmp_path):
+    """Parameters that do not describe the model are passed through unchanged."""
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    parameters = {'generation': 50000, 'batch': 1000, 'lambda_e': 1.0, 'population': 60}
+    m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert written['generation'] == 50000
+    assert written['batch'] == 1000
+    assert written['lambda_e'] == 1.0
+    assert written['population'] == 60
+    assert written['neuron'] == m.n_neuron
+
+
+def test_write_nepfile_overrides_model_parameters(tmp_path):
+    """A model keyword taken from another nep.in is replaced by the value of the model."""
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    parameters = {'neuron': 100, 'cutoff': [6.0, 5.0], 'generation': 10}
+    with pytest.warns(UserWarning, match='overridden by the model'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert written['neuron'] == m.n_neuron != 100
+    assert written['cutoff'] == [m.radial_cutoff, m.angular_cutoff]
+    assert written['generation'] == 10
+
+
+def test_write_nepfile_warning_names_both_values(tmp_path):
+    """The warning states which keyword changed, from what, and to what."""
+    m = _load_nep4()
+    with pytest.warns(UserWarning) as record:
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'neuron': 100})
+    message = str(record[0].message)
+    assert 'neuron: 100 -> 30' in message
+
+
+def test_write_nepfile_drops_keyword_the_model_does_not_have(tmp_path):
+    """A keyword that does not apply to this model is removed rather than carried over.
+
+    This is the case that makes a hand-merged nep.in inconsistent most easily: the
+    supplied file describes a model with ZBL or with charges and this one has neither.
+    """
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    parameters = {'zbl': 2.0, 'charge_mode': [1], 'generation': 10}
+    with pytest.warns(UserWarning) as record:
+        m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+    message = str(record[0].message)
+    assert 'zbl: 2.0 -> dropped, this model has no zbl' in message
+    assert 'charge_mode: 1 -> dropped, this model has no charge_mode' in message
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert 'zbl' not in written
+    assert 'charge_mode' not in written
+
+
+def test_write_nepfile_no_warning_when_values_agree(tmp_path):
+    """Reusing the nep.in of the very same model is silent, including 6 vs 6.0."""
+    import warnings
+
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    parameters = dict(m.training_parameters)
+    parameters['cutoff'] = [6, 6]  # written as 6.0 by the model
+    parameters['generation'] = 10
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+
+
+def test_write_nepfile_mode_is_a_synonym_of_model_type(tmp_path):
+    """`mode` is what the nep executable calls `model_type`, so it is model-determined too."""
+    from calorine.nep import read_nepfile
+
+    m = read_model('tests/nep_models/nep4_dipole_water.txt')
+    with pytest.warns(UserWarning, match='mode: 0 -> 1'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'mode': 0})
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert 'mode' not in written
+    assert written['model_type'] == 1
+
+
+def test_write_nepfile_keeps_flip_charge(tmp_path):
+    """`charge_mode <mode> [flip_charge]` configures the model and the training run at once,
+    so the mode comes from the model while flip_charge is kept."""
+    from calorine.nep import read_nepfile
+
+    m = read_model('tests/nep_models/qnep_BTO.txt')  # charge_mode 1
+    with pytest.warns(UserWarning, match='charge_mode: 2 -> 1'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'charge_mode': [2, 1]})
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert written['charge_mode'] == [1, 1]
+
+
+def test_write_nepfile_bare_use_typewise_cutoff_zbl_agrees_with_default(tmp_path):
+    """The bare keyword requests the default factor of 0.7 and therefore does not conflict
+    with a model that carries exactly that factor."""
+    import warnings
+
+    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'use_typewise_cutoff_zbl': ''})
+
+
+def test_write_nepfile_type_precedes_cutoff(tmp_path):
+    """The nep executable rejects a cutoff line that precedes the type line, so the order
+    has to hold even when the supplied parameters list cutoff first."""
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    parameters = {'cutoff': [6.0, 5.0], 'type': [3, 'O', 'Ti', 'Ba'], 'generation': 10}
+    with pytest.warns(UserWarning, match='overridden by the model'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+    keywords = [line.split()[0] for line in
+                (tmp_path / 'nep.in').read_text().splitlines() if line.split()]
+    assert keywords.index('type') < keywords.index('cutoff')
+
+
+def test_write_nepfile_after_augment_is_consistent_with_nep_txt(tmp_path):
+    """The nep.in and nep.txt written for an augmented model agree with each other, which
+    is what the consistency check of the nep executable verifies."""
+    from calorine.nep import read_nepfile
+
+    m = _load_nep4()
+    augmented = m.augment(n_neuron=40, l_max_5b=1)
+    augmented.write(str(tmp_path / 'nep.txt'))
+    augmented.write_nepfile(str(tmp_path / 'nep.in'))
+
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    from_nep_txt = read_model(str(tmp_path / 'nep.txt')).training_parameters
+    for key, value in from_nep_txt.items():
+        assert _same_nepfile_value(written[key], value), key
+    assert written['neuron'] == 40
+    assert written['l_max'][2] == 1
+
+
+def test_write_nepfile_roundtrips_through_read_nepfile(tmp_path):
+    """Reading back what was written reproduces the model keywords for every shipped model."""
+    from calorine.nep import read_nepfile
+
+    checked = 0
+    for filename in sorted(Path('tests/nep_models').glob('*.txt')):
+        try:
+            model = read_model(str(filename))
+        except ValueError:
+            # nep3_v3.8_BaZrO3_polarizability.txt carries a header that read_model rejects
+            # on purpose, so there is no model to write a nep.in for
+            continue
+        checked += 1
+        model.write_nepfile(str(tmp_path / 'nep.in'))
+        written = read_nepfile(str(tmp_path / 'nep.in'))
+        for key, value in model.training_parameters.items():
+            assert _same_nepfile_value(written[key], value), f'{filename.name}: {key}'
+    assert checked > 10
 
 
 # ---------------------------------------------------------------------------

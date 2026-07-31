@@ -113,6 +113,29 @@ def write_structures(outfile: str, structures: list[Atoms]) -> None:
             _write_structure_in_nep_format(structure, f)
 
 
+def _write_nepfile_to_path(parameters: dict[str, Any], filename: str) -> None:
+    """Writes a `nep.in` configuration to the given file name.
+
+    Keys are written in the order in which they appear in :attr:`parameters`, which matters
+    because the `nep` executable rejects a ``cutoff`` line that precedes the ``type`` line.
+
+    Parameters
+    ----------
+    parameters
+        input parameters; see `here <https://gpumd.org/nep/input_parameters/index.html>`__
+    filename
+        name of the file to write
+    """
+    with open(filename, 'w') as f:
+        for key, val in parameters.items():
+            f.write(f'{key}  ')
+            if isinstance(val, Iterable) and not isinstance(val, str):
+                f.write(' '.join([f'{v}' for v in val]))
+            else:
+                f.write(f'{val}')
+            f.write('\n')
+
+
 def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
     """Writes parameters file for NEP construction.
 
@@ -123,14 +146,7 @@ def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
     dirname
         directory in which to place input file and links
     """
-    with open(join_path(dirname, 'nep.in'), 'w') as f:
-        for key, val in parameters.items():
-            f.write(f'{key}  ')
-            if isinstance(val, Iterable) and not isinstance(val, str):
-                f.write(' '.join([f'{v}' for v in val]))
-            else:
-                f.write(f'{val}')
-            f.write('\n')
+    _write_nepfile_to_path(parameters, join_path(dirname, 'nep.in'))
 
 
 def read_nepfile(filename: str) -> dict[str, Any]:
@@ -144,7 +160,8 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
                 'mode', 'model_type']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
-                  'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl']
+                  'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl',
+                  'use_typewise_cutoff_zbl']
     settings = {}
     with open(filename) as f:
         for line in f.readlines():
@@ -155,6 +172,9 @@ def read_nepfile(filename: str) -> dict[str, Any]:
                 continue
             settings[flds[0]] = ' '.join(flds[1:])
     for key, val in settings.items():
+        if val == '':
+            # a keyword that carries no value, such as a bare use_typewise_cutoff_zbl
+            continue
         if key in int_vals:
             settings[key] = int(val)
         elif key in float_vals:
