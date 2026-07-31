@@ -267,6 +267,19 @@ def _adaptive_sigma(mu_arr, sigma_factor: float, sigma_floor: float) -> np.ndarr
     return np.maximum(sigma_floor, sigma_factor * np.abs(mu_arr))
 
 
+def _format_header_float(value: float) -> str:
+    """Format *value* the way GPUMD writes the float-valued header fields of ``nep.txt``, which
+    it does with ``%g`` (see ``write_nep_txt`` in ``src/main_nep/fitness.cu``). A cutoff of 6 is
+    therefore written as ``6`` rather than ``6.0``.
+
+    ``%g`` keeps six significant digits, so it is used only where it reproduces the value exactly.
+    Anything carrying more digits than GPUMD would have written is emitted in full rather than
+    truncated, which matters for a file that came from somewhere else.
+    """
+    text = f'{float(value):g}'
+    return text if float(text) == float(value) else repr(float(value))
+
+
 _RESTART_COMPONENTS = ('network_weights', 'descriptor', 'charge_head')
 
 
@@ -1323,14 +1336,16 @@ class Model:
                 zbl_tokens = list(self.zbl)
                 if self.zbl_typewise_cutoff_factor is not None:
                     zbl_tokens.append(self.zbl_typewise_cutoff_factor)
-                f.write(f'zbl {" ".join(map(str, zbl_tokens))}\n')
+                f.write(f'zbl {" ".join(map(_format_header_float, zbl_tokens))}\n')
             f.write('cutoff')
             if isinstance(self.radial_cutoff, float) and isinstance(self.angular_cutoff, float):
-                f.write(f' {self.radial_cutoff} {self.angular_cutoff}')
+                f.write(f' {_format_header_float(self.radial_cutoff)}'
+                        f' {_format_header_float(self.angular_cutoff)}')
             else:
                 # Typewise cutoffs: one set of cutoffs per type
                 for i in range(len(self.types)):
-                    f.write(f' {self.radial_cutoff[i]} {self.angular_cutoff[i]}')
+                    f.write(f' {_format_header_float(self.radial_cutoff[i])}'
+                            f' {_format_header_float(self.angular_cutoff[i])}')
             f.write(f' {self.max_neighbors_radial} {self.max_neighbors_angular}')
             f.write('\n')
             f.write(f'n_max {self.n_max_radial} {self.n_max_angular}\n')
