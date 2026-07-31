@@ -1197,6 +1197,57 @@ def test_augment_add_charge_head():
     assert aug.n_ann_parameters == expected_ann
 
 
+def test_augment_charge_head_custom_sqrt_epsilon_infinity():
+    """The starting point is settable, and reaches the model and the restart mean alike."""
+    aug = _load_nep4().augment(charge_head=True, sqrt_epsilon_infinity=3.2)
+    assert aug.sqrt_epsilon_infinity == 3.2
+    assert aug.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == 3.2
+    # the sigma stays unset, so set_restart_sigma() remains the only method that assigns it
+    assert np.isnan(aug.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'])
+
+
+@pytest.mark.parametrize('bad_value', [0.0, -1.0])
+def test_augment_charge_head_rejects_non_positive_sqrt_epsilon_infinity(bad_value):
+    """epsilon_infinity is the square of this parameter, a dielectric constant, so a
+    non-positive starting point is refused rather than written out."""
+    with pytest.raises(ValueError, match='sqrt_epsilon_infinity must be positive'):
+        _load_nep4().augment(charge_head=True, sqrt_epsilon_infinity=bad_value)
+
+
+def test_augment_charge_head_round_trip_preserves_sqrt_epsilon_infinity(tmp_path):
+    """A non-default starting point has to survive nep.txt and nep.restart."""
+    aug = _load_nep4().augment(charge_head=True, sqrt_epsilon_infinity=2.5).set_restart_sigma()
+    nep_out, restart_out = str(tmp_path / 'aug.txt'), str(tmp_path / 'aug.restart')
+    aug.write(nep_out)
+    aug.write_restart(restart_out)
+
+    reread = read_model(nep_out, restart_file=restart_out)
+    assert reread.sqrt_epsilon_infinity == pytest.approx(2.5)
+    assert reread.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize('strategy,kwargs', [
+    ('constant', dict(value=0.0)),
+    ('uniform', dict(low=-1, high=1, seed=4)),
+    ('normal', dict(mean=0.0, std=1.0, seed=0)),
+])
+def test_initialize_parameters_never_touches_sqrt_epsilon_infinity(strategy, kwargs):
+    """No strategy, target, or component may reach sqrt_epsilon_infinity. A drawn value can be
+    negative or close to zero, and epsilon_infinity is its square, a dielectric constant.
+    seed=4 of the uniform case draws -6.15e-4 for the parameter it used to land on.
+    """
+    promoted = _load_nep4().augment(charge_head=True)
+    for target in ('unset', 'set', 'all'):
+        for component in (None, 'charge_head'):
+            initialized = promoted.initialize_parameters(
+                strategy=strategy, target=target, component=component, **kwargs
+            )
+            assert initialized.sqrt_epsilon_infinity == 1.0, (
+                f'target={target}, component={component} overwrote sqrt_epsilon_infinity'
+            )
+            assert initialized.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == 1.0
+
+
 def test_augment_combined_neurons_and_descriptors():
     """Expanding neurons and descriptor simultaneously is consistent (w0 grows in both dims)."""
     m = _load_nep4()
@@ -3083,15 +3134,15 @@ def test_initialize_parameters_species_filter():
 
 
 def test_initialize_parameters_charge_head():
-    """Promoting to qNEP creates w1_charge and the sqrt_epsilon_infinity scalar; both are
-    initialized, in the model and in the restart mean alike."""
+    """component='charge_head' initializes w1_charge, in the model and in the restart mean
+    alike, and leaves sqrt_epsilon_infinity at the value augment() gave it."""
     promoted = _load_nep4().augment(charge_head=True)
     assert promoted.sqrt_epsilon_infinity == 1.0
     assert not promoted.ann_parameters['Pb']['w1_charge'].any()
 
     initialized = promoted.initialize_parameters(strategy='constant', value=0.25)
-    assert initialized.sqrt_epsilon_infinity == 0.25
-    assert initialized.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == 0.25
+    assert initialized.sqrt_epsilon_infinity == 1.0
+    assert initialized.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] == 1.0
     assert np.isnan(initialized.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'])
     for species in initialized.types:
         assert np.all(initialized.ann_parameters[species]['w1_charge'] == 0.25)

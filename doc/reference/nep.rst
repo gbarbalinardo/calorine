@@ -99,6 +99,15 @@ The main use is to give the parameters created by ``augment`` a starting point o
 ``initialize_parameters`` has to come before the ``set_restart_sigma`` call that fills the unset sigma values, since an unset sigma is what marks a parameter as new.
 Initializing the values first also makes the default sigma strategy meaningful for those parameters, because ``scale_mu`` computes ``sigma = max(floor, factor * |mu|)``, which is just the floor as long as ``mu`` is zero.
 
+``sqrt_epsilon_infinity`` is the one parameter that is explicitly excluded from any strategy.
+Every other parameter may take any value, but ``sqrt_epsilon_infinity`` is the square root of the effective high-frequency dielectric constant, so a random value drawn from ``U(-1, 1)`` is usually not a good starting point.
+It is also the one parameter that ``augment`` does not start from zero.
+Choose its starting value through the ``sqrt_epsilon_infinity`` argument of ``augment`` instead, which defaults to 1 and rejects non-positive values:
+
+.. code-block:: python
+
+   model.augment(charge_head=True, sqrt_epsilon_infinity=1.0)
+
 How many parameters each step affects can be read off the model.
 :attr:`n_frozen_parameters <calorine.nep.model.Model.n_frozen_parameters>` counts the parameters with a sigma of zero and :attr:`n_unset_parameters <calorine.nep.model.Model.n_unset_parameters>` those with an unset sigma.
 Both are ``None`` when ``restart_parameters`` is not loaded, and both are included in the printed representation of the model.

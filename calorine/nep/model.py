@@ -1628,13 +1628,19 @@ class Model:
         not modified. Every sigma value is left exactly as it was, so
         :meth:`set_restart_sigma` remains the only method that assigns sigma.
 
-        Both the parameter values of the model (:attr:`ann_parameters`, the descriptor
-        weights, and :attr:`sqrt_epsilon_infinity`, i.e. what goes into ``nep.txt``) and the
-        corresponding ``mu`` entries of :attr:`restart_parameters` (the SNES mean, i.e. what
-        goes into ``nep.restart``) are written, exactly as :meth:`add_species` does for the
-        sub-network it creates. Only the selected positions are touched, since for a trained
-        model the two are not the same thing: ``nep.txt`` holds the best parameters found so
-        far while the restart holds the mean of the search distribution.
+        Both the parameter values of the model (:attr:`ann_parameters` and the descriptor
+        weights, i.e. what goes into ``nep.txt``) and the corresponding ``mu`` entries of
+        :attr:`restart_parameters` (the SNES mean, i.e. what goes into ``nep.restart``) are
+        written. Only the selected positions are touched, since for a trained model the two
+        are not the same thing: ``nep.txt`` holds the best parameters found so far while
+        the restart holds the mean of the search distribution.
+
+        :attr:`sqrt_epsilon_infinity` is the one parameter no strategy reaches, whatever
+        *target*/*species*/*component* select. Every other parameter may take any value, but
+        ``epsilon_infinity`` is the square of this one, the high-frequency dielectric
+        constant, so a drawn value that is negative or close to zero is not a starting point.
+        Set it through the ``sqrt_epsilon_infinity`` argument of :meth:`augment` instead,
+        which defaults to 1.
 
         The main use is to give the parameters created by :meth:`augment` a starting point
         other than zero::
@@ -1670,19 +1676,19 @@ class Model:
             Parameters of the normal distribution for ``strategy='normal'``.
         species
             Restrict the update to one or more species (and descriptor pairs involving them).
-            ``None`` (default) applies to all species; global parameters (the shared bias,
-            ``sqrt_epsilon_infinity``) are only included when ``species`` is ``None``.
+            ``None`` (default) applies to all species; the global shared bias is only
+            included when ``species`` is ``None``.
         component
             Restrict the update to one or more of ``'network_weights'``, ``'descriptor'``,
-            ``'charge_head'``. ``None`` (default) applies to all of them.
+            ``'charge_head'``. ``None`` (default) applies to all of them. ``'charge_head'``
+            reaches ``w1_charge`` only, ``sqrt_epsilon_infinity`` being excluded as described
+            above.
         target
             Which parameters to initialize, selected by the state of the corresponding
             *sigma*: ``'unset'`` (default) only the parameters whose sigma is unset (``NaN``),
             i.e. those newly created by :meth:`augment` or :meth:`add_species`; ``'set'`` only
             those that are already part of the search; ``'all'`` every selected parameter.
-            A value of zero is not used as the marker, since it is neither sufficient
-            (``augment(charge_head=True)`` creates ``sqrt_epsilon_infinity = 1.0``) nor
-            necessary (a trained parameter may be zero).
+            A value of zero is not used as the marker, since a trained parameter may be zero.
         seed
             Seed for the random number generator. Pass an integer for reproducibility.
 
@@ -1735,6 +1741,13 @@ class Model:
         kw = dict(value=value, low=low, high=high, mean=mean, std=std)
 
         for container, key, owner, name in _model_parameter_leaves(new, component, species):
+            if name == 'sqrt_epsilon_infinity':
+                # Deliberately left out of every strategy. The other parameters may take any
+                # value, but epsilon_infinity is the square of this one, the high-frequency
+                # dielectric constant, so a drawn value that is negative or close to zero is
+                # not a starting point. augment(charge_head=True) sets it, via its
+                # sqrt_epsilon_infinity argument, and that value is what training starts from.
+                continue
             restart_leaf = _restart_leaf_for(new.restart_parameters, owner, name, key)
             if restart_leaf is None:
                 continue
@@ -1904,13 +1917,17 @@ class Model:
                 has_q_233: bool = None,
                 has_q_134: bool = None,
                 charge_head: bool = False,
-                charge_mode: int = 1) -> 'Model':
+                charge_mode: int = 1,
+                sqrt_epsilon_infinity: float = 1.0) -> 'Model':
         """Augment the model by adding neurons, descriptor terms, or a charge output head.
 
         Returns a new :class:`Model` with the requested structural changes applied.
         The source model is not modified. Existing parameter values (``mu`` and
         ``sigma``) are preserved exactly; new parameters are initialized to
         ``mu = 0``, with the corresponding restart sigma left unset (``NaN``).
+        ``sqrt_epsilon_infinity`` is the one exception: ``epsilon_infinity`` is its square,
+        a dielectric constant, so zero is not a value it can take. It starts at the value of
+        the ``sqrt_epsilon_infinity`` argument (1 by default) instead.
         Call :meth:`set_restart_sigma` afterwards to initialize the new sigma
         entries (e.g. ``model.augment(n_neuron=40).set_restart_sigma()`` fills
         only the new entries by default). To give the new parameters a starting
@@ -1942,6 +1959,14 @@ class Model:
             1 corresponds to a qNEP model, including both real- and reciprocal-space
             contributions. 2 corresponds to a qNEP model, including the reciprocal-space
             contribution only. Only meaningful when ``charge_head=True``.
+        sqrt_epsilon_infinity
+            Starting value for the new ``sqrt_epsilon_infinity`` parameter, used only when
+            ``charge_head=True``. Must be positive: ``epsilon_infinity`` is its square, the
+            high-frequency dielectric constant. The default of 1 corresponds to no dielectric
+            screening, which is the neutral starting point for training. This is the one
+            parameter ``augment`` does not leave at zero, and :meth:`initialize_parameters`
+            skips it for the same reason, so the value given here is the one that reaches
+            training.
 
         Returns
         -------
@@ -1954,7 +1979,8 @@ class Model:
             If ``restart_parameters`` is not loaded, if ``n_neuron`` or an ``l_max_*``
             target is smaller than the current value, if a ``has_q_*`` flag attempts to
             disable an already-enabled term, or if ``charge_head=True`` on a model that
-            is not of type ``potential``.
+            is not of type ``potential`` or comes with a non-positive
+            ``sqrt_epsilon_infinity``.
         """
         # Structural checks (independent of restart)
         if self.version not in (3, 4):
@@ -1998,6 +2024,12 @@ class Model:
             )
         if charge_head and charge_mode not in (1, 2):
             raise ValueError(f'charge_mode must be 1 or 2; got {charge_mode}.')
+        if charge_head and not float(sqrt_epsilon_infinity) > 0:
+            raise ValueError(
+                'sqrt_epsilon_infinity must be positive; got '
+                f'{sqrt_epsilon_infinity}. epsilon_infinity is its square, the '
+                'high-frequency dielectric constant.'
+            )
         if self.restart_parameters is None:
             raise ValueError(
                 'restart_parameters must be loaded before calling augment(). '
@@ -2107,7 +2139,7 @@ class Model:
         if charge_head:
             new.model_type = 'potential_with_charges'
             new.charge_mode = charge_mode
-            new.sqrt_epsilon_infinity = 1.0
+            new.sqrt_epsilon_infinity = float(sqrt_epsilon_infinity)
             for s in keys:
                 cur_w1 = new.ann_parameters[s]['w1']  # (1, new_n_neuron)
                 new.ann_parameters[s]['w1'] = cur_w1[0, :]  # flatten to 1D
@@ -2123,7 +2155,9 @@ class Model:
                     new_n_neuron, np.nan
                 )
 
-            new.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] = 1.0
+            new.restart_parameters['ann_mu']['sqrt_epsilon_infinity'] = float(
+                sqrt_epsilon_infinity
+            )
             new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'] = float('nan')
 
         # Step 4: Update header metadata
