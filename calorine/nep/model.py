@@ -156,18 +156,64 @@ def _sort_descriptor_parameters(parameters: list[float],
     return radial_descriptor_weights, angular_descriptor_weights
 
 
+def _number_of_output_biases(version: int,
+                             n_types: int,
+                             is_model_with_charges: bool) -> int:
+    """Returns the number of output-layer bias values in a single network pass.
+
+    This is the trailing block of a network pass in ``nep.txt`` and ``nep.restart``,
+    counted per pass rather than per file. A polarizability model runs two passes and
+    therefore carries twice this many bias values in total, while every other model
+    type carries exactly this many.
+
+    Parameters
+    ----------
+    version
+        NEP version (3, 4, or 5).
+    n_types
+        Number of atomic species in the model.
+    is_model_with_charges
+        Whether the model has a charge output head, i.e. whether its type is
+        ``potential_with_charges``.
+
+    Returns
+    -------
+    int
+        Number of bias values per network pass: 2 for a model with charges, since
+        ``sqrt_epsilon_infinity`` precedes the global bias, ``1 + n_types`` for NEP5,
+        which adds one bias per species to the global one, and 1 otherwise.
+
+    Example
+    -------
+    >>> from calorine.nep.model import _number_of_output_biases
+    >>> _number_of_output_biases(4, 2, False)
+    1
+    >>> _number_of_output_biases(5, 2, False)
+    3
+    """
+    if is_model_with_charges:
+        return 2
+    if version == 5:
+        return 1 + n_types
+    return 1
+
+
 def _sort_ann_parameters(parameters: list[float],
                          ann_groupings: list[str],
                          n_neuron: int,
                          n_networks: int,
-                         n_bias: int,
+                         version: int,
                          n_descriptor: int,
                          is_polarizability_model: bool,
                          is_model_with_charges: bool
                          ) -> NetworkWeights:
     """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
-    Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
+    Intended to be used by the :func:`read_model <calorine.nep.read_model>` function
+    and by :meth:`Model.read_restart <calorine.nep.Model.read_restart>`.
     """
+    # ann_groupings holds one entry per species for NEP4 and NEP5, and a single shared
+    # entry for NEP3, which has no per-species biases for its length to bear on
+    n_bias = _number_of_output_biases(version, len(ann_groupings), is_model_with_charges)
     n_ann_input_weights = (n_descriptor + 1) * n_neuron  # weights + bias
     n_ann_output_weights = 2*n_neuron if is_model_with_charges else n_neuron  # only weights
     n_ann_parameters = (
@@ -232,10 +278,11 @@ def _sort_ann_parameters(parameters: list[float],
                 pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
             # Jump to bias
             n1 += n_network_params
-            if n_bias > 1 and not is_model_with_charges:
-                # For NEP5 models we additionally have one bias term per species.
-                # Currently NEP5 only exists for potential models, but we'll
-                # keep it here in case it gets added down the line.
+            if version == 5 and not is_model_with_charges:
+                # NEP5 models additionally have one bias term per species, which is
+                # what _number_of_output_biases accounts for. Currently NEP5 only
+                # exists for potential models, but we'll keep it here in case it gets
+                # added down the line.
                 bias_label = 'b1' if count == 0 else 'b1_polar'
                 pars[s][bias_label] = parameters[n1]
                 n1 += 1
@@ -652,10 +699,12 @@ def _recalculate_parameter_counts(new) -> None:
     n_desc = new.n_descriptor_radial + new.n_descriptor_angular
     is_charged = new.model_type == 'potential_with_charges'
     n_networks = n_types if new.version in (4, 5) else 1
-    n_bias = 2 if is_charged else (1 + n_types if new.version == 5 else 1)
+    n_output_biases = _number_of_output_biases(new.version, n_types, is_charged)
     n_ann_input_weights = (n_desc + 1) * new.n_neuron
     n_ann_output_weights = 2 * new.n_neuron if is_charged else new.n_neuron
-    new.n_ann_parameters = (n_ann_input_weights + n_ann_output_weights) * n_networks + n_bias
+    new.n_ann_parameters = (
+        n_ann_input_weights + n_ann_output_weights
+    ) * n_networks + n_output_biases
     new.n_descriptor_parameters = n_types ** 2 * (
         (new.n_max_radial + 1) * (new.n_basis_radial + 1)
         + (new.n_max_angular + 1) * (new.n_basis_angular + 1)
@@ -1446,14 +1495,6 @@ class Model:
             raise ValueError(f'Cannot load nep.restart for NEP model version {self.version}')
 
         ann_groups = [s for s in self.ann_parameters.keys() if not s.startswith('b1')]
-        n_bias = len([s for s in self.ann_parameters.keys() if s.startswith('b1')])
-        if self.sqrt_epsilon_infinity is not None:
-            n_bias += 1  # charge models have sqrt_epsilon_infinity before b1
-        if self.version == 5:
-            # NEP5 carries one bias per species in addition to the global one.  Those live
-            # inside the per-species dicts rather than at the top level of ann_parameters,
-            # so the count above does not see them.
-            n_bias += len(self.types)
         n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
         restart = {}
 
@@ -1462,7 +1503,7 @@ class Model:
                                        ann_groups,
                                        self.n_neuron,
                                        n_networks,
-                                       n_bias,
+                                       self.version,
                                        n_descriptor,
                                        is_polarizability_model,
                                        is_charged_model)
@@ -2416,29 +2457,15 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data['n_neuron'] = data['ANN'][0]
     del data['ANN']
     n_types = len(data['types'])
-    if data['version'] == 3:
-        n = 1
-        n_bias = 1
-    elif data['version'] == 4 and is_charged_model:
-        # one hidden layer per atomic species, but two output nodes
-        n = n_types
-        n_bias = 2
-    elif data['version'] == 4:
-        # one hidden layer per atomic species
-        n = n_types
-        n_bias = 1
-    else:  # NEP5
-        # like nep4, but additionally has an
-        # individual bias term in the output
-        # layer for each species.
-        n = n_types
-        n_bias = 1 + n_types  # one global bias + one per species
+    # NEP4 and NEP5 have one hidden layer per atomic species, NEP3 a single shared one
+    n = n_types if data['version'] in (4, 5) else 1
+    n_output_biases = _number_of_output_biases(data['version'], n_types, is_charged_model)
 
     n_ann_input_weights = (n_descriptor + 1) * data['n_neuron']  # weights + bias
     n_ann_output_weights = 2*data['n_neuron'] if is_charged_model else data['n_neuron']  # weights
     n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
-    ) * n + n_bias
+    ) * n + n_output_biases
 
     n_descriptor_weights = n_types**2 * (
         (data['n_max_radial'] + 1) * (data['n_basis_radial'] + 1)
@@ -2484,7 +2511,7 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                                                  ann_groups,
                                                  data['n_neuron'],
                                                  n,
-                                                 n_bias,
+                                                 data['version'],
                                                  n_descriptor,
                                                  is_polarizability_model,
                                                  is_charged_model)
