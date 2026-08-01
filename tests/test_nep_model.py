@@ -2824,6 +2824,37 @@ def test_set_restart_sigma_missing_required_kwargs_raise():
         m.set_restart_sigma(strategy='normal')
 
 
+@pytest.mark.parametrize('low', [-1.0, 0.0])
+def test_set_restart_sigma_uniform_rejects_non_positive_low(low):
+    """A sigma is a standard deviation, so the lower bound must be positive."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='positive low'):
+        m.set_restart_sigma(strategy='uniform', low=low, high=1.0)
+
+
+@pytest.mark.parametrize('low,high', [(1.0, -1.0), (0.3, 0.2), (0.2, 0.2)])
+def test_set_restart_sigma_uniform_rejects_low_not_below_high(low, high):
+    """low > 0 alone does not bound the draw: numpy samples between the two bounds whatever
+    their order, so low=1, high=-1 would otherwise yield negative sigma values."""
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='low < high'):
+        m.set_restart_sigma(strategy='uniform', low=low, high=high)
+
+
+def test_initialize_parameters_uniform_still_accepts_negative_bounds():
+    """The bounds check belongs to set_restart_sigma alone. initialize_parameters draws
+    parameter values, which take either sign."""
+    m = _load_nep4()
+    grown = m.augment(n_neuron=m.n_neuron + 2)
+    initialized = grown.initialize_parameters(
+        strategy='uniform', low=-1.0, high=1.0, target='all', seed=0
+    )
+    values = np.concatenate(
+        [np.asarray(initialized.ann_parameters[s]['w0']).ravel() for s in m.types]
+    )
+    assert np.any(values < 0.0), 'expected negative parameter values to remain reachable'
+
+
 def test_write_restart_raises_on_unset_sigma():
     """write_restart() refuses to serialize a model with any unset (NaN) sigma."""
     m = _load_nep4()

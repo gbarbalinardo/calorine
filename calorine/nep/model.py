@@ -2041,7 +2041,10 @@ class Model:
         floor
             Minimum sigma for ``strategy='scale_mu'``.
         low, high
-            Bounds for ``strategy='uniform'``.
+            Bounds for ``strategy='uniform'``. Since a sigma is a standard
+            deviation, ``low`` must be positive and smaller than ``high``, which
+            keeps every drawn value positive. Use ``strategy='constant'`` for a
+            single value rather than ``low == high``.
         mean, std
             Parameters of the normal distribution for ``strategy='normal'``.
         species
@@ -2072,9 +2075,10 @@ class Model:
         ------
         ValueError
             If ``strategy``/``target``/``component`` is not recognized, if a
-            strategy-specific required argument is missing, or if
-            ``strategy='scale_sigma'`` is applied to a still-unset (``NaN``)
-            sigma value.
+            strategy-specific required argument is missing, if
+            ``strategy='uniform'`` is given bounds that would admit a
+            non-positive sigma, or if ``strategy='scale_sigma'`` is applied to a
+            still-unset (``NaN``) sigma value.
         """
         valid_strategies = {'constant', 'scale_mu', 'scale_sigma', 'uniform', 'normal'}
         if strategy not in valid_strategies:
@@ -2091,6 +2095,20 @@ class Model:
             raise ValueError("strategy='scale_sigma' requires factor.")
         if strategy == 'uniform' and (low is None or high is None):
             raise ValueError("strategy='uniform' requires low and high.")
+        # A sigma is a standard deviation, so the whole interval has to be positive. Both
+        # checks are needed: numpy samples between the two bounds whatever their order, so a
+        # positive low on its own does not bound the draw from below.
+        if strategy == 'uniform' and low <= 0:
+            raise ValueError(
+                "strategy='uniform' requires a positive low, since sigma is a standard "
+                f'deviation; got low={low!r}.'
+            )
+        if strategy == 'uniform' and low >= high:
+            raise ValueError(
+                "strategy='uniform' requires low < high, so that every drawn sigma stays "
+                f"positive; got low={low!r} and high={high!r}. Use strategy='constant' for a "
+                'single value.'
+            )
         if strategy == 'normal' and (mean is None or std is None):
             raise ValueError("strategy='normal' requires mean and std.")
 
