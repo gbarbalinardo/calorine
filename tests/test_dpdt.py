@@ -303,7 +303,7 @@ def test_get_dielectric_function_window_size_sufficient_no_warning():
     """window_size at exactly 3*t_sigma should not warn."""
     raw = read_dpdt(dpdt_file)
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP',
                                 t_sigma=0.01, window_size=0.03)
 

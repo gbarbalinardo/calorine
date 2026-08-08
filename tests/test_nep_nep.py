@@ -16,6 +16,8 @@ from calorine.nep.nep import (
     get_potential_forces_and_virials,
 )
 
+from warning_utils import get_warning_messages
+
 
 @pytest.fixture
 def PbTe():
@@ -112,10 +114,9 @@ def test_get_descriptors_no_cell(PbTe_no_cell, nep3_PbTe):
     """Should get descriptors for atoms without a specified cell, and raise a warning."""
     with pytest.warns(UserWarning) as record:
         descriptors = get_descriptors(PbTe_no_cell, model_filename=nep3_PbTe)
-    assert len(record) == 1
-    assert (
-        record[0].message.args[0] == 'Using default unit cell (cubic with side 100 Å).'
-    )
+    assert get_warning_messages(record) == [
+        'Using default unit cell (cubic with side 100 Å).'
+    ]
     assert descriptors.shape == (2, 30)
 
 
@@ -533,7 +534,7 @@ def test_get_dipole_gradient_nep_too_small_displacement(nep4_dipole):
             method='forward difference',
         )
     assert (
-        record[0].message.args[0]
+        get_warning_messages(record)[0]
         == 'Dipole gradients with nep are unstable for displacements < 0.01 Å.'
     )
     assert gradient_nep.shape == (N, 3, 3)

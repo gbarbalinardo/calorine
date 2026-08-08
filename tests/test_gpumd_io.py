@@ -20,6 +20,8 @@ from calorine.gpumd import (
     write_xyz,
 )
 
+from warning_utils import get_warning_messages
+
 
 # --- read_kappa ---
 def test_read_kappa():
@@ -465,9 +467,9 @@ def test_write_read_xyz_has_masses(tmpdir):
     structure.new_array('mass', masses)
     with pytest.warns(UserWarning) as record:
         write_xyz(f, structure)
-    assert len(record) == 1
-    message = record[0].message.args[0]
-    assert 'Structure already has array "mass"; will use existing values.' == message
+    assert get_warning_messages(record) == [
+        'Structure already has array "mass"; will use existing values.'
+    ]
     structure_read = read_xyz(f)
     read_masses = structure_read.get_array('mass')
     assert np.allclose(read_masses, masses)
@@ -798,8 +800,7 @@ def test_read_thermodynamic_data_run_in_warnings(tmpdir, keywords, message):
     # Read
     with pytest.warns(UserWarning) as record:
         read_thermodynamic_data(str(tmpdir))
-    assert len(record) == 1
-    assert message == record[0].message.args[0]
+    assert get_warning_messages(record) == [message]
 
 
 def test_read_thermodynamic_data_no_run_in(tmpdir):
@@ -855,5 +856,6 @@ def test_read_thermodynamic_data_no_dump_thermo_keyword(tmpdir, keywords, messag
     with pytest.warns(UserWarning) as record:
         df = read_thermodynamic_data(str(tmpdir))
     assert len(df) == 0
-    assert len(record) == 2  # np.loadtxt also raises a warning when a .txt is empty
-    assert message == record[1].message.args[0]
+    messages = get_warning_messages(record)
+    assert len(messages) == 2  # np.loadtxt also raises a warning when a .txt is empty
+    assert message == messages[1]

@@ -1,7 +1,12 @@
+import importlib
+import sys
+from unittest import mock
+
 import pytest
 from ase import Atoms
 
 from calorine.nep import get_descriptors
+import calorine.tools.entropy as entropy_module
 from calorine.tools.entropy import get_entropy, _get_entropy_numpy, _get_entropy_torch
 import numpy as np
 
@@ -78,3 +83,35 @@ def test_get_entropy_block_size_independence():
     entropies = np.array(entropies)
     # The entropies are almost numerically equivalent
     assert np.allclose(entropies, entropies[0], rtol=1e-5, atol=1e-10)
+
+
+def test_get_entropy_without_tqdm(PbTe_descriptors):
+    """tqdm is an optional dependency, so the calculation has to run without it.
+
+    The module is reloaded with tqdm made unimportable, which selects the fallback
+    defined in calorine.tools.entropy.
+    """
+    expected, expected_subvals = get_entropy(PbTe_descriptors, width=0.1)
+    with mock.patch.dict(sys.modules, {'tqdm': None, 'tqdm.auto': None}):
+        module = importlib.reload(entropy_module)
+        try:
+            entropy, subvals = module.get_entropy(PbTe_descriptors, width=0.1)
+        finally:
+            importlib.reload(entropy_module)
+    assert np.isclose(entropy, expected)
+    assert np.allclose(subvals, expected_subvals)
+
+
+@pytest.mark.parametrize('use_tqdm', [True, False])
+def test_get_entropy_use_tqdm_reaches_tqdm(PbTe_descriptors, monkeypatch, use_tqdm):
+    """The use_tqdm argument decides whether the progress bar is disabled."""
+    calls = []
+
+    def spy(iterable, **kwargs):
+        calls.append(kwargs)
+        return iterable
+
+    monkeypatch.setattr(entropy_module, 'tqdm', spy)
+    get_entropy(PbTe_descriptors, width=0.1, use_tqdm=use_tqdm)
+    assert len(calls) > 0
+    assert all(kwargs['disable'] == (not use_tqdm) for kwargs in calls)

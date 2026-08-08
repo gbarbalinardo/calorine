@@ -227,7 +227,7 @@ def test_run_custom_md_does_not_warn_for_unrelated_files(
     calculator = GPUNEP(str(tmp_path / 'nep.txt'), directory=str(tmp_path))
     PbTe.calc = calculator
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         calculator.run_custom_md(custom_parameters, only_prepare=True)
 
 

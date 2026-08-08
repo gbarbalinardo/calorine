@@ -14,6 +14,8 @@ from calorine.nep import (get_parity_data, read_loss, read_nepfile, read_structu
                           write_structures)
 from calorine.nep.tensor_conventions import nep_reduced6_to_ase_voigt6
 
+from warning_utils import get_warning_messages
+
 
 @pytest.fixture
 def PbTe():
@@ -1042,20 +1044,20 @@ def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
 
     with pytest.warns(UserWarning) as record:
         train, test = read_structures(tmpdir)
+    messages = get_warning_messages(record)
     if (ntrain, ntest) == (7, 0):
-        assert len(record) == 1
-        assert f'File {tmpdir}/test.xyz not found.' == record[0].message.args[0]
+        assert messages == [f'File {tmpdir}/test.xyz not found.']
         assert len(train) == 7
         assert len(test) == 0
     elif (ntrain, ntest) == (0, 4):
-        assert len(record) == 1
-        assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
+        assert messages == [f'File {tmpdir}/train.xyz not found.']
         assert len(train) == 0
         assert len(test) == 4
     else:
-        assert len(record) == 2
-        assert f'File {tmpdir}/train.xyz not found.' == record[0].message.args[0]
-        assert f'File {tmpdir}/test.xyz not found.' == record[1].message.args[0]
+        assert messages == [
+            f'File {tmpdir}/train.xyz not found.',
+            f'File {tmpdir}/test.xyz not found.',
+        ]
         assert len(train) == 0
         assert len(test) == 0
 

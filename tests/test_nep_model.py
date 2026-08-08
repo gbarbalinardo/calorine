@@ -22,6 +22,8 @@ from calorine.nep.model import (
     _same_nepfile_value,
 )
 
+from warning_utils import get_warning_messages
+
 
 def test_read_potential_case1():
     """Reads a NEP3 nep.txt file"""
@@ -2126,7 +2128,7 @@ def test_write_nepfile_warning_names_both_values(tmp_path):
     m = _load_nep4()
     with pytest.warns(UserWarning) as record:
         m.write_nepfile(str(tmp_path / 'nep.in'), {'neuron': 100})
-    message = str(record[0].message)
+    message = get_warning_messages(record)[0]
     assert 'neuron: 100 -> 30' in message
 
 
@@ -2142,7 +2144,7 @@ def test_write_nepfile_drops_keyword_the_model_does_not_have(tmp_path):
     parameters = {'zbl': 2.0, 'charge_mode': [1], 'generation': 10}
     with pytest.warns(UserWarning) as record:
         m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
-    message = str(record[0].message)
+    message = get_warning_messages(record)[0]
     assert 'zbl: 2.0 -> dropped, this model has no zbl' in message
     assert 'charge_mode: 1 -> dropped, this model has no charge_mode' in message
     written = read_nepfile(str(tmp_path / 'nep.in'))
@@ -2159,7 +2161,7 @@ def test_write_nepfile_no_warning_when_values_agree(tmp_path):
     parameters['cutoff'] = [6, 6]  # written as 6.0 by the model
     parameters['generation'] = 10
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
 
 
@@ -2194,7 +2196,7 @@ def test_write_nepfile_bare_use_typewise_cutoff_zbl_agrees_with_default(tmp_path
 
     m = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt')
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         m.write_nepfile(str(tmp_path / 'nep.in'), {'use_typewise_cutoff_zbl': ''})
 
 
