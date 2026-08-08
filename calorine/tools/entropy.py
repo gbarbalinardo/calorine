@@ -38,9 +38,11 @@ try:
     with _warnings.catch_warnings():
         _warnings.filterwarnings('ignore', message='IProgress not found')
         from tqdm.auto import tqdm
-except ImportError:  # pragma: no cover
-    def tqdm(x):
-        return x
+except ImportError:
+    def tqdm(iterable, **kwargs):
+        """Fallback for when tqdm is not installed; accepts and ignores the
+        keyword arguments that tqdm takes."""
+        return iterable
 
 
 def get_entropy(
@@ -144,7 +146,7 @@ def _get_entropy_numpy(
     inv_two_sigma2 = 1.0 / (2.0 * width * width)
 
     row_sums = np.zeros(N, dtype=np.float64)
-    for i0 in tqdm(range(0, N, block), leave=False):
+    for i0 in tqdm(range(0, N, block), leave=False, disable=not use_tqdm):
         i1 = min(i0 + block, N)
         # D2[i0:i1, :] = s[i0:i1,None] + s[None,:] - 2*X[i0:i1]@X.T
         G = X[i0:i1] @ X.T                            # (B,N)
@@ -184,7 +186,7 @@ def _get_entropy_torch(
         # Block over rows i; each block computes K[i0:i1, :].sum(-1)
         # D2 = s[i] + s[j] - 2 * X[i] @ X[j]^T  (formed in blocks to save memory)
         XT = X.T  # reuse in matmuls
-        for i0 in tqdm(range(0, N, block), leave=False):
+        for i0 in tqdm(range(0, N, block), leave=False, disable=not use_tqdm):
             i1 = min(i0 + block, N)
             try:
                 G = X[i0:i1] @ XT                       # (B, N)

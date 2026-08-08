@@ -24,7 +24,15 @@ before_script:
 
 .build:
   script:
-    - pip3 install --target=$INSTDIR_LINUX .
+    # --no-deps is what keeps this pipeline reproducible.
+    # pip resolves a --target install from scratch and ignores what is already
+    # present, so without it every pipeline picks up whatever the dependencies
+    # have released since the image was built, and PYTHONPATH then puts that in
+    # front of the versions the image was built with.
+    # The dependencies come from the image; only calorine itself belongs here.
+    # Whether the package works against the newest dependencies is a separate
+    # question, answered by scheduled:fresh_install.
+    - pip3 install --no-deps --target=$INSTDIR_LINUX .
   artifacts:
     expire_in: 2 days
     paths:
@@ -236,8 +244,39 @@ scheduled:basic_tests:linux:
 
 scheduled:test_tutorials:
   stage: scheduled
-  extends: 
+  extends:
     - .scheduled-job
     - .test_tutorials
   needs:
     - scheduled:build
+
+# Installs the package the way a user would, with every dependency resolved fresh
+# from PyPI, and reports rather than blocks.
+# A failure here means a dependency released something calorine cannot cope with,
+# which is a different question from whether an individual change is sound, so it
+# must not turn the pipeline of an unrelated merge request red.
+scheduled:fresh_install:
+  stage: scheduled
+  extends:
+    - .scheduled-job
+  allow_failure: true
+  needs: []
+  tags:
+    - linux
+    - GPU
+  variables:
+    # Outside the working tree, so that the tests still run from the project root,
+    # which is where the paths in the test suite are resolved from.
+    FRESH_VENV: "/tmp/fresh_venv"
+  script:
+    - python3 -m venv --clear $FRESH_VENV
+    - $FRESH_VENV/bin/pip install --upgrade pip
+    - $FRESH_VENV/bin/pip install '.[test,additional_features]'
+    # Record what the resolver picked, so that a failure can be traced to a version.
+    - $FRESH_VENV/bin/pip list
+    # The warnings summary that pytest prints is the point of this job as much as the
+    # result is: deprecations reported by the dependencies show up there, which is
+    # where a coming incompatibility becomes visible before it turns into a failure.
+    # They are not raised as errors, since a deprecation in a dependency is not a
+    # defect in calorine.
+    - $FRESH_VENV/bin/python -m pytest --verbose tests/

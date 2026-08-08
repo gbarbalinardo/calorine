@@ -211,7 +211,7 @@ def test_ir_window_size_too_small_warns(sinusoidal_dipole):
 def test_ir_window_size_sufficient_no_warning(sinusoidal_dipole):
     """window_size at exactly 3*t_sigma should not warn."""
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
                         column='mu', t_sigma=1.0, window_size=3.0)
 
@@ -457,7 +457,7 @@ def test_raman_window_size_too_small_warns(sinusoidal_polarizability):
 def test_raman_window_size_sufficient_no_warning(sinusoidal_polarizability):
     """window_size at exactly 3*t_sigma should not warn."""
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=3.0)
 
 

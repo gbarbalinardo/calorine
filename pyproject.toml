@@ -11,12 +11,12 @@ description = "A Python library for building and sampling NEP models via the GPU
 dynamic = ["version"]
 dependencies = [
     "ase>=3.23.0",
-    "matplotlib",
-    "numpy<=2.3",  # Pinned for numba - used by dynasor in tests
-    "scikit-learn",
+    "numpy",
     "pandas>=0.23",
+    "scikit-learn",
+    "scipy",
 ]
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 authors = [
   {name = "The calorine developers team"}
 ]
@@ -31,10 +31,11 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.8",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Intended Audience :: Science/Research",
   "Topic :: Scientific/Engineering :: Physics"
 ]
@@ -43,21 +44,27 @@ classifiers = [
 test = [
     "coverage",
     "flake8",
+    "flake8-quotes",
+    "matplotlib",
+    "nbmake",
+    "phonopy",
     "pytest",
+    "spglib",
     "xdoctest",
-    "nbmake"
 ]
 documentation = [
-    "pydata-sphinx-theme",
     "nbsphinx",
+    "pydata-sphinx-theme",
+    "sphinx",
     "sphinx-autodoc-typehints",
     "sphinx-design",
     "sphinx-sitemap",
 ]
 additional_features = [
     "phonopy",
-    "tqdm",
+    "spglib",
     "torch",
+    "tqdm",
 ]
 
 [project.urls]

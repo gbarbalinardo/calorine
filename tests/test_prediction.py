@@ -234,7 +234,7 @@ def test_directory_argument_does_not_warn_for_unrelated_files(
     (tmp_path / 'notes.txt').write_text('unrelated\n')
     (tmp_path / 'structures.nc').write_bytes(b'unrelated')
     with warnings.catch_warnings():
-        warnings.simplefilter('error')
+        warnings.simplefilter('error', UserWarning)
         batch_predict_properties(PbTe_structures, nep4_PbTe, directory=str(tmp_path))
 
 
