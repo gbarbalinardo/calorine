@@ -7,7 +7,8 @@ from typing import Any, List, Tuple, Union
 
 import numpy as np
 from ase import Atoms
-from ase.calculators.calculator import FileIOCalculator, OldShellProfile, all_changes
+from ase.calculators.calculator import (CalculationFailed, FileIOCalculator, OldShellProfile,
+                                        all_changes)
 from ase.io import read as ase_read
 from ase.units import GPa
 
@@ -21,6 +22,11 @@ from ..gpumd import write_xyz
 # Any file ending in `.out` is counted as well, since that covers the output of
 # every GPUMD keyword without having to enumerate them.
 _PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz', 'stdout')
+
+# Where the standard error of GPUMD is kept. It is deliberately not part of _PREVIOUS_RUN_FILES,
+# since the shell creates it on every run and an empty one says nothing about an earlier
+# calculation.
+_STDERR_FILE = 'stderr'
 
 
 def _find_previous_run_files(directory: str) -> List[str]:
@@ -132,9 +138,11 @@ class GPUNEP(FileIOCalculator):
     # We use list of tuples to define parameters for
     # MD simulations. Looks like a dictionary, but sometimes
     # we want to repeat the same keyword.
+    # A single dump_xyz writes both the positions and the forces to movie.xyz.
+    # `precision double` is needed because dump_xyz writes nine significant digits by default,
+    # which is fewer than the forces carry.
     base_single_point_parameters = [('dump_thermo', 1),
-                                    ('dump_force', 1),
-                                    ('dump_position', 1),
+                                    ('dump_xyz', (1, 'movie.xyz', 'precision', 'double', 'force')),
                                     ('velocity', 1e-24),
                                     ('time_step', 1e-6),  # 1 zeptosecond
                                     ('ensemble', 'nve'),
@@ -167,7 +175,8 @@ class GPUNEP(FileIOCalculator):
             # Only available for charge models
             self.implemented_properties.extend(
                 ['charges', 'born_effective_charges'])
-            qnep_parameters = [('dump_xyz', (-1, 1, 1, 'charges_and_bec.xyz', 'charge', 'bec'))]
+            qnep_parameters = [('dump_xyz', (1, 'charges_and_bec.xyz', 'precision', 'double',
+                                             'charge', 'bec'))]
             self.single_point_parameters = qnep_parameters + self.base_single_point_parameters
 
         # Determine run command
@@ -177,6 +186,11 @@ class GPUNEP(FileIOCalculator):
             command += ' > /dev/null'
         elif '>' not in command:
             command += ' > stdout'
+        # GPUMD reports input and CUDA errors on stderr (see PRINT_INPUT_ERROR in
+        # src/utilities/error.cuh), while stdout only carries the banner. Keeping stderr in its own
+        # file is what lets a failure be reported with the reason GPUMD gave for it.
+        if '2>' not in command:
+            command += f' 2> {_STDERR_FILE}'
         self.command = command
 
         # Determine directory to run in
@@ -215,7 +229,7 @@ class GPUNEP(FileIOCalculator):
             Example::
 
                     [('dump_thermo', 100),
-                     ('dump_position', 1000),
+                     ('dump_xyz', (1000, 'movie.xyz')),
                      ('velocity', 300),
                      ('time_step', 1),
                      ('ensemble', ['nvt_ber', 300, 300, 100]),
@@ -223,6 +237,8 @@ class GPUNEP(FileIOCalculator):
 
         return_last_atoms
             If ``True`` the last saved snapshot will be returned.
+            This requires :attr:`parameters` to contain a ``dump_xyz`` keyword writing to
+            ``movie.xyz``, since that is the file read back.
         only_prepare
             If ``True`` the necessary input files will be written
              but the MD run will not be executed.
@@ -266,6 +282,37 @@ class GPUNEP(FileIOCalculator):
             return last_atoms
         else:
             return None
+
+    def execute(self):
+        """
+        Run GPUMD, reporting what it wrote to standard error if it fails.
+
+        :program:`ase` raises :class:`CalculationFailed` carrying only the exit code, which is not
+        enough to tell an input error apart from a missing GPU or an unusable model. GPUMD explains
+        itself on standard error, so that text is attached to the exception.
+        """
+        try:
+            FileIOCalculator.execute(self)
+        except CalculationFailed as exception:
+            message = self._read_stderr()
+            if message is None:
+                raise
+            raise CalculationFailed(f'{exception}\nGPUMD reported:\n{message}') from exception
+
+    def _read_stderr(self):
+        """Return what GPUMD wrote to standard error during the last run.
+
+        Returns
+        -------
+            The captured text with surrounding whitespace removed, or ``None`` if the file is
+            absent, unreadable, or empty.
+        """
+        try:
+            with open(os.path.join(self._directory, _STDERR_FILE)) as handle:
+                message = handle.read().strip()
+        except OSError:
+            return None
+        return message if message else None
 
     def write_input(self, atoms, properties=None, system_changes=None):
         """
@@ -346,13 +393,16 @@ class GPUNEP(FileIOCalculator):
 
     def get_forces_from_file(self):
         """
-        Extract forces (in eV/A) from last snapshot in force.out
+        Extract forces (in eV/A) from last snapshot in movie.xyz
         """
-        data = np.loadtxt(os.path.join(self._directory, 'force.out'))
-        return data[-len(self.atoms):, :]
+        # GPUMD writes the energy and the stress on the comment line, so ase attaches a
+        # SinglePointCalculator and the forces are reached through get_forces rather than arrays.
+        structure = ase_read(os.path.join(self._directory, 'movie.xyz'),
+                             format='extxyz', index=-1)
+        return structure.get_forces()
 
     def _read_forces(self):
-        """Reads forces (the last snapshot in force.out) in eV/A"""
+        """Reads forces (the last snapshot in movie.xyz) in eV/A"""
         self.results['forces'] = self.get_forces_from_file()
 
     def get_charges_and_becs_from_file(self):

@@ -21,8 +21,7 @@ def single_point_parameters() -> list[tuple]:
     """MD parameters to calculate single point potential energy."""
     return [
         ('dump_thermo', 1),
-        ('dump_force', 1),
-        ('dump_position', 1),
+        ('dump_xyz', (1, 'movie.xyz', 'precision', 'double', 'force')),
         ('velocity', 1e-24),
         ('time_step', 1e-6),
         ('ensemble', 'nve'),
@@ -35,8 +34,7 @@ def custom_parameters() -> list[tuple]:
     """Custom MD parameters."""
     return [
         ('dump_thermo', 10),
-        ('dump_position', 10),
-        ('dump_force', 10),
+        ('dump_xyz', (10, 'movie.xyz', 'precision', 'double', 'force')),
         ('velocity', [300, 'seed', 12345]),
         ('time_step', 1),
         ('ensemble', ['nvt_ber', 300, 300, 100]),
@@ -117,7 +115,7 @@ def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
     assert isinstance(calc, GPUNEP)
-    assert calc.command == calorine_getenv('GPUMD_COMMAND') + ' > /dev/null'
+    assert calc.command == calorine_getenv('GPUMD_COMMAND') + ' > /dev/null 2> stderr'
     assert calc.model_filename == fname
     assert calc._use_temporary_directory
     assert set(tuple(calc.supported_species)) == species
@@ -145,9 +143,9 @@ def test_init_with_custom_settings(fname, directory, label, command):
         command=command,
     )
     if '>' in command:
-        assert calc.command == command
+        assert calc.command == command + ' 2> stderr'
     else:
-        assert calc.command == command + ' > stdout'
+        assert calc.command == command + ' > stdout 2> stderr'
     assert calc.model_filename == fname
     assert not calc._use_temporary_directory
 
@@ -156,14 +154,14 @@ def test_init_with_command_from_environment_variable(monkeypatch):
     """Test that GPUNEP falls back to CALORINE_GPUMD_COMMAND when set."""
     monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
     calc = GPUNEP(nep4_fname)
-    assert calc.command == 'custom_gpumd > /dev/null'
+    assert calc.command == 'custom_gpumd > /dev/null 2> stderr'
 
 
 def test_init_with_explicit_command_overrides_environment_variable(monkeypatch):
     """Test that an explicit command argument wins over CALORINE_GPUMD_COMMAND."""
     monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
     calc = GPUNEP(nep4_fname, command='other_gpumd')
-    assert calc.command == 'other_gpumd > /dev/null'
+    assert calc.command == 'other_gpumd > /dev/null 2> stderr'
 
 
 def test_init_with_nonexistent_model():
@@ -435,7 +433,58 @@ def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
     PbTe.calc = calc
     with pytest.raises(CalculationFailed) as e:
         PbTe.get_potential_energy()
-    assert 'with error code 1' in str(e)
+    # str() of the ExceptionInfo wrapper is abbreviated, so read the exception itself
+    assert 'with error code 1' in str(e.value)
+    # the reason GPUMD gave should be reported alongside the exit code
+    assert 'GPUMD reported:' in str(e.value)
+    assert 'no CUDA-capable device is detected' in str(e.value)
+
+
+def _write_fake_gpumd(path, stderr_text):
+    """Write an executable stand-in for GPUMD that fails with :attr:`stderr_text`.
+
+    Using a script rather than the real binary keeps these checks runnable without a GPU.
+
+    Parameters
+    ----------
+    path
+        Where to write the script.
+    stderr_text
+        What the script should write to standard error before exiting with code 1.
+
+    Returns
+    -------
+        The path as a string, ready to be passed as the :attr:`command` of a calculator.
+    """
+    path.write_text(f'#!/bin/sh\nprintf %s "{stderr_text}" >&2\nexit 1\n')
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_failure_reports_the_error_gpumd_gave(PbTe, tmp_path):
+    """A GPUMD that rejects the input should have its explanation reported.
+
+    This matters most for a version mismatch, where the exit code alone gives the user nothing
+    to act on.
+    """
+    command = _write_fake_gpumd(
+        tmp_path / 'fake_gpumd',
+        'Input Error:\n    Error text: dump_force has been removed. '
+        'Use dump_xyz <interval> <filename> force instead.')
+    PbTe.calc = GPUNEP(nep4_fname, command=command)
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    assert 'dump_force has been removed' in str(e.value)
+    assert 'Use dump_xyz' in str(e.value)
+
+
+def test_failure_without_error_output_still_raises(PbTe, tmp_path):
+    """A failure that says nothing on standard error should still surface as CalculationFailed."""
+    command = _write_fake_gpumd(tmp_path / 'silent_gpumd', '')
+    PbTe.calc = GPUNEP(nep4_fname, command=command)
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    assert 'GPUMD reported:' not in str(e.value)
 
 
 @pytest.mark.parametrize(
