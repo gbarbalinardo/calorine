@@ -7,6 +7,8 @@
 #include "ewald_nep.cpp"
 #include "ewald_nep.h"
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <pybind11/iostream.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -14,6 +16,25 @@
 
 using namespace std;
 namespace py = pybind11;
+
+static void _requireSize(const char *what, std::size_t got, std::size_t expected) {
+  /**
+   @brief Checks the length of an argument.
+   @details Throws if an argument does not have the length that the number of
+   atoms of the NEPY object implies. The buffers of the object are allocated
+   once and cannot be resized, so a caller that wants a different number of
+   atoms has to create a new object.
+   @param what        Name of the argument, used in the error message.
+   @param got         Length of the argument that was passed.
+   @param expected    Length that the argument must have.
+  */
+  if (got != expected) {
+    throw std::runtime_error(std::string("Expected ") + std::to_string(expected) +
+                             " " + what + ", got " + std::to_string(got) +
+                             ". The number of atoms of a NEPY object is fixed"
+                             " when the object is created.");
+  }
+}
 
 NEPY::NEPY(const std::string &model_filename, int N_atoms,
            std::vector<double> cell, std::vector<std::string> atom_symbols,
@@ -30,6 +51,15 @@ NEPY::NEPY(const std::string &model_filename, int N_atoms,
    @param positions            The position for each atom in the structure.
    @param masses               The mass for each atom in the structure.
   */
+  if (N_atoms <= 0) {
+    throw std::invalid_argument("The number of atoms must be positive, got " +
+                                std::to_string(N_atoms) + ".");
+  }
+  _requireSize("cell components", cell.size(), 9);
+  _requireSize("atom symbols", atom_symbols.size(), (std::size_t)N_atoms);
+  _requireSize("position components", positions.size(), (std::size_t)N_atoms * 3);
+  _requireSize("masses", masses.size(), (std::size_t)N_atoms);
+
   atom.N = N_atoms;
   atom.position = positions;
   atom.mass = masses;
@@ -448,8 +478,7 @@ std::vector<std::string> NEPY::_getAtomSymbols(std::string model_filename) {
    */
   std::ifstream input_potential(model_filename);
   if (!input_potential.is_open()) {
-    std::cout << "Error: cannot open nep.txt.\n";
-    exit(1);
+    throw std::runtime_error("Cannot open " + model_filename + ".");
   }
   std::string potential_name;
   input_potential >> potential_name;
@@ -483,12 +512,12 @@ void NEPY::_convertAtomTypeNEPIndex(int N,
       if (atom_symbol == model_atom_symbols[t]) {
         type[n] = t;
         is_allowed_element = true;
+        break;
       }
     }
     if (!is_allowed_element) {
-      std::cout << "Error: Atom type " << atom_symbols[n]
-                << " not used in the given NEP model.\n";
-      exit(1);
+      throw std::invalid_argument("Atom type " + atom_symbol +
+                                  " not used in the given NEP model.");
     }
   }
 }
@@ -500,6 +529,7 @@ void NEPY::setPositions(std::vector<double> positions) {
    Also updates the center of mass.
    @param positions           List of positions.
   */
+  _requireSize("position components", positions.size(), (std::size_t)atom.N * 3);
   for (int i = 0; i < atom.N * 3; i++) {
     atom.position[i] = positions[i];
   }
@@ -511,6 +541,7 @@ void NEPY::setCell(std::vector<double> cell) {
    @details Sets the cell of the atoms object.
    @param Cell                Cell vectors.
   */
+  _requireSize("cell components", cell.size(), 9);
   for (int i = 0; i < 9; i++) {
     atom.cell[i] = cell[i];
   }
@@ -522,6 +553,7 @@ void NEPY::setMasses(std::vector<double> masses) {
    @details Sets the masses of the atoms object.
    @param Cell                Atom masses.
   */
+  _requireSize("masses", masses.size(), (std::size_t)atom.N);
   for (int i = 0; i < atom.N; i++) {
     atom.mass[i] = masses[i];
   }
@@ -534,6 +566,7 @@ void NEPY::setSymbols(std::vector<std::string> atom_symbols) {
    model.
    @param atom_symbols        List of symbols.
   */
+  _requireSize("atom symbols", atom_symbols.size(), (std::size_t)atom.N);
   std::vector<std::string> model_atom_symbols =
       _getAtomSymbols(model_filename); // load atom symbols used in model
   _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);

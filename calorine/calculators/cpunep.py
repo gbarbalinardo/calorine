@@ -7,7 +7,7 @@ from typing import List, Union
 
 import numpy as np
 from ase import Atoms
-from ase.calculators.calculator import Calculator, all_changes
+from ase.calculators.calculator import Calculator, all_changes, compare_atoms
 from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
@@ -55,6 +55,8 @@ class CPUNEP(Calculator):
     ]
     debug = False
     nepy = None
+    natoms = None
+    _nepy_atoms = None
 
     def __init__(
         self,
@@ -116,10 +118,7 @@ class CPUNEP(Calculator):
         Creates an instance of the NEPY class and attaches it to the calculator object.
         The output from `nep.cpp` is only written to STDOUT if debug == True
         """
-        if self.atoms is None:
-            raise ValueError('Atoms must be defined when calculating properties.')
-        if self.atoms.cell.rank == 0:
-            raise ValueError('Atoms must have a defined cell.')
+        self._validate_atoms()
 
         natoms = len(self.atoms)
         self.natoms = natoms
@@ -147,6 +146,81 @@ class CPUNEP(Calculator):
                         positions,
                         masses,
                     )
+        self._nepy_atoms = self.atoms.copy()
+
+    def _check_species(self, atoms: Atoms):
+        """Checks that a structure only contains species covered by the model.
+
+        Parameters
+        ----------
+        atoms : Atoms
+            Structure to check
+        """
+        species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
+        if not species_in_atoms_object.issubset(self.supported_species):
+            raise ValueError('Structure contains species that are not supported by the NEP model.')
+
+    def _validate_atoms(self):
+        """Checks that the attached structure can be handled by the model."""
+        if self.atoms is None:
+            raise ValueError('Atoms must be defined when calculating properties.')
+        if self.atoms.cell.rank == 0:
+            raise ValueError('Atoms must have a defined cell.')
+        self._check_species(self.atoms)
+
+    def _sync_nepy(self):
+        """Brings the NEPY object in sync with the attached structure.
+
+        The structure that was last handed to NEPY is kept in
+        :attr:`_nepy_atoms`. The difference between that snapshot and
+        :attr:`atoms` determines what needs to be updated. Deriving the changes
+        here rather than from the :attr:`system_changes` argument of
+        :func:`calculate` also covers the gradient methods, which take no
+        structure argument, as well as structures that are modified in place.
+
+        A NEPY object is bound to a fixed number of atoms, since its setters
+        write into buffers that they cannot resize. It is therefore rebuilt
+        whenever the number of atoms changes.
+        """
+        self._validate_atoms()
+
+        if (
+            self.nepy is None
+            or self._nepy_atoms is None
+            or len(self._nepy_atoms) != len(self.atoms)
+        ):
+            self._setup_nepy()
+            self.results = {}
+            return
+
+        # `nep_cpu` always treats the cell as periodic and does not consume the
+        # initial charges or magnetic moments.
+        changes = compare_atoms(
+            self._nepy_atoms,
+            self.atoms,
+            tol=0,
+            excluded_properties={'pbc', 'initial_charges', 'initial_magmoms'},
+        )
+        # ASE does not track the masses, which NEPY uses for the center of mass
+        # correction of the dipole gradient.
+        masses_changed = not np.array_equal(
+            self._nepy_atoms.get_masses(), self.atoms.get_masses()
+        )
+        if not changes and not masses_changed:
+            return
+
+        if 'numbers' in changes:
+            self._update_symbols()
+        if 'numbers' in changes or masses_changed:
+            self._update_masses()
+        if 'positions' in changes:
+            self._update_positions()
+        if 'cell' in changes:
+            self._update_cell()
+
+        self._nepy_atoms = self.atoms.copy()
+        # The cached results belong to the structure that was replaced.
+        self.results = {}
 
     def set_atoms(self, atoms: Atoms):
         """Updates the Atoms object.
@@ -156,12 +230,11 @@ class CPUNEP(Calculator):
         atoms : Atoms
             Atoms to attach the calculator to
         """
-        species_in_atoms_object = set(np.unique(atoms.get_chemical_symbols()))
-        if not species_in_atoms_object.issubset(self.supported_species):
-            raise ValueError('Structure contains species that are not supported by the NEP model.')
+        self._check_species(atoms)
         self.atoms = atoms
         self.results = {}
         self.nepy = None
+        self._nepy_atoms = None
 
     def _update_symbols(self):
         """Update atom symbols in NEPY."""
@@ -201,25 +274,17 @@ class CPUNEP(Calculator):
         properties : List[str], optional
             Properties to calculate, by default None
         system_changes : List[str], optional
-            Changes to the system since last call, by default all_changes
+            Changes to the system since last call, by default all_changes.
+            Accepted for compatibility with the ASE calculator interface and
+            not used, since :func:`_sync_nepy` derives the changes itself.
         """
         if properties is None:
             properties = self.implemented_properties
 
         Calculator.calculate(self, atoms, properties, system_changes)
 
-        if self.nepy is None:
-            # Create new NEPY interface
-            self._setup_nepy()
-        # Update existing NEPY interface
-        for change in system_changes:
-            if change == 'positions':
-                self._update_positions()
-            elif change == 'numbers':
-                self._update_symbols()
-                self._update_masses()
-            elif change == 'cell':
-                self._update_cell()
+        self._sync_nepy()
+        natoms = len(self.atoms)
 
         if 'dipole' in properties:
             dipole = np.array(self.nepy.get_dipole())
@@ -232,7 +297,7 @@ class CPUNEP(Calculator):
             self.results['polarizability'] = polarizability
         elif 'descriptors' in properties:
             descriptors = np.array(self.nepy.get_descriptors())
-            descriptors_per_atom = descriptors.reshape(-1, self.natoms).T
+            descriptors_per_atom = descriptors.reshape(-1, natoms).T
             self.results['descriptors'] = descriptors_per_atom
         else:
             if 'charge' in self.model_type:
@@ -243,7 +308,7 @@ class CPUNEP(Calculator):
 
             energies_per_atom = np.array(energies)
             energy = energies_per_atom.sum()
-            forces_per_atom = np.array(forces).reshape(-1, self.natoms).T
+            forces_per_atom = np.array(forces).reshape(-1, natoms).T
             # NEPY's per-atom virial is a raw, row-major full-3x3 tensor
             # [xx,xy,xz,yx,yy,yz,zx,zy,zz]; documented in src/nepy/nep.h and
             # matching the accumulation pattern in src/nepy/nep.cpp. Given
@@ -252,7 +317,7 @@ class CPUNEP(Calculator):
             # a correct ASE-Voigt-6 `stress` -- independently confirmed
             # empirically via isolated shear strains, each producing a
             # stress response concentrated at the expected component.
-            virials_per_atom = np.array(virials).reshape(-1, self.natoms).T
+            virials_per_atom = np.array(virials).reshape(-1, natoms).T
             stresses_per_atom = virials_per_atom / self.atoms.get_volume()
             stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape((3, 3))
             stress = full_3x3_to_voigt_6_stress(stress)
@@ -269,7 +334,7 @@ class CPUNEP(Calculator):
                 # see src/nepy/nep.cpp. Matches GPUMD's own `dump_xyz`/
                 # `bec_*.out` convention (src/force/nep_charge.cu,
                 # src/measure/dump_xyz.cu -- no reindexing applied to BEC).
-                becs_per_atom = np.array(becs).reshape(-1, self.natoms).T
+                becs_per_atom = np.array(becs).reshape(-1, natoms).T
 
                 self.results['charges'] = charges_per_atom
                 self.results['born_effective_charges'] = becs_per_atom
@@ -279,6 +344,7 @@ class CPUNEP(Calculator):
         displacement: float = 0.01,
         method: str = 'central difference',
         charge: float = 1.0,
+        atoms: Atoms = None,
     ):
         """Calculates the dipole gradient using finite differences.
 
@@ -294,6 +360,10 @@ class CPUNEP(Calculator):
             System charge in units of the elemental charge.
             Used for correcting the dipoles before computing the gradient.
             Defaults to 1.0.
+        atoms
+            System for which to compute the gradient. A copy is attached to the
+            calculator. Defaults to ``None``, in which case the structure that
+            is already attached is used.
 
         Returns
         -------
@@ -314,15 +384,15 @@ class CPUNEP(Calculator):
         if method not in implemented_methods.keys():
             raise ValueError(f'Invalid method {method} for calculating gradient')
 
-        if self.nepy is None:
-            # Create new NEPY interface
-            self._setup_nepy()
+        if atoms is not None:
+            self.atoms = atoms.copy()
+        self._sync_nepy()
 
         dipole_gradient = np.array(
             self.nepy.get_dipole_gradient(
                 displacement, implemented_methods[method], charge
             )
-        ).reshape(self.natoms, 3, 3)
+        ).reshape(len(self.atoms), 3, 3)
         return dipole_gradient
 
     def get_polarizability(
@@ -360,6 +430,7 @@ class CPUNEP(Calculator):
         self,
         displacement: float = 0.01,
         component: Union[str, List[str]] = 'full',
+        atoms: Atoms = None,
     ) -> np.ndarray:
         """Calculates the dipole gradient for a given structure using finite differences.
         This function computes the derivatives using the second-order central difference
@@ -378,6 +449,10 @@ class CPUNEP(Calculator):
             where ``N`` is the number of atoms.
             Multiple components may be specified.
             Defaults to ``full``.
+        atoms
+            System for which to compute the gradient. A copy is attached to the
+            calculator. Defaults to ``None``, in which case the structure that
+            is already attached is used.
 
         Returns
         -------
@@ -390,9 +465,9 @@ class CPUNEP(Calculator):
         if displacement <= 0:
             raise ValueError('displacement must be > 0 Å')
 
-        if self.nepy is None:
-            # Create new NEPY interface
-            self._setup_nepy()
+        if atoms is not None:
+            self.atoms = atoms.copy()
+        self._sync_nepy()
 
         component_array = _check_components_polarizability_gradient(component)
 
@@ -400,7 +475,7 @@ class CPUNEP(Calculator):
             self.nepy.get_polarizability_gradient(
                 displacement, component_array
             )
-        ).reshape(self.natoms, 3, 6)
+        ).reshape(len(self.atoms), 3, 6)
         polarizability_gradient = _polarizability_gradient_to_3x3(pg)
         return polarizability_gradient[:, component_array, :, :]
 
