@@ -10,6 +10,7 @@ from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
 from ase.calculators.calculator import PropertyNotImplementedError
 
+import _nepy
 from calorine.calculators import CPUNEP, GPUNEP
 from calorine.nep import (
     get_dipole_gradient,
@@ -398,6 +399,7 @@ def test_reset_calculator_on_atoms_change(PbTe):
 
     assert calc.results == {}
     assert calc.nepy is None
+    assert calc._nepy_atoms is None
 
     # Scale cell
     atoms_copy.set_cell(1.1 * original_cell, scale_atoms=True)
@@ -1146,3 +1148,258 @@ def test_get_born_effective_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
         'This model does not support the calculation of Born effective charges.'
         in str(e)
     )
+
+
+# --- reuse of a calculator across structures ---
+@pytest.fixture
+def PbTeSmall():
+    return bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+
+
+@pytest.fixture
+def PbTeLarge(PbTeSmall):
+    return PbTeSmall * (2, 2, 2)
+
+
+@pytest.mark.parametrize('order', ['growing', 'shrinking'])
+def test_reuse_calculator_across_sizes_descriptors(
+    NEP3File, PbTeSmall, PbTeLarge, order
+):
+    """Descriptors must describe the structure that is passed in, whatever
+    structure the calculator saw first."""
+    structures = [PbTeSmall, PbTeLarge]
+    if order == 'shrinking':
+        structures = structures[::-1]
+
+    calc = CPUNEP(NEP3File)
+    for structure in structures:
+        descriptors = calc.get_descriptors(structure)
+        expected = get_descriptors(structure, NEP3File)
+        assert descriptors.shape == (len(structure), expected.shape[1])
+        assert np.allclose(descriptors, expected, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize('order', ['growing', 'shrinking'])
+def test_reuse_calculator_across_sizes_energy_forces_stress(
+    NEP3File, PbTeSmall, PbTeLarge, order
+):
+    """Energy, forces and stress must match a freshly created calculator."""
+    structures = [PbTeSmall, PbTeLarge]
+    if order == 'shrinking':
+        structures = structures[::-1]
+
+    calc = CPUNEP(NEP3File)
+    for structure in structures:
+        reference = CPUNEP(NEP3File)
+        energy = calc.get_potential_energy(structure)
+        forces = calc.get_forces(structure)
+        stress = calc.get_stress(structure)
+
+        assert forces.shape == (len(structure), 3)
+        assert stress.shape == (6,)
+        assert np.isclose(
+            energy, reference.get_potential_energy(structure), atol=1e-12, rtol=0
+        )
+        assert np.allclose(
+            forces, reference.get_forces(structure), atol=1e-12, rtol=0
+        )
+        assert np.allclose(
+            stress, reference.get_stress(structure), atol=1e-12, rtol=0
+        )
+
+
+def test_reuse_calculator_same_size_different_species(NEP3File):
+    """Species and masses must be updated when the number of atoms is unchanged."""
+    TePb = Atoms('TePb', positions=[(0, 0, 0), (0, 0, 1.1)], cell=vacuum_cell)
+    Pb2 = Atoms('Pb2', positions=[(0, 0, 0), (0, 0, 1.1)], cell=vacuum_cell)
+
+    calc = CPUNEP(NEP3File)
+    for structure in (TePb, Pb2):
+        reference = CPUNEP(NEP3File)
+        assert np.isclose(
+            calc.get_potential_energy(structure),
+            reference.get_potential_energy(structure),
+            atol=1e-12,
+            rtol=0,
+        )
+
+
+def test_results_not_reused_across_structures(NEP3File, PbTeSmall):
+    """Cached results must not survive a change of structure."""
+    displaced = PbTeSmall.copy()
+    displaced.positions[0] += 0.3
+
+    calc = CPUNEP(NEP3File)
+    energy_first = calc.get_potential_energy(PbTeSmall)
+    calc.get_descriptors(displaced)
+    energy_second = calc.get_potential_energy(displaced)
+
+    expected = CPUNEP(NEP3File).get_potential_energy(displaced)
+    assert np.isclose(energy_second, expected, atol=1e-12, rtol=0)
+    assert not np.isclose(energy_second, energy_first)
+
+
+def test_nepy_reused_when_structure_unchanged(NEP3File, PbTeSmall):
+    """The backend must not be rebuilt when nothing has changed."""
+    calc = CPUNEP(NEP3File)
+    calc.get_descriptors(PbTeSmall)
+    nepy = calc.nepy
+    calc.get_descriptors(PbTeSmall)
+    assert calc.nepy is nepy
+
+
+def test_nepy_rebuilt_when_number_of_atoms_changes(NEP3File, PbTeSmall, PbTeLarge):
+    """The backend must be rebuilt when the number of atoms changes."""
+    calc = CPUNEP(NEP3File)
+    calc.get_descriptors(PbTeSmall)
+    nepy = calc.nepy
+    assert calc.natoms == len(PbTeSmall)
+    assert len(calc._nepy_atoms) == len(PbTeSmall)
+
+    calc.get_descriptors(PbTeLarge)
+    assert calc.nepy is not nepy
+    assert calc.natoms == len(PbTeLarge)
+    assert len(calc._nepy_atoms) == len(PbTeLarge)
+
+
+@pytest.mark.parametrize(
+    'entry_point', ['get_descriptors', 'get_potential_energy', 'calculate']
+)
+def test_invalid_species_through_atoms_argument(NEP3File, PbTeBulk, C, entry_point):
+    """Passing an unsupported structure must raise rather than end the process."""
+    calc = CPUNEP(NEP3File)
+    calc.get_potential_energy(PbTeBulk)
+    with pytest.raises(ValueError) as e:
+        getattr(calc, entry_point)(C)
+    assert (
+        'Structure contains species that are not supported by the NEP model.'
+        in str(e)
+    )
+
+
+# --- gradients follow the current structure ---
+def test_get_dipole_gradient_after_in_place_displacement(DipoleCPUNEP, DipoleFile):
+    """The dipole gradient must follow a structure that is modified in place."""
+    structure = read('tests/example_files/dipole/test.xyz')
+    DipoleCPUNEP.set_atoms(structure)
+    gradient_initial = DipoleCPUNEP.get_dipole_gradient(displacement=0.01)
+
+    structure.positions[0] += 0.1
+    gradient_after = DipoleCPUNEP.get_dipole_gradient(displacement=0.01)
+
+    expected = get_dipole_gradient(structure, DipoleFile, displacement=0.01)
+    assert not np.allclose(gradient_initial, gradient_after)
+    assert np.allclose(gradient_after, expected, atol=1e-12, rtol=0)
+
+
+def test_get_dipole_gradient_with_atoms_argument(DipoleCPUNEP, DipoleFile):
+    """An explicit structure must be picked up after the calculator was detached."""
+    structure = read('tests/example_files/dipole/test.xyz')
+    DipoleCPUNEP.set_atoms(structure)
+    DipoleCPUNEP.get_dipole_moment(structure)  # replaces `atoms` with a copy
+
+    structure.positions[0] += 0.1
+    gradient = DipoleCPUNEP.get_dipole_gradient(displacement=0.01, atoms=structure)
+
+    expected = get_dipole_gradient(structure, DipoleFile, displacement=0.01)
+    assert np.allclose(gradient, expected, atol=1e-12, rtol=0)
+
+
+def test_get_polarizability_gradient_after_in_place_displacement(
+    PolarizabilityNEP4CPUNEP, PolarizabilityFileNEP4, H2O
+):
+    """The polarizability gradient must follow a structure modified in place."""
+    PolarizabilityNEP4CPUNEP.set_atoms(H2O)
+    gradient_initial = PolarizabilityNEP4CPUNEP.get_polarizability_gradient(
+        displacement=0.01
+    )
+
+    H2O.positions[0] += 0.1
+    gradient_after = PolarizabilityNEP4CPUNEP.get_polarizability_gradient(
+        displacement=0.01
+    )
+
+    expected = get_polarizability_gradient(
+        H2O, PolarizabilityFileNEP4, displacement=0.01
+    )
+    assert not np.allclose(gradient_initial, gradient_after)
+    assert np.allclose(gradient_after, expected, atol=1e-12, rtol=0)
+
+
+def test_get_polarizability_gradient_with_atoms_argument(
+    PolarizabilityNEP4CPUNEP, PolarizabilityFileNEP4, H2O
+):
+    """An explicit structure must be picked up after the calculator was detached."""
+    PolarizabilityNEP4CPUNEP.set_atoms(H2O)
+    PolarizabilityNEP4CPUNEP.get_polarizability(H2O)  # replaces `atoms` with a copy
+
+    H2O.positions[0] += 0.1
+    gradient = PolarizabilityNEP4CPUNEP.get_polarizability_gradient(
+        displacement=0.01, atoms=H2O
+    )
+
+    expected = get_polarizability_gradient(
+        H2O, PolarizabilityFileNEP4, displacement=0.01
+    )
+    assert np.allclose(gradient, expected, atol=1e-12, rtol=0)
+
+
+# --- _nepy guards ---
+def make_nepy(NEP3File):
+    """Creates a NEPY object for a two-atom PbTe structure."""
+    cell = [6.0, 0, 0, 0, 6.0, 0, 0, 0, 6.0]
+    positions = [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]  # [x1, x2, y1, y2, z1, z2]
+    return _nepy.NEPY(
+        NEP3File, 2, cell, ['Pb', 'Te'], positions, [207.2, 127.6]
+    )
+
+
+@pytest.mark.parametrize(
+    'setter,argument',
+    [
+        ('set_positions', [0.0, 0.0, 0.0]),
+        ('set_positions', [0.0] * 9),
+        ('set_masses', [1.0]),
+        ('set_masses', [1.0, 1.0, 1.0]),
+        ('set_symbols', ['Pb']),
+        ('set_symbols', ['Pb', 'Te', 'Pb']),
+        ('set_cell', [0.0] * 8),
+    ],
+)
+def test_nepy_setters_reject_wrong_size(NEP3File, setter, argument):
+    """The setters must raise rather than write outside their buffers."""
+    nepy = make_nepy(NEP3File)
+    with pytest.raises(RuntimeError) as e:
+        getattr(nepy, setter)(argument)
+    assert 'Expected' in str(e)
+    # The object must be untouched and still usable.
+    model = read_model(NEP3File)
+    dimension = model.n_descriptor_radial + model.n_descriptor_angular
+    assert len(nepy.get_descriptors()) == 2 * dimension
+
+
+@pytest.mark.parametrize('symbols', [['Pb', 'C'], ['C', 'C']])
+def test_nepy_rejects_unsupported_species(NEP3File, symbols):
+    """An unsupported species must raise rather than end the process."""
+    nepy = make_nepy(NEP3File)
+    with pytest.raises(ValueError) as e:
+        nepy.set_symbols(symbols)
+    assert 'not used in the given NEP model' in str(e)
+
+
+@pytest.mark.parametrize(
+    'natoms,cell,symbols,positions,masses,error',
+    [
+        (2, [0.0] * 8, ['Pb', 'Te'], [0.0] * 6, [1.0, 1.0], RuntimeError),
+        (2, [0.0] * 9, ['Pb'], [0.0] * 6, [1.0, 1.0], RuntimeError),
+        (2, [0.0] * 9, ['Pb', 'Te'], [0.0] * 3, [1.0, 1.0], RuntimeError),
+        (2, [0.0] * 9, ['Pb', 'Te'], [0.0] * 6, [1.0], RuntimeError),
+        (0, [0.0] * 9, [], [], [], ValueError),
+    ],
+)
+def test_nepy_constructor_rejects_inconsistent_sizes(
+    NEP3File, natoms, cell, symbols, positions, masses, error
+):
+    """The constructor must reject arguments that disagree on the atom count."""
+    with pytest.raises(error):
+        _nepy.NEPY(NEP3File, natoms, cell, symbols, positions, masses)
