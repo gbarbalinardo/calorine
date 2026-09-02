@@ -205,6 +205,11 @@ def read_runfile(filename: str) -> List[Tuple[str, list]]:
     Parses a GPUMD input file in ``run.in`` format and returns the
     content in the form a list of keyword-value pairs.
 
+    The values of a few keywords are cast to a number, among them the dump interval that
+    opens a ``dump_xyz`` line.
+    The remaining fields of such a line, meaning the file name and any flags, are kept as
+    strings, and all other values fall back to strings as well.
+
     Parameters
     ----------
     filename
@@ -226,8 +231,12 @@ def read_runfile(filename: str) -> List[Tuple[str, list]]:
             values = tuple(flds[1:])
             if keyword in ['time_step', 'velocity']:
                 values = float(values[0])
-            elif keyword in ['dump_thermo', 'dump_position', 'dump_restart', 'run']:
+            elif keyword in ['dump_thermo', 'dump_restart', 'run']:
                 values = int(values[0])
+            elif keyword == 'dump_xyz':
+                # The first field is the dump interval, the remaining ones are the file name
+                # followed by optional flags such as ``precision double force``.
+                values = (int(values[0]), *values[1:])
             elif len(values) == 1:
                 values = values[0]
             data.append((keyword, values))

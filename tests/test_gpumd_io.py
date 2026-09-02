@@ -542,7 +542,8 @@ def test_write_read_runfile(tmpdir):
         ('time_step', 1.3),
         ('velocity', 1.5),
         ('dump_thermo', 2),
-        ('dump_position', 3),
+        ('dump_xyz', (3, 'movie.xyz')),
+        ('dump_xyz', (5, 'traj.xyz', 'precision', 'double', 'force')),
         ('run', 4),
         ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
         (
@@ -600,7 +601,7 @@ def test_read_thermodynamic_data(tmpdir, file, columns):
         ('time_step', 1.3),
         ('velocity', 1.5),
         ('dump_thermo', 2),
-        ('dump_position', 3),
+        ('dump_xyz', (3, 'movie.xyz')),
         ('run', 100),
         ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
         (
@@ -817,7 +818,7 @@ def test_read_thermodynamic_data_no_thermo_out(tmpdir):
         ('time_step', 1.3),
         ('velocity', 1.5),
         ('dump_thermo', 2),
-        ('dump_position', 3),
+        ('dump_xyz', (3, 'movie.xyz')),
         ('run', 4),
         ('ensemble', ('nvt_ber', '10.0', '10.3', '100.1337')),
         (

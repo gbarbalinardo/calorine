@@ -4,6 +4,6 @@ ensemble nvt 300 400 1
 time_step 1
 dump_thermo 2
 neighbor 66
-dump_position 3
+dump_xyz 3 movie.xyz
 velocity 123
 run 1337
