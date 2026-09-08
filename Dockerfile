@@ -42,7 +42,6 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     sphinx_autodoc_typehints \
     pydata-sphinx-theme \
     sphinx_sitemap \
-    "sphinxcontrib-bibtex>=2.6" \
     sphinx-design \
     nbsphinx \
     nbmake \
@@ -68,7 +67,7 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v5.7 && \
+  git checkout v5.8 && \
   cd src && \
   make CFLAGS="-std=c++17 -O3 -arch=sm_80 -DDEBUG" -j4 && \
   mv gpumd nep /usr/local/bin/ && \

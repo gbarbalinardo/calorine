@@ -42,7 +42,6 @@ RUN pip3 install --no-cache-dir --break-system-packages --timeout 1000 \
     sphinx_autodoc_typehints \
     pydata-sphinx-theme \
     sphinx_sitemap \
-    "sphinxcontrib-bibtex>=2.6" \
     sphinx-design \
     nbsphinx \
     nbmake \

@@ -90,7 +90,7 @@ basic_tests:linux:
     - GPU
   script:
     - cd tutorials
-    - pytest --nbmake --nbmake-timeout=3600 $(find . -name 'tutorials/*.ipynb')
+    - pytest --nbmake --nbmake-timeout=3600 $(find . -name '*.ipynb')
 
 test_tutorials:manual:
   image: $STABLE_IMAGE
@@ -214,29 +214,29 @@ scheduled:build-gpumd:
     # 4 vCPUs, 16GB RAM, 50GB storage
     # Job might fail if not enough disk space
     - saas-linux-medium-amd64
-  extends: 
+  extends:
     - .scheduled-job
   script:
     - echo "Logging in to GitLab Container Registry..."
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
-    
+
     - echo "Building Docker image with latest packages..."
     - docker build --pull -t "$SCHEDULED_IMAGE:latest" -f Dockerfile.scheduled .
-    
+
     - echo "Pushing image to registry..."
     - docker push "$SCHEDULED_IMAGE:latest"
 
-scheduled:build: 
+scheduled:build:
   stage: scheduled
   needs:
     - scheduled:build-gpumd
-  extends: 
+  extends:
     - .scheduled-job
     - .build
 
 scheduled:basic_tests:linux:
   stage: scheduled
-  extends: 
+  extends:
     - .scheduled-job
     - .basic_tests
   needs:
