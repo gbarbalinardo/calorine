@@ -51,9 +51,10 @@ def get_entropy(
     use_tqdm: bool = True,
     device: str | torch.device = 'cuda',
     block: int = 1024,
-    dtype: torch.dtype = torch.float32,
+    dtype: torch.dtype = torch.float64,
     eps: float = 1e-12,
-) -> tuple[float, np.ndarray]:
+    cumulative: bool = False,
+) -> tuple[float, np.ndarray] | tuple[np.ndarray, np.ndarray]:
     r"""
     Computes an estimate for the information entropy :math:`H(\mathbf{X})` of a
     set of descriptors :math:`\mathbf{X}`. The estimate is described in
@@ -114,6 +115,9 @@ def get_entropy(
         [`torch.dtype`](https://docs.pytorch.org/docs/stable/tensor_attributes.html)
         provides an overview.
         Only used when pytorch is available.
+    cumulative
+        If True, returns the cumulative entropy of each row in the descriptor.
+
 
     Returns
     -------
@@ -121,12 +125,19 @@ def get_entropy(
     :math:`p_i` from each row in the input descriptor matrix.
     """
     if torch_available:
-        res = _get_entropy_torch(descriptors, width, use_tqdm, block, eps, device, dtype)
+        res = _get_entropy_torch(descriptors,
+                                 width,
+                                 use_tqdm,
+                                 block,
+                                 eps,
+                                 cumulative,
+                                 device,
+                                 dtype)
         return res
     else:  # pragma: no cover
         warn('Using the numpy implementation.'
              ' Install torch in order to use GPUs and achieve a considerable speed-up.')
-        res = _get_entropy_numpy(descriptors, width, use_tqdm, block, eps)
+        res = _get_entropy_numpy(descriptors, width, use_tqdm, block, eps, cumulative)
         return res
 
 
@@ -136,7 +147,8 @@ def _get_entropy_numpy(
     use_tqdm: bool,
     block: int,
     eps: float,
-) -> float:
+    cumulative: bool,
+) -> tuple[float, np.ndarray] | tuple[np.ndarray, np.ndarray]:
     """Compute the informational entropy using numpy.
     See get_entropy for documentation.
     """
@@ -145,18 +157,32 @@ def _get_entropy_numpy(
     s = np.sum(X * X, axis=1)                         # (N,)
     inv_two_sigma2 = 1.0 / (2.0 * width * width)
 
-    row_sums = np.zeros(N, dtype=np.float64)
+    if not cumulative:
+        N_mat = N
+        row_sums = np.zeros(N, dtype=np.float64)
+    else:
+        N_mat = np.repeat(np.arange(1, N+1, dtype=np.float64)[:, None], N, axis=1).T
+        row_sums = np.tril(N_mat, -1)
+
     for i0 in tqdm(range(0, N, block), leave=False, disable=not use_tqdm):
         i1 = min(i0 + block, N)
         # D2[i0:i1, :] = s[i0:i1,None] + s[None,:] - 2*X[i0:i1]@X.T
         G = X[i0:i1] @ X.T                            # (B,N)
         D2_blk = (s[i0:i1, None] + s[None, :] - 2.0 * G)
-        row_sums[i0:i1] = np.sum(np.exp(-D2_blk * inv_two_sigma2), axis=1)
+        K = np.exp(-D2_blk * inv_two_sigma2)
+        if not cumulative:
+            row_sums[i0:i1] = np.sum(K, axis=1)
+        else:
+            K = np.cumsum(K, axis=1)
+            row_sums[i0:i1, 0:N] += np.triu(K, k=i0)
 
-    subvals = -np.log(np.clip(row_sums / N, min=eps))
-    subvals /= N
-    entropy = np.sum(subvals)
-    return -float(entropy), subvals
+    subvals = -np.log(np.clip(row_sums / N_mat, min=eps))/N_mat
+    entropy = np.sum(subvals, axis=0)
+
+    if not cumulative:
+        entropy = float(entropy)
+
+    return entropy, subvals
 
 
 def _get_entropy_torch(
@@ -165,9 +191,10 @@ def _get_entropy_torch(
     use_tqdm: bool,
     block: int,
     eps: float,
+    cumulative: bool,
     device: str | torch.device = 'cuda',
-    dtype: torch.dtype = torch.float32,
-) -> tuple[float, np.ndarray]:
+    dtype: torch.dtype = torch.float64,
+) -> tuple[float, np.ndarray] | tuple[np.ndarray, np.ndarray]:
     """Compute the informational entropy using torch.
     See get_entropy for documentation.
     """
@@ -181,7 +208,14 @@ def _get_entropy_torch(
 
         # Precompute norms once
         s = (X * X).sum(dim=1)  # (N,)
-        row_sums = torch.zeros(N, dtype=dtype, device=device)
+
+        if not cumulative:
+            N_mat = N
+            row_sums = torch.zeros(N, dtype=dtype, device=device)
+        else:
+            N_mat = torch.arange(1, N+1, dtype=dtype, device=device)
+            N_mat = N_mat.repeat(N).reshape((N, N))
+            row_sums = torch.tril(N_mat, diagonal=-1)
 
         # Block over rows i; each block computes K[i0:i1, :].sum(-1)
         # D2 = s[i] + s[j] - 2 * X[i] @ X[j]^T  (formed in blocks to save memory)
@@ -196,9 +230,18 @@ def _get_entropy_torch(
                 raise ValueError(
                     'Tried to allocate too much GPU memory.'
                     f' Try to reduce the value of block, e.g., to {block//2}.')
-            row_sums[i0:i1] = torch.exp(-D2_blk * inv_two_sigma2).sum(dim=1)
+            K = torch.exp(-D2_blk * inv_two_sigma2)
+            if not cumulative:
+                row_sums[i0:i1] = K.sum(dim=1)
+            else:
+                K = torch.cumsum(K, dim=1)
+                row_sums[i0:i1, 0:N] += torch.triu(K, diagonal=i0)
 
-        subvals = -torch.log(torch.clamp(row_sums / N, min=eps))
-        subvals /= N
-        entropy = torch.sum(subvals)
-    return -float(entropy.detach().cpu().item()), subvals.detach().cpu().numpy()
+        subvals = -torch.log(torch.clamp(row_sums / N_mat, min=eps))/N_mat
+        entropy = torch.sum(subvals, dim=0)
+        if not cumulative:
+            det_entropy = float(entropy.detach().cpu().item())
+        else:
+            det_entropy = entropy.detach().cpu().numpy()
+        det_subvals = subvals.detach().cpu().numpy()
+    return det_entropy, det_subvals
