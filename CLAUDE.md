@@ -1,0 +1,611 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What is calorine
+
+calorine is a Python package for constructing and sampling Neuroevolution Potential (NEP)
+machine-learning interatomic potential models via the [GPUMD](https://gpumd.org/) package.
+It provides:
+
+- ASE calculators for NEP models (CPU and GPU)
+- File I/O for GPUMD formats
+- Tools for phonons, elastic properties, thermodynamics, entropy, and IR/Raman/dielectric-function spectra
+- Training setup utilities for NEP models
+
+## Commands
+
+### Build and install
+
+```bash
+# Rebuild the C++ extension in place (use this, not pip install -e .)
+python setup.py build_ext --inplace --force
+```
+
+A C++17 compiler is required and `setup.py` enforces the standard, and pybind11 must be available.
+
+`--force` is not optional in practice.
+`src/nepy/nepy.cpp` includes `nep.cpp`, `neighbor_nep.cpp` and `ewald_nep.cpp` instead of having
+them compiled separately, so setuptools sees one source file and skips the rebuild when only an
+included file changed.
+Without `--force` an edit to one of the included files silently has no effect.
+Rebuild after switching branches as well, since the compiled `.so` is a build artifact that a
+checkout leaves alone while `src/nepy/` changes underneath it.
+
+An extension built against a newer libstdc++ than the environment it runs in fails to import at
+all, with `ImportError: ... version GLIBCXX_... not found`.
+Rebuild in the environment you run in.
+Preloading the older library (`LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libstdc++.so.6`) makes the old
+binary import long enough to rebuild.
+
+### Tests
+
+```bash
+# Run all tests with coverage
+coverage run -m pytest --verbose tests/
+coverage report -m
+
+# Run a single test file
+pytest tests/test_cpunep.py -v
+
+# Run a single test
+pytest tests/test_cpunep.py::test_function_name -v
+```
+
+Run pytest from the project root, since the suite resolves fixture paths such as
+`tests/nep_models/` relative to the working directory.
+
+Tests that drive the `gpumd` or `nep` executable fail rather than skip when the executable is
+missing.
+With neither binary available the suite reports 54 failed and 910 passed (11 September 2026).
+Point `CALORINE_GPUMD_COMMAND` and `CALORINE_NEP_COMMAND` at a GPUMD build to run them.
+Those tests need a GPU as well.
+
+### Style and lint
+
+```bash
+flake8 calorine/ tests/ doc/
+```
+
+### Documentation
+
+```bash
+sphinx-build -W doc/ public/
+```
+
+## Code style
+
+- PEP8, max line length **100**, flake8-enforced (see `.flake8`)
+- Single quotes for strings, triple double-quotes for docstrings
+- **NumPy-style docstrings** required for all public functions and classes
+- Commit message prefixes: `BLD`, `BUG`, `DOC`, `ENH`, `MAINT`, `STY`, `TST`
+- **American English** throughout (code, comments, docstrings, documentation)
+- Expressive, full names for functions and variables (`get_number_of_structures`, not
+  `get_nbr_struct`)
+- New features come with documentation and tests
+- Delete code that is no longer used instead of committing it commented out
+
+## Writing style
+
+These rules cover all prose in the repository: documentation, docstrings, comments, commit
+messages, merge request descriptions, and the markdown cells of the tutorial notebooks.
+
+- Write one sentence per line, so that a diff shows which sentence changed.
+- Write short sentences.
+  Split a long one instead of joining clauses with commas.
+- Say a thing once, and cut a sentence that repeats an earlier one.
+- Describe the current state.
+  Do not write what a setting, a value, or a file previously was, and do not contrast with an
+  earlier release or an earlier version of the code, since git history already records it.
+  Explain a constraint by naming its cause, which is durable, instead of narrating the change
+  that revealed it.
+- Do not write what a thing is not, unless the negation carries information the reader needs.
+  State the mechanism positively.
+- Avoid long dashes (em dashes) and semicolons unless there is a strong reason to use one.
+- Avoid jargon and metaphor.
+  Name the concrete thing, for example "hiding them behind a compilation flag" rather than
+  "gating" them.
+- Keep docstrings compact.
+  Say what a parameter or a return value is, and stop.
+  Let the annotations carry the type, give a shape only where the caller cannot infer it, and
+  give units a clause where they are not obvious.
+
+### Unicode
+
+Write operators and arrows in ASCII: `->` instead of an arrow character, `*` instead of a
+multiplication sign, `a1` instead of a subscripted index.
+Keep letters and physical symbols literal: `Å`, `Δ`, `μ`.
+
+Keep literal Unicode characters as-is in file contents rather than escaping them to `\uXXXX`
+sequences.
+When writing JSON, notebooks included, pass `ensure_ascii=False` to `json.dump`/`json.dumps`,
+since the default escapes every non-ASCII character.
+
+## Notebooks and tutorials
+
+- Write to the intended file directly.
+  Do not use `tempfile` or a temporary directory in a tutorial, since the reader runs the same
+  commands and keeps the output.
+- A tutorial stands on its own.
+  Do not refer to another notebook for context.
+- Keep large data files out of the repository.
+  Point at a download instead.
+- Use raw strings where a literal backslash would otherwise have to be escaped.
+- The notebooks under `tutorials/` are symlinked into `doc/get_started/` and run in CI under
+  `pytest --nbmake`, so a notebook has to execute from top to bottom on a GPU runner.
+
+## Merge request descriptions
+
+When asked for an MR description: keep it brief and render it as a markdown code block so it can
+be copied directly.
+
+## Release notes
+
+Release notes are a flat bullet list with no section headers. Order: new features first, bug
+fixes after, maintenance/CI/docs last. Each item ends with the MR number(s) it covers.
+
+Format:
+```
+* short description of change !NNN
+* another change !NNN !NNN
+```
+
+Style rules:
+- Backtick-quote file names, function names, and CLI options (e.g. `` `read_structures` ``, `` `nep.txt` ``)
+- Keep each item to one line
+- Render the full list as a markdown code block so it can be copied directly
+
+To find MR numbers, run:
+```bash
+git log <prev_tag>..HEAD --format="%s%n%b" | grep "See merge request"
+```
+This prints lines like `See merge request materials-modeling/calorine!NNN`. Match each
+number to its commit subject from the same log. Verify against previous releases at
+`https://gitlab.com/api/v4/projects/materials-modeling%2Fcalorine/releases`.
+
+## Architecture
+
+### Package layout
+
+```
+calorine/
+  calculators/   # ASE Calculator subclasses: CPUNEP (pybind11 C++) and GPUNEP (calls the GPUMD executable)
+  env.py         # Runtime configuration via CALORINE_* environment variables
+  nep/           # NEP model I/O, descriptor/force evaluation, training setup, tensor-convention helpers
+  gpumd/         # Read/write GPUMD input/output files (XYZ, run files, thermo, HAC, etc.)
+  tools/         # Higher-level analysis: phonons, elastic stiffness, entropy, structure utils,
+                 # IR/Raman spectra, dielectric function, refractive index, batch NEP prediction
+
+src/nepy/        # C++ source for the CPU NEP implementation, wrapped via pybind11 into _nepy
+tests/           # pytest suite, test models in tests/nep_models/, example files in tests/example_files/
+tutorials/       # Jupyter notebooks, symlinked into doc/get_started/ for the Sphinx build
+doc/             # Sphinx docs
+```
+
+MACE model I/O utilities live on the branch `origin/feat/basic-support-for-mace` only.
+
+### Dependencies
+
+ase, numpy, pandas, scikit-learn and scipy are required.
+The `additional_features` extra carries phonopy and spglib, used by the phonon and structure
+tools, and torch and tqdm, used by `calorine.tools.entropy`.
+`entropy.py` substitutes placeholder objects for a missing torch, so importing `calorine.tools`
+works without it and only the entropy call itself needs torch.
+
+### Calculators
+
+- **CPUNEP** (`calorine/calculators/cpunep.py`) uses the `_nepy` C++ extension (built from
+  `src/nepy/nepy.cpp`) to evaluate NEP models on the CPU without GPUMD.
+- `CPUNEP._sync_nepy` keeps the backend in step with the attached structure.
+  It compares `atoms` against `_nepy_atoms`, a snapshot of what the backend last saw, and updates
+  symbols, masses, positions and cell from the difference.
+  Deriving the changes there rather than from the `system_changes` argument of `calculate` also
+  covers the gradient methods, which take no structure argument, and a structure that is modified
+  in place.
+  Masses are compared separately, since ASE does not track them and `NEPY` uses them for the
+  center of mass correction of the dipole gradient.
+  A `NEPY` object is bound to a fixed number of atoms, its setters writing into buffers they
+  cannot resize, so a change in the number of atoms rebuilds it.
+  Every sync that changes something clears `self.results`.
+- **GPUNEP** (`calorine/calculators/gpunep.py`) shells out to the `gpumd` binary, writing input
+  files and parsing outputs.
+  A single-point calculation runs one `dump_xyz` that writes positions and forces to `movie.xyz`
+  and reads the last frame back, with `precision double` because the default output carries fewer
+  digits than the forces do.
+  A charge model adds a second `dump_xyz`, writing `charge` and `bec` to `charges_and_bec.xyz`.
+- All calculators use ASE `Atoms` objects as the primary structure representation.
+
+### Environment variables
+
+`calorine.env.calorine_getenv(name)` looks up the `CALORINE_<name>` environment variable against a
+hardcoded `defaults` dict in `calorine/env.py`, raising `ValueError` for an unrecognized name.
+`GPUNEP` uses it to resolve `CALORINE_GPUMD_COMMAND` (default `'gpumd'`), and
+`calorine.tools.batch_predict_properties` uses it to resolve `CALORINE_NEP_COMMAND` (default
+`'nep'`) when no explicit `command` argument is passed.
+New environment variables belong in that `defaults` dict.
+`calorine.nep.nep.get_dipole_gradient`, `_dipole_gradient_nep` and `_predict_dipole_batch` follow
+the same pattern: their `nep_command` parameter defaults to `None` and is resolved to
+`calorine_getenv('NEP_COMMAND')` at call time rather than as a mutable default, so an explicit
+argument always takes precedence over the environment variable.
+
+### The NEP model
+
+The `calorine.nep` module handles the NEP model file format (NEP3/NEP4/NEP5/QNEP/TNEP) and
+provides `get_descriptors()` and `get_potential_forces_and_virials()`.
+
+`calorine.nep.model.Model` supports architecture manipulation (`add_species`, `remove_species`,
+`keep_species`, `augment`, `prune`, `reorder`, `set_restart_sigma`, `initialize_parameters`).
+Each of these returns a new `Model` via `copy.deepcopy` rather than mutating in place.
+`add_species`, `augment`, `prune` and `initialize_parameters` require `restart_parameters` to be
+loaded already (via `read_model(..., restart_file=...)` or `model.read_restart()`), while
+`remove_species` and `keep_species` work without one and prune the restart only if it is loaded.
+`reorder(order)` is different again.
+It only permutes `types`, and the positional `radial_cutoff`/`angular_cutoff` lists for
+typewise-cutoff models, since the per-species dicts are keyed by species name rather than by
+position, so it does not require restart parameters.
+It exists to align the species order of two models used jointly by GPUMD, for example a NEP
+potential and a TNEP dipole or polarizability model referenced together in `run.in`.
+`read_model()` and `Model.write()` also accept an optional `restart_file` argument to read or write
+`nep.restart` alongside `nep.txt` in one call.
+
+`Model.zbl_typewise_cutoff_factor` is `None` unless the `zbl` line in `nep.txt` carries an optional
+third value (`use_typewise_cutoff_zbl` during training).
+`read_model()` splits it off `zbl`, and `Model.write()` re-appends it to the `zbl` line only when
+it is set.
+There are no `radial_typewise_cutoff_factor`/`angular_typewise_cutoff_factor` counterparts, since
+`nep.txt` carries no such fields.
+
+`Model.charge_mode` (0, 1 or 2) records which qNEP Ewald-summation variant a
+`potential_with_charges` model uses, meaning real plus reciprocal space or reciprocal space only,
+and round-trips through `read_model()` and `Model.write()`.
+`augment(charge_head=True, charge_mode=...)` sets it when promoting a `potential` model to
+`potential_with_charges`, and requires a NEP4 `potential` model and a `charge_mode` of 1 or 2.
+
+The float-valued header fields (`cutoff` and `zbl`) go through `_format_header_float`, which uses
+`%g` as GPUMD does, so a cutoff of 6 is written as `6` rather than `6.0`, and falls back to full
+precision where `%g` would lose digits.
+`test_write_reproduces_nep_txt` pins the whole file against every model in `tests/nep_models/`,
+collected by glob so a fixture added later is covered.
+It compares after `rstrip`, since GPUMD writes a trailing space after the last element on the type
+line that calorine deliberately does not reproduce.
+`nep3_v3.8_BaZrO3_polarizability.txt` is excluded there, being the fixture for the polarizability
+header error that `read_model` raises on purpose.
+
+### Restart sigma discipline
+
+The structural methods never assign a sigma value themselves.
+`augment` initializes every parameter it creates to `mu = 0` and leaves the corresponding sigma
+unset (`NaN`), so the augmented model reproduces the original one and a restart continues from the
+state the original model reached.
+`remove_species`, `keep_species` and `prune` leave surviving parameters exactly as they were.
+`add_species` is the deliberate exception: it builds an entirely new sub-network, so it draws `mu`
+from `U(-1, 1)` with an optional `seed`, mimicking training from scratch.
+It supports NEP4 models only, while `augment` supports NEP3 and NEP4.
+
+`Model.set_restart_sigma` is the only method that assigns sigma, and `Model.write_restart` refuses
+to write while any sigma is still `NaN`.
+Its `component` selector accepts `'network_weights'`, `'descriptor'` and `'charge_head'`, its
+`strategy` accepts `'constant'`, `'scale_mu'` (the default, `max(floor, factor*|mu|)` with factor
+0.1), `'scale_sigma'`, `'uniform'` and `'normal'`, and its `target` accepts `'unset'` (the
+default), `'set'` and `'all'`.
+It bootstraps `restart_parameters` from the model when none is loaded, so a plain `nep.txt` can be
+turned into a restart.
+Freezing everything already trained is
+`set_restart_sigma(strategy='constant', value=0.0, target='set')`, which has to come before filling
+the unset entries, since `target='unset'` removes the distinction between old and new parameters.
+`Model.initialize_parameters` writes both the model parameters and the restart `mu` and never
+touches sigma, so the call order `augment` -> `initialize_parameters` -> `set_restart_sigma` is
+load-bearing: an unset sigma is the marker for a new parameter.
+
+`sqrt_epsilon_infinity` is the one parameter outside that discipline.
+`augment(charge_head=True)` starts it at the value of the `sqrt_epsilon_infinity` argument (1 by
+default, rejected unless positive) rather than at zero, and `initialize_parameters` skips it under
+every `strategy`, `target`, `species` and `component`, so `component='charge_head'` reaches
+`w1_charge` alone.
+`epsilon_infinity` is the square of it, the high-frequency dielectric constant, so a value drawn
+from `U(-1, 1)` is not a starting point: seed 4 gives -6.15e-4, hence an `epsilon_infinity` of
+3.8e-7.
+The sigma is still left unset, as for any other new parameter.
+Both `nep.txt` and `nep.restart` hold the **linear** value.
+`epsilon_infinity` never divides anything: its only use is `scale_bec`, which multiplies all nine
+BEC components by `sqrt_eps_inf`.
+
+### Parameter counts
+
+`Model.n_frozen_parameters` (sigma exactly 0) and `Model.n_unset_parameters` (sigma `NaN`) return
+`None` when no restart is loaded.
+`Model.parameter_counts` is a per-component dict whose values are `{'total', 'frozen', 'unset'}`
+with a restart loaded and `{'total'}` only without one.
+A useful invariant, which holds for all 20 readable models in `tests/nep_models/`: the
+`parameter_counts` totals plus `len(q_scaler)` equal `n_parameters`.
+
+### Registering a new parameter head
+
+A head added to `ann_parameters` must also be registered in `_RESTART_COMPONENTS`,
+`_restart_leaves`, `_new_restart_parameters_from_model` and `_parameter_component` in
+`calorine/nep/model.py`.
+There are two parallel traversals and a head has to be known to both.
+`_restart_leaves` walks the restart and drives `set_restart_sigma`, the `write_restart` NaN guard,
+the restart bootstrap, and the with-restart `parameter_counts`, so an unregistered head is silently
+exempt from all four and gets written out as a literal `nan`.
+`_model_parameter_leaves` walks the model instead, classifying each head via
+`_parameter_component`, and drives `initialize_parameters` and the without-restart
+`parameter_counts`.
+An unregistered head there falls through to `network_weights`, so a `component=`-restricted call
+reaches the wrong set of parameters without raising.
+`test_restart_leaves_reaches_every_ann_parameter` in `tests/test_nep_model.py` guards the restart
+traversal.
+The model traversal has no guard, so a head registered in one traversal and not in the other is
+not caught by the test suite.
+The guard reaches only models that ship a restart, so a head belonging to a version whose restart
+cannot be read is exempt from it.
+
+### Output biases
+
+How many output biases a network pass carries comes from
+`_number_of_output_biases(version, n_types, is_model_with_charges)` and from nowhere else.
+All of `read_model`, `Model.read_restart`, `_sort_ann_parameters` and
+`_recalculate_parameter_counts` call it, so the count that slices the ANN block cannot differ from
+the count that parses it.
+It is 2 for a charge model, `sqrt_epsilon_infinity` preceding the global bias, `1 + n_types` for
+NEP5, and 1 otherwise, and it counts **one network pass**: a polarizability model runs two, which
+is why `read_restart` doubles `n_base_ann` afterwards rather than doubling the bias count.
+If a new model type changes the bias layout, change that helper and nothing else.
+
+### Writing nep.in from a model
+
+`Model.training_parameters` returns every `nep.in` keyword that describes the model, and
+`Model.write_nepfile(filename, parameters=None)` writes them out, optionally merging in training
+parameters read from an existing `nep.in`.
+Any model keyword in `parameters` is discarded in favor of the value of the model, with a warning
+naming both, and a keyword that does not apply to the model at all, a `zbl` line for a model
+without ZBL repulsion or a `charge_mode` line for a model without charges, is removed rather than
+carried over.
+Note the asymmetry with the module-level `write_nepfile(parameters, dirname)`, which takes a
+*directory*: the method takes a *file name*, as `Model.write` and `Model.write_restart` do.
+
+The keyword set is not free to drift.
+It must match what `Parameters::compare_with_nep_txt` (`src/main_nep/parameters.cu` in GPUMD)
+checks a supplied `nep.in` against, since `nep` refuses to run on a disagreement.
+`test_training_parameters_covers_every_checked_keyword` pins the exact set per model kind, so a
+keyword that stops being written, or starts being written for the wrong kind of model, fails there
+rather than in a training run.
+Insertion order is part of the contract too: `type` must precede `cutoff`, which `nep` sizes by the
+number of types.
+Three keywords are only partly model-determined.
+`mode` is a synonym of `model_type`.
+A `flip_charge` value following the mode on a `charge_mode` line configures the training run, so it
+is kept while the mode itself comes from the model.
+`use_typewise_cutoff_zbl` may appear bare, which requests the default factor of 0.7.
+Two model states cannot be expressed in `nep.in` at all and are reported with a warning rather than
+written out wrongly: a flexible ZBL potential (`zbl 0 0` in `nep.txt`, requested by placing a
+`zbl.in` file next to `nep.in`) and ZBL cutoffs whose inner value is not half the outer one.
+
+### Batch prediction and run directories
+
+`calorine.tools.batch_predict_properties` (`calorine/tools/prediction.py`) evaluates a NEP model for
+a list of structures in one pass by driving the `prediction` mode of the `nep` executable.
+It writes `nep.in`, `nep.txt` and `train.xyz` to a temporary or given directory, runs `nep`, and
+parses the result via `calorine.nep.io.read_structures`.
+This is substantially faster than evaluating structures one at a time with `CPUNEP` or `GPUNEP`,
+since all structures transfer to the GPU in a single pass.
+It takes the whole `nep.in` keyword set from `Model.training_parameters` rather than mapping
+`model_type` and `charge_mode` itself, so that derivation stays in one place.
+
+Reusing a run directory warns on the files of an earlier run, not on a non-empty directory.
+`GPUNEP.run_custom_md` and `batch_predict_properties` each hold a `_PREVIOUS_RUN_FILES` tuple and a
+`_find_previous_run_files` helper, listing the input and output files of `gpumd` and of `nep`
+respectively, plus anything ending in `.out` so the output of every keyword is covered without
+enumerating it.
+The warning names the files it found.
+The two helpers are deliberately separate, since the two executables leave different files behind.
+A directory holding only the `nep.txt` the model itself is loaded from is not flagged, and the
+`stderr` file of `GPUNEP` is left out because the shell creates it on every run.
+
+### Training setup
+
+`calorine.nep.setup_training` (`calorine/nep/training_factory.py`) supports three mutually
+exclusive `mode`s.
+`'kfold'` and `'bagging'` split a single `structures` list, writing `nepmodel_full` and
+`nepmodel_split*` directories, while `'fixed'` takes pre-defined
+`train_structures`/`test_structures` directly, writes a single `nepmodel` directory, and forbids
+`structures`, `n_splits`, `train_fraction` and `enforced_structures` from also being set.
+`setup_fine_tuning_nep89` validates `parameters` against a blacklist (`nep89_parameters`, the keys
+NEP89 fine-tuning fixes) rather than a whitelist, so any parameter not among the fixed defaults of
+NEP89 is allowed through.
+
+### GPUMD file I/O
+
+`calorine.gpumd.io` contains readers and writers for the GPUMD file formats (`read_xyz`,
+`write_xyz`, `read_runfile`, `write_runfile`, `read_thermo`, `read_hac`, `read_kappa`, `read_msd`
+and more).
+
+`read_thermo` identifies the column layout by the number of columns (9, 12, 15 or 18) and raises
+for any other count, so a run that writes columns beyond those layouts is rejected rather than
+mislabeled.
+`read_xyz` wraps the ASE reader because ASE mishandles the velocities, which have to be converted
+from GPUMD units (Å/fs) to ASE units.
+`read_runfile` casts the value of `time_step`, `velocity`, `dump_thermo`, `dump_restart` and `run`
+to a number, and for `dump_xyz` casts only the leading dump interval, keeping the file name and any
+flags such as `precision double force` as strings.
+GPUMD no longer has a `dump_position` keyword, so `read_runfile` does not handle one.
+
+`calorine.tools.spectra` (IR, Raman, dielectric function) and `calorine.tools.kramers_kronig`
+operate on GPUMD time-series output (`dpdt.out`, `dipole.out`, `polarizability.out`, read via
+`calorine.gpumd.io.read_dpdt`, `read_dipole` and `read_polarizability`) as pandas DataFrames rather
+than as ASE `Atoms` objects, unlike the phonon and elastic tools.
+
+### C++ extension
+
+The `_nepy` module is a pybind11 extension compiled from `src/nepy/nepy.cpp`, and it has to be
+rebuilt whenever the C++ source changes (see "Build and install" above).
+
+`src/nepy/nep.cpp` still carries a `charge_mode == 3` branch that nothing can reach, mode 3 being
+rejected by `read_structures` and gone from GPUMD.
+
+### Testing models
+
+`tests/nep_models/` contains real NEP model files for the NEP3/NEP4/NEP5/QNEP/TNEP variants used by
+the calculator and NEP module tests.
+The charge-model files are `nep_cm0.txt` (standard NEP4), `nep_cm1.txt` (`nep4_charge1`),
+`nep_cm2.txt` (`nep4_charge2`) and `qnep_BTO.txt` (also `nep4_charge1`).
+
+Only two models ship restart data, `nep3_benzene.restart` and `nep4_PbTe.restart`.
+Since `add_species`, `augment`, `prune` and `initialize_parameters` all require
+`restart_parameters`, those two are the only models such tests can use.
+
+`tests/example_files/` contains example input and output files used by tests, including `nep/` (NEP
+training outputs) and `qnep/` (qNEP training outputs with `charge_test.out` and `bec_test.out`).
+
+### read_structures and charge models
+
+`calorine.nep.read_structures` (in `calorine/nep/io.py`) reads NEP training output.
+Valid charge modes are 0, 1 and 2 (qNEP), enforced by a `charge_mode not in [0, 1, 2]` check.
+Modes 1 and 2 cause `charge_*.out` and `bec_*.out` to be parsed (condition `charge_mode in [1, 2]`).
+
+`read_nepfile` (also in `calorine/nep/io.py`) parses `n_max`, `l_max`, `basis_size` and
+`charge_mode` from `nep.in` as **lists of ints** rather than scalars, since `charge_mode` may carry
+an optional second `flip_charge` value (`charge_mode <mode> [flip_charge]`).
+`read_structures` extracts the mode via `nep_info.get('charge_mode', [0])[0]`.
+
+**BEC NaN handling:** GPUMD writes zeros for both the predicted and the target columns in
+`bec_*.out` when a structure has no BEC target data.
+`read_structures` detects this by checking whether the associated xyz file contains a `'bec'` array
+(`'bec' not in s.arrays`).
+When it is absent, both `bec_target` and `bec_predicted` in `s.arrays` are replaced with `np.nan`
+arrays of shape `(nat, 9)`, which lets callers filter structures without BEC targets via
+`np.isnan`.
+
+**In tests**, use `structure.arrays['bec'] = becs` (direct dict assignment) rather than
+`structure.new_array('bec', becs)` when setting the BEC signal in test setup functions that may be
+called more than once on the same structure, since `new_array` raises `RuntimeError` if the key
+already exists.
+
+### read_structures and per-atom properties
+
+When `nep.in` for a TNEP model sets `atomic_v 1`, the dipole and polarizability target and
+predicted values are per-atom rather than per-structure.
+`read_structures` moves them from `structure.info` into `structure.arrays` as `atomic_v_target` and
+`atomic_v_predicted`, reading them from the same `dipole_*.out`/`polarizability_*.out` files used
+for the per-structure case and deleting the original `dipole`/`polarizability` keys.
+`get_parity_data` branches on `global_properties` against `per_atom_properties` to know whether to
+read from `.info` or from `.arrays`.
+
+The `norm` selection of `get_parity_data` for `atomic_v` branches on shape.
+A 3-component per-atom dipole uses a plain Euclidean norm, while a 6-component per-atom
+polarizability (reduced-Voigt form) is expanded to a full 3x3 tensor via
+`voigt_6_to_full_3x3_stress` before taking the Frobenius norm.
+Norming the reduced-6 array directly would misweight the off-diagonal terms.
+
+### Tensor component ordering (Voigt conventions)
+
+`calorine/nep/tensor_conventions.py` is the single source of truth for rank-2-tensor component
+ordering, used by `calculators/cpunep.py`, `nep/io.py`, `nep/nep.py` and `tools/prediction.py`.
+Three conventions coexist and must not be conflated:
+
+- `ASE_VOIGT6_ORDER` (`xx,yy,zz,yz,xz,xy`): the convention used by ASE itself.
+  The public API of calorine (`atoms.get_stress()`, `get_parity_data`,
+  `batch_predict_properties`) always exposes rank-2 tensors in this order.
+- `NEP_REDUCED6_ORDER` (`xx,yy,zz,xy,yz,xz`): the native order of the
+  `virial_*.out`/`stress_*.out`/`polarizability_*.out` files produced by the standalone `nep`
+  executable, and of the per-atom virial and `get_polarizability()` output produced by `src/nepy`.
+- `BEC_FULL9_ORDER`: raw, row-major, unreduced full-3x3 (`xx,xy,xz,yx,yy,yz,zx,zy,zz`).
+  BEC is not symmetric, so it has no reduced-6 form.
+  It is used as-is by `src/nepy`, by `nep_charge.cu` in GPUMD, and by `dump_xyz.cu`.
+
+`reduced6_to_full_3x3`, `reduced6_permutation` and `nep_reduced6_to_ase_voigt6` convert between
+these.
+`calorine.nep.io.read_structures` converts virial, stress and polarizability columns from
+`NEP_REDUCED6_ORDER` to `ASE_VOIGT6_ORDER` immediately on parsing, so `structure.info`,
+`structure.arrays` and the default component labels of `get_parity_data` always agree.
+The `thermo.out` file written by GPUMD itself, parsed by `GPUNEP`, is a separate case.
+`dump_thermo.cu` in GPUMD already writes it in ASE-Voigt order internally, so `GPUNEP` must *not*
+re-permute it.
+When adding a parser for a new GPUMD-family output file, check which convention that specific file
+uses instead of assuming one of the existing helpers applies.
+
+### Reading loss files
+
+`calorine.nep.read_loss` indexes rows by position, as `range(100, len(data) * 100 + 1, 100)`, and
+never reads the step column of the file, so a restart that resets that counter does not affect it.
+Combining two runs across a restart needs only the two calls, a shift of the second index by the
+last index of the first, and a concatenation.
+Check what an existing function actually does before writing a helper around a data quirk, since it
+may already be immune for a reason its docstring does not state.
+
+### ASE behavior that surprises
+
+ASE routes the extxyz `charge` column to the calculator, so `get_charges()` works while
+`get_array('charge')` raises and `get_initial_charges()` returns zeros.
+Any other per-atom column lands in `arrays` normally.
+
+ASE collapses a `:R:1` property to shape `(N,)`, so a model with `M_max == 1` hands back a
+different rank than one with `M_max == 3`.
+Reshape explicitly wherever the width is set by the data.
+
+### Traps when verifying against GPUMD output
+
+`dump_xyz` appends, so reading `lines[2:2+n]` reads the oldest frame and a check can report the
+output of an earlier run.
+Start from a clean directory, or read the last frame.
+
+An angular cutoff below the minimum pair separation in the training set leaves every angular
+descriptor component identically zero, so the scaler divides by a zero range and every RMSE is
+`nan` from the first generation.
+The `nep` log shows it as "Average number of neighbors for one atom = 0".
+Charge modes on the same data still report finite losses, which makes it easy to read as a defect
+in plain NEP.
+
+### Reference implementations
+
+A local checkout of GPUMD, for example `~/repos/GPUMD`, is the **algorithmic reference** and the
+ground truth for correctness.
+`src/nepy/` is the **reference CPU implementation** and is ahead of the standalone NEP_CPU
+repository, whose changes have not been transferred yet.
+When CPU and GPU results disagree, verify CPU correctness with finite differences before concluding
+GPUMD is wrong.
+
+### Current upstream GPUMD state
+
+Checked against GPUMD at commit `a8416f34`, 6 September 2026.
+Re-check the commit before relying on this, since it is a snapshot of a repository that moves.
+
+- `charge_mode` accepts 0, 1 or 2 only, mode 3 having been removed in May 2026.
+  Both modes 1 and 2 use `NEP_Charge` (Ewald summation, `nep_charge.cu`).
+- `nep` checks that the hyperparameters `nep.in` implies, defaults included, agree with a `nep.txt`
+  supplied alongside it, and reports a disagreement naming the keyword (`d7bc26d3`, guarded by
+  `tests_pytest/test_nep_model_consistency.py`).
+  This closes a class of silent failure: a default that changes upstream leaves an unchanged
+  `nep.in` describing a different model, with no error.
+- `nep` writes `nep4_charge1`/`nep4_charge2` headers, plus an optional `_zbl`, to `nep.txt`.
+- An optional second parameter `flip_charge` (0 or 1) may follow the mode number in `nep.in`.
+- `l_max` in `nep.in` accepts up to 7 values:
+  `L_max [has_q_222] [has_q_1111] [has_q_112] [has_q_123] [has_q_233] [has_q_134]`.
+  The `L_max` range is 2 to 8.
+  The four last flags enable additional higher-body descriptor types.
+  Python I/O in calorine and the CPU extension (`src/nepy/`) support all of them.
+
+**The `l_max` line: naming and parsing.**
+The layers name the same two terms differently.
+GPUMD and `src/nepy/` call the four-body and five-body terms `has_q_222` and `has_q_1111`, while
+the Python `Model` calls them `l_max_4b` and `l_max_5b` and reserves the `has_q_*` names for
+`has_q_112`, `has_q_123`, `has_q_233` and `has_q_134`.
+In `nep.txt` the four-body field is written as `2` rather than `1` (see the `fprintf` in
+`src/main_nep/fitness.cu`), so a reader must test each flag for truth instead of summing the flags
+into `num_L`.
+`src/nepy/nep.cpp` mirrors `read_nep_potential` in `src/force/nep.cu`.
+The standalone NEP_CPU repository treats any value above 1 as an earlier format and silently
+discards the four `has_q_*` flags that follow, which shortens the descriptor and produces wrong
+energies and forces instead of an error.
+It needs the same fix.
+
+### Continuous integration
+
+`.gitlab-ci.yml` builds with `pip3 install --no-deps --target=$INSTDIR_LINUX .` and puts that
+directory on `PYTHONPATH`, so the pipeline runs against the dependency versions baked into the
+image.
+Whether calorine works against the newest dependencies is a separate question, answered by the
+scheduled `fresh_install` job, which installs into a fresh venv, is allowed to fail, and prints the
+pytest warnings summary so a coming incompatibility becomes visible before it turns into a failure.
+The documentation job runs `sphinx-build -W`, so a warning fails the build.
+The tutorial notebooks run under `pytest --nbmake` on a GPU runner, as a manual job.
