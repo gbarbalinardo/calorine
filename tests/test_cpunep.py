@@ -428,6 +428,37 @@ def test_get_potential_posix_path(PbTe):
     assert np.isclose(energy, -4.909041589570421, atol=1e-12, rtol=1e-6)
 
 
+@pytest.mark.parametrize('kept_lines, block', [
+    (12, 'network parameters'),
+    (-5, 'descriptor scaler'),
+])
+def test_truncated_model_file_raises(tmp_path, kept_lines, block):
+    """A model file holding fewer values than its header describes must raise.
+
+    The parameter block of nep.txt carries one value per line, and a line past the end of the
+    file yields no tokens, so reading it without a check goes past the end of the file. The
+    two cases truncate inside the network parameters and inside the descriptor scaler, which
+    are read by separate loops.
+    """
+    lines = Path('tests/nep_models/nep4_PbTe.txt').read_text().rstrip('\n').split('\n')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines[:kept_lines]) + '\n')
+    with pytest.raises(RuntimeError, match=block):
+        CPUNEP(str(p), atoms=bulk('PbTe', crystalstructure='rocksalt', a=6.0))
+
+
+def test_truncated_model_file_raises_in_the_nep_module(tmp_path):
+    """The nep module builds the backend through its own path, which must raise as well."""
+    from calorine.nep import get_descriptors
+
+    lines = Path('tests/nep_models/nep4_PbTe.txt').read_text().rstrip('\n').split('\n')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines[:12]) + '\n')
+    with pytest.raises(RuntimeError, match='fewer values than its header describes'):
+        get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
+                        model_filename=str(p))
+
+
 def test_get_potential_and_forces_no_cell():
     """Should raise error if no cell is supplied"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
