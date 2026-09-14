@@ -1146,10 +1146,24 @@ def test_read_structures_malformed_nep_files(tmpdir, model_type, charge_mode, sn
 
 
 def test_write_nepfile_string_value(tmp_path):
+    p = tmp_path / 'nep.in'
     params = {'save_potential': '5000 0 0'}
-    write_nepfile(params, str(tmp_path))
-    result = read_nepfile(str(tmp_path / 'nep.in'))
+    write_nepfile(str(p), params)
+    result = read_nepfile(str(p))
     assert result['save_potential'] == '5000 0 0'
+
+
+def test_write_nepfile_accepts_arbitrary_filename(tmp_path):
+    p = tmp_path / 'nep_stage2.in'
+    params = {'save_potential': '5000 0 0'}
+    write_nepfile(str(p), params)
+    result = read_nepfile(str(p))
+    assert result == params
+
+
+def test_write_nepfile_missing_parent_directory(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        write_nepfile(str(tmp_path / 'absent' / 'nep.in'), {'generation': 100})
 
 
 def test_read_write_nepfile_int_vs_float_list_formatting(tmp_path):
@@ -1173,7 +1187,7 @@ def test_read_write_nepfile_int_vs_float_list_formatting(tmp_path):
 
     out_dir = tmp_path / 'roundtrip'
     out_dir.mkdir()
-    write_nepfile(settings, str(out_dir))
+    write_nepfile(str(out_dir / 'nep.in'), settings)
     text = (out_dir / 'nep.in').read_text()
     assert 'n_max  8 6\n' in text
     assert 'l_max  4\n' in text

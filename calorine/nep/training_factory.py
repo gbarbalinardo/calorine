@@ -2,7 +2,7 @@ import warnings
 from os import makedirs
 from pathlib import Path
 from os.path import exists, join as join_path, relpath
-from typing import NamedTuple
+from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -11,7 +11,7 @@ from sklearn.model_selection import KFold
 from .io import write_nepfile, write_structures
 
 
-def setup_training(parameters: NamedTuple,
+def setup_training(parameters: dict[str, Any],
                    structures: list[Atoms] = None,
                    train_structures: list[Atoms] = None,
                    test_structures: list[Atoms] = None,
@@ -104,7 +104,7 @@ def setup_training(parameters: NamedTuple,
                       train_structures=train_structures, test_structures=test_structures)
 
 
-def _prepare_training(parameters: NamedTuple,
+def _prepare_training(parameters: dict[str, Any],
                       structures: list[Atoms],
                       enforced_structures: list[int],
                       rootdir: str,
@@ -128,13 +128,13 @@ def _prepare_training(parameters: NamedTuple,
         makedirs(dirname, exist_ok=True)
         write_structures(join_path(dirname, 'train.xyz'), train_structures)
         write_structures(join_path(dirname, 'test.xyz'), test_structures)
-        write_nepfile(parameters, dirname)
+        write_nepfile(join_path(dirname, 'nep.in'), parameters)
         return
 
     dirname = join_path(rootdir, 'nepmodel_full')
     makedirs(dirname, exist_ok=True)
     _write_structures(structures, dirname, list(set(range(len(structures)))), [0])
-    write_nepfile(parameters, dirname)
+    write_nepfile(join_path(dirname, 'nep.in'), parameters)
 
     if n_splits is None:
         return
@@ -157,7 +157,7 @@ def _prepare_training(parameters: NamedTuple,
             dirname = join_path(rootdir, subdir)
             makedirs(dirname, exist_ok=True)
             _write_structures(structures, dirname, train_selection, test_selection)
-            write_nepfile(parameters, dirname)
+            write_nepfile(join_path(dirname, 'nep.in'), parameters)
 
     elif mode == 'bagging':
         for k in range(n_splits):
@@ -180,7 +180,7 @@ def _prepare_training(parameters: NamedTuple,
             dirname = join_path(rootdir, f'nepmodel_split{k+1}')
             makedirs(dirname, exist_ok=True)
             _write_structures(structures, dirname, train_selection, test_selection)
-            write_nepfile(parameters, dirname)
+            write_nepfile(join_path(dirname, 'nep.in'), parameters)
 
     else:
         raise ValueError(f'Unknown value for mode: {mode}.')
@@ -202,7 +202,7 @@ def _write_structures(structures: list[Atoms],
         [s for k, s in enumerate(structures) if k in test_selection])
 
 
-def setup_fine_tuning_nep89(parameters: NamedTuple,
+def setup_fine_tuning_nep89(parameters: dict[str, Any],
                             nep: Path,
                             restart: Path,
                             **kwargs_to_setup_training) -> None:
