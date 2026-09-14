@@ -323,6 +323,7 @@ class CPUNEP(Calculator):
             stress = full_3x3_to_voigt_6_stress(stress)
 
             self.results['energy'] = energy
+            self.results['energies'] = energies_per_atom
             self.results['forces'] = forces_per_atom
             self.results['stress'] = stress
             self.results['stresses'] = stresses_per_atom
