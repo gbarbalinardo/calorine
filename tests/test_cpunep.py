@@ -240,6 +240,38 @@ def test_get_potential_forces_and_stress_debug(tmpdir, PbTe):
         assert 'total number of parameters = 2281.' in all_lines
 
 
+def test_get_potential_energies(PbTe):
+    """The per-atom energies must be available and sum to the total energy.
+
+    The backend returns the energy per atom and the total is built from it, so the two
+    cannot disagree. `energies` is listed among the implemented properties, so asking for
+    it has to give an answer rather than raise.
+    """
+    calc = CPUNEP('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt')
+    PbTe.calc = calc
+    energies = PbTe.get_potential_energies()
+    assert energies.shape == (len(PbTe),)
+    assert np.isclose(energies.sum(), PbTe.get_potential_energy(), atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep4_PbTe.txt',
+    'tests/nep_models/nep5_PbTe.txt',
+    'tests/nep_models/nep_cm1.txt',
+])
+def test_get_potential_energies_for_every_potential_model(nep_file):
+    """Every model that predicts an energy has to report it per atom as well."""
+    if 'cm1' in nep_file:
+        positions = [[0, 0, 0], [0.5, 0.5, 0.5], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0]]
+        atoms = Atoms('BaTiO3', positions=positions, pbc=True, cell=3 * [3.9])
+    else:
+        atoms = bulk('PbTe', crystalstructure='rocksalt', a=6.0) * (2, 2, 2)
+    atoms.calc = CPUNEP(nep_file)
+    energies = atoms.get_potential_energies()
+    assert energies.shape == (len(atoms),)
+    assert np.isclose(energies.sum(), atoms.get_potential_energy(), atol=1e-12, rtol=0)
+
+
 def test_get_tress_non_voigt_NEP3(PbTe):
     """NEP3 model supplied. Compares results to output from `nep_cpu`"""
     nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
