@@ -1,6 +1,6 @@
 from os.path import exists
 from os.path import join as join_path
-from typing import Any, Iterable, NamedTuple, TextIO
+from typing import Any, Iterable, TextIO
 from warnings import warn
 
 import numpy as np
@@ -113,18 +113,19 @@ def write_structures(outfile: str, structures: list[Atoms]) -> None:
             _write_structure_in_nep_format(structure, f)
 
 
-def _write_nepfile_to_path(parameters: dict[str, Any], filename: str) -> None:
+def write_nepfile(filename: str, parameters: dict[str, Any]) -> None:
     """Writes a `nep.in` configuration to the given file name.
 
-    Keys are written in the order in which they appear in :attr:`parameters`, which matters
+    Keys are written in the order in which they appear in ``parameters``, which matters
     because the `nep` executable rejects a ``cutoff`` line that precedes the ``type`` line.
 
     Parameters
     ----------
+    filename
+        Name of the file to write.
+        The parent directory must exist.
     parameters
         input parameters; see `here <https://gpumd.org/nep/input_parameters/index.html>`__
-    filename
-        name of the file to write
     """
     with open(filename, 'w') as f:
         for key, val in parameters.items():
@@ -134,19 +135,6 @@ def _write_nepfile_to_path(parameters: dict[str, Any], filename: str) -> None:
             else:
                 f.write(f'{val}')
             f.write('\n')
-
-
-def write_nepfile(parameters: NamedTuple, dirname: str) -> None:
-    """Writes parameters file for NEP construction.
-
-    Parameters
-    ----------
-    parameters
-        input parameters; see `here <https://gpumd.org/nep/input_parameters/index.html>`__
-    dirname
-        directory in which to place input file and links
-    """
-    _write_nepfile_to_path(parameters, join_path(dirname, 'nep.in'))
 
 
 def read_nepfile(filename: str) -> dict[str, Any]:

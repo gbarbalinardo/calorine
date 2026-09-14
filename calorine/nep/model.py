@@ -7,7 +7,7 @@ from warnings import warn
 
 import numpy as np
 
-from calorine.nep.io import _write_nepfile_to_path
+from calorine.nep.io import write_nepfile as _write_nepfile
 
 NetworkWeights = dict[str, dict[str, np.ndarray]]
 DescriptorWeights = dict[tuple[str, str], np.ndarray]
@@ -1077,14 +1077,11 @@ class Model:
         value of the model, with a warning naming what was dropped, since such a value refers
         to whichever model that file was written for and not to this one.
 
-        Note that unlike :func:`write_nepfile <calorine.nep.write_nepfile>`, which takes the
-        name of a directory, this method takes the name of a file, as :meth:`write` and
-        :meth:`write_restart` do.
-
         Parameters
         ----------
         filename
             Name of the file to write, conventionally ``nep.in``.
+            The parent directory must exist.
         parameters
             Training parameters to include, such as ``generation``, ``batch`` and
             ``lambda_e``. Keywords that describe the model are ignored.
@@ -1098,10 +1095,12 @@ class Model:
         -------
         Add a species to a model and write the input files needed to continue training it::
 
+            >>> from pathlib import Path
             >>> from calorine.nep import read_model, read_nepfile
             >>> model = read_model('nep.txt', restart_file='nep.restart')
             >>> extended = model.add_species(['Cl'], seed=42)
             >>> parameters = read_nepfile('nep.in')
+            >>> Path('new').mkdir()
             >>> extended.write('new/nep.txt', restart_file='new/nep.restart')
             >>> extended.write_nepfile('new/nep.in', parameters)
 
@@ -1139,7 +1138,7 @@ class Model:
                     lines.append(f'  {key}: {supplied} -> {_format_nepfile_value(model_value)}')
             warn('The following nep.in parameters were overridden by the model:\n'
                  + '\n'.join(lines))
-        _write_nepfile_to_path(merged, filename)
+        _write_nepfile(filename, merged)
 
     @property
     def n_frozen_parameters(self) -> int | None:

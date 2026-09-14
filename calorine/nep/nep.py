@@ -774,7 +774,7 @@ def _predict_dipole_batch(
             neuron=model.n_neuron,
         )
 
-        write_nepfile(parameters, directory)
+        write_nepfile(join_path(directory, 'nep.in'), parameters)
         file = join_path(directory, 'train.xyz')
         with warnings.catch_warnings():
             # this function only ever predicts dipoles; the input stress of the

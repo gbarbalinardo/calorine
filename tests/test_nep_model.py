@@ -1988,7 +1988,7 @@ def test_training_parameters_roundtrip(tmp_path):
 
     m = _load_nep4()
     p = m.training_parameters
-    write_nepfile(p, str(tmp_path))
+    write_nepfile(str(tmp_path / 'nep.in'), p)
     p2 = read_nepfile(str(tmp_path / 'nep.in'))
     assert p2['neuron'] == m.n_neuron
     assert p2['version'] == m.version

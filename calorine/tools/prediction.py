@@ -133,7 +133,7 @@ def batch_predict_properties(
             model_obj.write(os.path.join(directory, 'nep.txt'))
         else:
             shutil.copy2(model, os.path.join(directory, 'nep.txt'))
-        write_nepfile(parameters, directory)
+        write_nepfile(os.path.join(directory, 'nep.in'), parameters)
 
         prepared_structures = []
         for structure in structures:
