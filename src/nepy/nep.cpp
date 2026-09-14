@@ -30,6 +30,7 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 #include <iostream>
 #include <iterator>
 #include <sstream>
+#include <stdexcept>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string>
@@ -1907,6 +1908,21 @@ double get_double_from_token(const std::string& token, const char* filename, con
   return value;
 }
 
+// Reads one value from a line of its own, the way the parameter block of nep.txt is written.
+// A line past the end of the file yields no tokens at all, so a file holding fewer values
+// than its header describes would otherwise be read past its end.
+double get_value_from_line(
+  std::ifstream& input, const std::string& filename, const std::string& block)
+{
+  std::vector<std::string> tokens = get_tokens(input);
+  if (tokens.empty()) {
+    throw std::runtime_error(
+      "Reached the end of " + filename + " while reading the " + block +
+      ". The file holds fewer values than its header describes.");
+  }
+  return get_double_from_token(tokens[0], __FILE__, __LINE__);
+}
+
 } // namespace
 
 NEP::NEP() {}
@@ -2179,21 +2195,18 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   // NN and descriptor parameters
   parameters.resize(annmb.num_para);
   for (int n = 0; n < annmb.num_para; ++n) {
-    tokens = get_tokens(input);
-    parameters[n] = get_double_from_token(tokens[0], __FILE__, __LINE__);
+    parameters[n] = get_value_from_line(input, potential_filename, "network parameters");
   }
   update_potential(parameters.data(), annmb);
   for (int d = 0; d < annmb.dim; ++d) {
-    tokens = get_tokens(input);
-    paramb.q_scaler[d] = get_double_from_token(tokens[0], __FILE__, __LINE__);
+    paramb.q_scaler[d] = get_value_from_line(input, potential_filename, "descriptor scaler");
   }
 
   // flexible zbl potential parameters if (zbl.flexibled)
   if (zbl.flexibled) {
     int num_type_zbl = (paramb.num_types * (paramb.num_types + 1)) / 2;
     for (int d = 0; d < 10 * num_type_zbl; ++d) {
-      tokens = get_tokens(input);
-      zbl.para[d] = get_double_from_token(tokens[0], __FILE__, __LINE__);
+      zbl.para[d] = get_value_from_line(input, potential_filename, "flexible ZBL parameters");
     }
     zbl.num_types = paramb.num_types;
   }
