@@ -23,8 +23,8 @@ def PbTe():
 @pytest.fixture
 def PbTe_descriptors(PbTe):
     """Yield the descriptors for two structures."""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep4)
     return descriptors_PbTe
 
 

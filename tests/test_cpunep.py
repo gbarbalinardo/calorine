@@ -63,11 +63,6 @@ def BTO():
 
 
 @pytest.fixture
-def BaZrO3():
-    return read('tests/example_files/polarizability/BaZrO3.xyz')
-
-
-@pytest.fixture
 def H2O():
     return read('tests/example_files/polarizability/H2O.xyz')
 
@@ -80,14 +75,14 @@ def PbTeBulk():
 
 
 @pytest.fixture
-def NEP3File():
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    return nep3
+def NEP4File():
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    return nep4
 
 
 @pytest.fixture
-def NEP3CPUNEP(NEP3File):
-    calc = CPUNEP(NEP3File)
+def NEP4CPUNEP(NEP4File):
+    calc = CPUNEP(NEP4File)
     return calc
 
 
@@ -109,19 +104,8 @@ def ChargeCPUNEP():
 
 
 @pytest.fixture
-def PolarizabilityFileNEP3():
-    return 'tests/nep_models/nep3_polarizability_BaZrO3.txt'
-
-
-@pytest.fixture
 def PolarizabilityFileNEP4():
     return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
-
-
-@pytest.fixture
-def PolarizabilityNEP3CPUNEP(PolarizabilityFileNEP3):
-    calc = CPUNEP(PolarizabilityFileNEP3, debug=True)
-    return calc
 
 
 @pytest.fixture
@@ -143,20 +127,20 @@ def get_expected_stress(path, voigt=True):
 
 
 # --- get_potential_forces_and_virials ---
-def test_get_potential_forces_and_stress_NEP3(PbTe):
-    """NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+def test_get_potential_forces_and_stress(PbTe):
+    """NEP4 model supplied. Compares results to output from `nep_cpu`"""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
     PbTe.calc = calc
     energy = PbTe.get_potential_energy()
     forces = PbTe.get_forces()
     stress = PbTe.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_force.out'
     )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out'
     )
 
     assert energy.shape == ()
@@ -169,17 +153,17 @@ def test_get_potential_forces_and_stress_NEP3(PbTe):
 
 def test_get_potential_forces_and_stress_set_atoms_constructor(PbTe):
     """Set atoms directly when creating the calculator"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    CPUNEP(nep3, atoms=PbTe)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    CPUNEP(nep4, atoms=PbTe)
     energy = PbTe.get_potential_energy()
     forces = PbTe.get_forces()
     stress = PbTe.get_stress()
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_force.out'
     )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out'
     )
 
     assert energy.shape == ()
@@ -192,18 +176,18 @@ def test_get_potential_forces_and_stress_set_atoms_constructor(PbTe):
 
 def test_get_potential_forces_and_stress_set_atoms_calculate(PbTe):
     """Set atoms directly when calling calculate on the calculator"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
     calc.calculate(atoms=PbTe)
     results = calc.results
     energy = results['energy']
     forces, stress = results['forces'], results['stress']
 
     expected_forces = get_expected_forces(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_force.out'
     )
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=True
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out', voigt=True
     )
 
     assert energy.shape == ()
@@ -216,8 +200,8 @@ def test_get_potential_forces_and_stress_set_atoms_calculate(PbTe):
 
 def test_get_potential_forces_and_stress_debug(tmpdir, PbTe):
     """Compares result with debug flag enabled."""
-    nep3 = 'tests/nep_models/nep4_PbTe.txt'
-    calc = CPUNEP(nep3, debug=True)
+    nep4 = 'tests/nep_models/nep4_PbTe.txt'
+    calc = CPUNEP(nep4, debug=True)
     p = tmpdir.join('nep_out.tmp')
     with open(p, 'w') as f:
         with contextlib.redirect_stdout(f):
@@ -247,7 +231,8 @@ def test_get_potential_energies(PbTe):
     cannot disagree. `energies` is listed among the implemented properties, so asking for
     it has to give an answer rather than raise.
     """
-    calc = CPUNEP('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt')
+    nep4 = 'tests/nep_models/nep4_PbTe.txt'
+    calc = CPUNEP(nep4)
     PbTe.calc = calc
     energies = PbTe.get_potential_energies()
     assert energies.shape == (len(PbTe),)
@@ -256,7 +241,6 @@ def test_get_potential_energies(PbTe):
 
 @pytest.mark.parametrize('nep_file', [
     'tests/nep_models/nep4_PbTe.txt',
-    'tests/nep_models/nep5_PbTe.txt',
     'tests/nep_models/nep_cm1.txt',
 ])
 def test_get_potential_energies_for_every_potential_model(nep_file):
@@ -272,14 +256,14 @@ def test_get_potential_energies_for_every_potential_model(nep_file):
     assert np.isclose(energies.sum(), atoms.get_potential_energy(), atol=1e-12, rtol=0)
 
 
-def test_get_tress_non_voigt_NEP3(PbTe):
-    """NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+def test_get_stress_non_voigt(PbTe):
+    """NEP4 model supplied. Compares results to output from `nep_cpu`"""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
     PbTe.calc = calc
     stress = PbTe.get_stress(voigt=False)
     expected_stress = get_expected_stress(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out', voigt=False
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out', voigt=False
     )
 
     assert stress.shape == (3, 3)
@@ -325,8 +309,8 @@ def test_get_stress_voigt_ordering_via_isolated_shear_strains():
 
 def test_get_potential_forces_and_stress_update_positions(PbTe):
     """Update the positions and make sure that the energies, forces and stress are also updated"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
 
     copy = PbTe.copy()
     copy.calc = calc
@@ -344,19 +328,20 @@ def test_get_potential_forces_and_stress_update_positions(PbTe):
     diff_force = forces_initial - forces_after
     diff_stress = stress_initial - stress_after
 
-    assert np.isclose(diff_energy, 1.80751674, atol=1e-12, rtol=1e-6)
+    assert np.isclose(diff_energy, 6.044696219598985, atol=1e-12, rtol=1e-6)
     assert np.allclose(
-        diff_force, [[0, 0, 4.65672972], [0, 0, -4.65672972]], atol=1e-12, rtol=1e-6
+        diff_force, [[0, 0, -18.270292260614134], [0, 0, 18.270292260614134]],
+        atol=1e-12, rtol=1e-6
     )
     assert np.allclose(
-        diff_stress, [0, 0, 7.13057884e-06, 0, 0, 0], atol=1e-12, rtol=1e-6
+        diff_stress, [0, 0, -4.051408037009785e-06, 0, 0, 0], atol=1e-12, rtol=1e-6
     )
 
 
 def test_get_potential_forces_and_stress_update_cell(PbTe):
     """Update the cell and make sure that the energies, forces and stress are still the same"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
 
     copy = PbTe.copy()
     copy.calc = calc
@@ -385,8 +370,8 @@ def test_get_potential_forces_and_stress_update_numbers(PbTe):
     """Update the atom numbers (species) and make sure that the
     energies, forces and stress are also updated.
     """
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
 
     copy = PbTe.copy()
     copy.calc = calc
@@ -404,19 +389,20 @@ def test_get_potential_forces_and_stress_update_numbers(PbTe):
     diff_energy = np.abs(energy_after - energy_initial)
     diff_force = forces_initial - forces_after
     diff_stress = stress_initial - stress_after
-    assert np.isclose(diff_energy, 1.86577361, atol=1e-12, rtol=1e-6)
+    assert np.isclose(diff_energy, 5.259322940681737, atol=1e-12, rtol=1e-6)
     assert np.allclose(
-        diff_force, [[0, 0, 1.07038059], [0, 0, -1.07038059]], atol=1e-12, rtol=1e-6
+        diff_force, [[0, 0, -22.790508231414854], [0, 0, 22.790508231414854]],
+        atol=1e-12, rtol=1e-6
     )
     assert np.allclose(
-        diff_stress, [0, 0, 1.17741865e-06, 0, 0, 0], atol=1e-12, rtol=1e-6
+        diff_stress, [0, 0, -2.506955905455631e-05, 0, 0, 0], atol=1e-12, rtol=1e-6
     )
 
 
 def test_reset_calculator_on_atoms_change(PbTe):
     """Reset the calculator when changing the system."""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
 
     copy = PbTe.copy()
     copy.calc = calc
@@ -442,22 +428,23 @@ def test_reset_calculator_on_atoms_change(PbTe):
     diff_energy = np.abs(energy_after - energy_initial)
     diff_force = forces_initial - forces_after
     diff_stress = stress_initial - stress_after
-    assert np.isclose(diff_energy, 0.28572432, atol=1e-12, rtol=1e-6)
+    assert np.isclose(diff_energy, 5.227096440004237, atol=1e-12, rtol=1e-6)
     assert np.allclose(
-        diff_force, [[0, 0, 0.27278336], [0, 0, -0.27278336]], atol=1e-12, rtol=1e-6
+        diff_force, [[0, 0, -26.476635262116805], [0, 0, 26.476635262116805]],
+        atol=1e-12, rtol=1e-6
     )
     assert np.allclose(
-        diff_stress, [0, 0, 7.88470474e-07, 0, 0, 0], atol=1e-12, rtol=1e-6
+        diff_stress, [0, 0, -3.0342461260297622e-05, 0, 0, 0], atol=1e-12, rtol=1e-6
     )
 
 
 def test_get_potential_posix_path(PbTe):
     """Should properly cast posix path to str"""
-    nep3 = Path('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt')
-    calc = CPUNEP(nep3)
+    nep4 = Path('tests/nep_models/nep4_v3.9.5_PbTe.txt')
+    calc = CPUNEP(nep4)
     PbTe.calc = calc
     energy = PbTe.get_potential_energy()
-    assert np.isclose(energy, -4.909041589570421, atol=1e-12, rtol=1e-6)
+    assert np.isclose(energy, 8.020131855342717, atol=1e-12, rtol=1e-6)
 
 
 @pytest.mark.parametrize('kept_lines, block', [
@@ -493,8 +480,8 @@ def test_truncated_model_file_raises_in_the_nep_module(tmp_path):
 
 def test_get_potential_and_forces_no_cell():
     """Should raise error if no cell is supplied"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
     atoms = Atoms('Pb', positions=[(0, 0, 0)])
     atoms.calc = calc
     with pytest.raises(ValueError) as e:
@@ -509,10 +496,27 @@ def test_get_potential_and_forces_no_potential():
     assert 'nep.txt does not exist.' in str(e)
 
 
+@pytest.mark.parametrize('version_token', ['nep3', 'nep5'])
+def test_cpunep_rejects_unsupported_version(tmp_path, version_token):
+    """CPUNEP must reject a NEP3 or NEP5 model before it ever reaches the C++ backend."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        f'{version_token} 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0',
+    ]
+    p.write_text('\n'.join(rows))
+    with pytest.raises(ValueError, match='Unsupported NEP version'):
+        CPUNEP(str(p))
+
+
 def test_get_potential_and_forces_no_atoms():
     """Tries to get potential and forces without specifying atoms"""
-    nep3 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
-    calc = CPUNEP(nep3)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    calc = CPUNEP(nep4)
     with pytest.raises(ValueError) as e:
         calc.calculate()
     assert 'Atoms must be defined when calculating properties.' in str(e)
@@ -521,10 +525,8 @@ def test_get_potential_and_forces_no_atoms():
 @pytest.mark.parametrize(
     'nep_file',
     [
-        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
         'tests/nep_models/nep4_v3.9.5_PbTe.txt',
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-        'tests/nep_models/nep5_PbTe.txt',
     ],
 )
 def test_forces_agree_with_finite_differences(nep_file):
@@ -719,23 +721,23 @@ def test_qnep_write_read_roundtrip_predictions_agree(charge_mode, BTO, tmp_path)
     assert np.isclose(e_cpu_orig, e_gpu_orig)
 
 
-def test_cpunep_readwrite_dict(NEP3CPUNEP):
-    dict = NEP3CPUNEP.todict()
-    assert dict['model_filename'] == 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+def test_cpunep_readwrite_dict(NEP4CPUNEP):
+    dict = NEP4CPUNEP.todict()
+    assert dict['model_filename'] == 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     restored_calc = CPUNEP(**dict)
     all_keys = dict.keys()
     assert all(
-        [getattr(restored_calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys]
+        [getattr(restored_calc, key) == getattr(NEP4CPUNEP, key) for key in all_keys]
     )
 
 
-def test_cpunep_tostr(NEP3CPUNEP):
-    s = str(NEP3CPUNEP)
-    assert 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt' in s
+def test_cpunep_tostr(NEP4CPUNEP):
+    s = str(NEP4CPUNEP)
+    assert 'tests/nep_models/nep4_v3.9.5_PbTe.txt' in s
 
 
-def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
-    PbTeBulk.calc = NEP3CPUNEP
+def test_cpunep_readwrite_db(tmpdir, NEP4CPUNEP, PbTeBulk):
+    PbTeBulk.calc = NEP4CPUNEP
     with connect(f'{tmpdir}/db.db') as db:
         db.write(PbTeBulk)
     atoms = None
@@ -747,7 +749,7 @@ def test_cpunep_readwrite_db(tmpdir, NEP3CPUNEP, PbTeBulk):
     assert atoms.calc is not None
     all_keys = ['model_filename']
     assert all(
-        [getattr(atoms.calc, key) == getattr(NEP3CPUNEP, key) for key in all_keys]
+        [getattr(atoms.calc, key) == getattr(NEP4CPUNEP, key) for key in all_keys]
     )
 
 
@@ -942,28 +944,15 @@ def test_get_dipole_gradient_invalid_displacement(DipoleCPUNEP, PbTe):
     assert 'displacement must be > 0 Å' in str(e)
 
 
-def test_get_dipole_gradient_invalid_potential(NEP3CPUNEP, PbTe):
+def test_get_dipole_gradient_invalid_potential(NEP4CPUNEP, PbTe):
     """Tries to get dipole gradient with a non-dipole model"""
     with pytest.raises(ValueError) as e:
-        NEP3CPUNEP.atoms = PbTe
-        NEP3CPUNEP.get_dipole_gradient()
+        NEP4CPUNEP.atoms = PbTe
+        NEP4CPUNEP.get_dipole_gradient()
     assert 'Dipole gradients are only defined for dipole NEP models.' in str(e)
 
 
 # --- get_polarizability ---
-def test_get_polarizability_NEP3(PolarizabilityNEP3CPUNEP, BaZrO3):
-    """
-    Case: NEP3 model supplied. Compares results to output from DFT.
-    """
-    PolarizabilityNEP3CPUNEP.atoms = BaZrO3
-    pol = PolarizabilityNEP3CPUNEP.get_polarizability()
-    dft_pol = BaZrO3.info['pol'].reshape(3, 3)
-    delta = pol - dft_pol
-
-    assert pol.shape == (3, 3)
-    assert np.allclose(delta.mean(), 0.0323862, atol=1e-12, rtol=1e-5)
-
-
 def test_get_polarizability_NEP4(PolarizabilityNEP4CPUNEP, H2O):
     """
     Case: NEP4 model supplied. Compares to hardcoded value.
@@ -991,11 +980,11 @@ def test_get_polarizability_nepy_is_not_none(PolarizabilityNEP4CPUNEP, H2O):
     assert pol.shape == (3, 3)
 
 
-def test_get_polarizability_invalid_potential(NEP3CPUNEP, PbTe):
+def test_get_polarizability_invalid_potential(NEP4CPUNEP, PbTe):
     """Tries to get dipole gradient with a non-polarizability model"""
     with pytest.raises(ValueError) as e:
-        NEP3CPUNEP.atoms = PbTe
-        NEP3CPUNEP.get_polarizability()
+        NEP4CPUNEP.atoms = PbTe
+        NEP4CPUNEP.get_polarizability()
     assert 'Polarizability is only defined for polarizability NEP models.' in str(e)
 
 
@@ -1015,7 +1004,6 @@ def test_get_polarizability_invalid_properties(PolarizabilityNEP4CPUNEP, H2O):
 @pytest.mark.parametrize(
     'model_fixture,file_fixture,structure_fixture',
     [
-        ('PolarizabilityNEP3CPUNEP', 'PolarizabilityFileNEP3', 'BaZrO3'),
         ('PolarizabilityNEP4CPUNEP', 'PolarizabilityFileNEP4', 'H2O'),
     ],
 )
@@ -1061,11 +1049,11 @@ def test_get_polarizability_gradient_nepy_is_not_none(PolarizabilityNEP4CPUNEP, 
     assert pol.shape == (3, 3, 3, 3)
 
 
-def test_get_polarizability_gradient_invalid_potential(NEP3CPUNEP, PbTe):
+def test_get_polarizability_gradient_invalid_potential(NEP4CPUNEP, PbTe):
     """Tries to get polarizability gradient with a non-polarizability model"""
     with pytest.raises(ValueError) as e:
-        NEP3CPUNEP.atoms = PbTe
-        NEP3CPUNEP.get_polarizability_gradient()
+        NEP4CPUNEP.atoms = PbTe
+        NEP4CPUNEP.get_polarizability_gradient()
     assert (
         'Polarizability gradients are only defined for polarizability NEP models.'
         in str(e)
@@ -1073,12 +1061,12 @@ def test_get_polarizability_gradient_invalid_potential(NEP3CPUNEP, PbTe):
 
 
 def test_get_polarizability_gradient_invalid_displacement(
-    PolarizabilityNEP3CPUNEP, PbTe
+    PolarizabilityNEP4CPUNEP, PbTe
 ):
     """Tries to get polarizability gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
-        PolarizabilityNEP3CPUNEP.atoms = PbTe
-        PolarizabilityNEP3CPUNEP.get_polarizability_gradient(displacement=-0.01)
+        PolarizabilityNEP4CPUNEP.atoms = PbTe
+        PolarizabilityNEP4CPUNEP.get_polarizability_gradient(displacement=-0.01)
     assert 'displacement must be > 0 Å' in str(e)
 
 
@@ -1086,9 +1074,8 @@ def test_get_polarizability_gradient_invalid_displacement(
 @pytest.mark.parametrize(
     'file_fixture,structure_fixture',
     [
-        ('PolarizabilityFileNEP3', 'BaZrO3'),
         ('PolarizabilityFileNEP4', 'H2O'),
-        ('NEP3File', 'PbTe'),
+        ('NEP4File', 'PbTe'),
     ],
 )
 def test_get_descriptors_consistent(request, file_fixture, structure_fixture):
@@ -1107,8 +1094,8 @@ def test_get_descriptors_consistent(request, file_fixture, structure_fixture):
     assert np.allclose(cpunep_descriptors, ref_descriptors)
 
 
-def test_get_descriptors_move_atoms(PbTe, NEP3File):
-    calc = CPUNEP(NEP3File)
+def test_get_descriptors_move_atoms(PbTe, NEP4File):
+    calc = CPUNEP(NEP4File)
     PbTe.calc = calc
 
     # move one of the atoms
@@ -1120,8 +1107,8 @@ def test_get_descriptors_move_atoms(PbTe, NEP3File):
     assert not np.allclose(before, after)
 
 
-def test_get_descriptors_no_atoms(PbTe, NEP3File):
-    calc = CPUNEP(NEP3File)
+def test_get_descriptors_no_atoms(PbTe, NEP4File):
+    calc = CPUNEP(NEP4File)
     with pytest.raises(ValueError) as e:
         calc.get_descriptors()
     assert 'Atoms must be defined when calculating properties.' in str(e)
@@ -1131,7 +1118,7 @@ def test_get_descriptors_no_atoms(PbTe, NEP3File):
 @pytest.mark.parametrize(
     'nep_file,version,species',
     [
-        ('./tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 3, ['Pb', 'Te']),
+        ('./tests/nep_models/nep4_v3.9.5_PbTe.txt', 4, ['Pb', 'Te']),
         ('./tests/nep_models/nep4_dipole_Christian.txt', 4, ['F', 'Si', 'C', 'H']),
     ],
 )
@@ -1145,8 +1132,8 @@ def test_model_type_version_and_species(nep_file, version, species):
 @pytest.mark.parametrize(
     'nep_file,atoms,raises',
     [
-        ('./tests/nep_models/nep3_v3.8_CH_zbl.txt', 'PbTe', True),
-        ('./tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 'C', True),
+        ('./tests/nep_models/nep4_v3.8_CH_zbl.txt', 'PbTe', True),
+        ('./tests/nep_models/nep4_v3.9.5_PbTe.txt', 'C', True),
     ],
 )
 def test_CPUNEP_invalid_species(request, nep_file, atoms, raises):
@@ -1177,11 +1164,11 @@ def test_get_charges(ChargeCPUNEP):
     assert np.allclose(charges, nep_charges, atol=1e-2, rtol=1e-2)
 
 
-def test_get_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
+def test_get_charges_invalid_potential(NEP4CPUNEP, PbTeBulk):
     """Raises a ValueError if the model is not a charge model."""
-    NEP3CPUNEP.atoms = PbTeBulk
+    NEP4CPUNEP.atoms = PbTeBulk
     with pytest.raises(PropertyNotImplementedError) as e:
-        NEP3CPUNEP.get_charges()
+        NEP4CPUNEP.get_charges()
     assert 'charges property not implemented' in str(e)
 
 
@@ -1202,11 +1189,11 @@ def test_get_born_effective_charges(ChargeCPUNEP):
     assert np.allclose(0.3432989861146245, max_delta, atol=1e-12, rtol=1e-5)
 
 
-def test_get_born_effective_charges_invalid_potential(NEP3CPUNEP, PbTeBulk):
+def test_get_born_effective_charges_invalid_potential(NEP4CPUNEP, PbTeBulk):
     """Raises a ValueError if the model is not a charge model."""
-    NEP3CPUNEP.atoms = PbTeBulk
+    NEP4CPUNEP.atoms = PbTeBulk
     with pytest.raises(ValueError) as e:
-        NEP3CPUNEP.get_born_effective_charges()
+        NEP4CPUNEP.get_born_effective_charges()
     assert (
         'This model does not support the calculation of Born effective charges.'
         in str(e)
@@ -1226,7 +1213,7 @@ def PbTeLarge(PbTeSmall):
 
 @pytest.mark.parametrize('order', ['growing', 'shrinking'])
 def test_reuse_calculator_across_sizes_descriptors(
-    NEP3File, PbTeSmall, PbTeLarge, order
+    NEP4File, PbTeSmall, PbTeLarge, order
 ):
     """Descriptors must describe the structure that is passed in, whatever
     structure the calculator saw first."""
@@ -1234,26 +1221,26 @@ def test_reuse_calculator_across_sizes_descriptors(
     if order == 'shrinking':
         structures = structures[::-1]
 
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     for structure in structures:
         descriptors = calc.get_descriptors(structure)
-        expected = get_descriptors(structure, NEP3File)
+        expected = get_descriptors(structure, NEP4File)
         assert descriptors.shape == (len(structure), expected.shape[1])
         assert np.allclose(descriptors, expected, atol=1e-12, rtol=0)
 
 
 @pytest.mark.parametrize('order', ['growing', 'shrinking'])
 def test_reuse_calculator_across_sizes_energy_forces_stress(
-    NEP3File, PbTeSmall, PbTeLarge, order
+    NEP4File, PbTeSmall, PbTeLarge, order
 ):
     """Energy, forces and stress must match a freshly created calculator."""
     structures = [PbTeSmall, PbTeLarge]
     if order == 'shrinking':
         structures = structures[::-1]
 
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     for structure in structures:
-        reference = CPUNEP(NEP3File)
+        reference = CPUNEP(NEP4File)
         energy = calc.get_potential_energy(structure)
         forces = calc.get_forces(structure)
         stress = calc.get_stress(structure)
@@ -1271,14 +1258,14 @@ def test_reuse_calculator_across_sizes_energy_forces_stress(
         )
 
 
-def test_reuse_calculator_same_size_different_species(NEP3File):
+def test_reuse_calculator_same_size_different_species(NEP4File):
     """Species and masses must be updated when the number of atoms is unchanged."""
     TePb = Atoms('TePb', positions=[(0, 0, 0), (0, 0, 1.1)], cell=vacuum_cell)
     Pb2 = Atoms('Pb2', positions=[(0, 0, 0), (0, 0, 1.1)], cell=vacuum_cell)
 
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     for structure in (TePb, Pb2):
-        reference = CPUNEP(NEP3File)
+        reference = CPUNEP(NEP4File)
         assert np.isclose(
             calc.get_potential_energy(structure),
             reference.get_potential_energy(structure),
@@ -1287,33 +1274,33 @@ def test_reuse_calculator_same_size_different_species(NEP3File):
         )
 
 
-def test_results_not_reused_across_structures(NEP3File, PbTeSmall):
+def test_results_not_reused_across_structures(NEP4File, PbTeSmall):
     """Cached results must not survive a change of structure."""
     displaced = PbTeSmall.copy()
     displaced.positions[0] += 0.3
 
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     energy_first = calc.get_potential_energy(PbTeSmall)
     calc.get_descriptors(displaced)
     energy_second = calc.get_potential_energy(displaced)
 
-    expected = CPUNEP(NEP3File).get_potential_energy(displaced)
+    expected = CPUNEP(NEP4File).get_potential_energy(displaced)
     assert np.isclose(energy_second, expected, atol=1e-12, rtol=0)
     assert not np.isclose(energy_second, energy_first)
 
 
-def test_nepy_reused_when_structure_unchanged(NEP3File, PbTeSmall):
+def test_nepy_reused_when_structure_unchanged(NEP4File, PbTeSmall):
     """The backend must not be rebuilt when nothing has changed."""
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     calc.get_descriptors(PbTeSmall)
     nepy = calc.nepy
     calc.get_descriptors(PbTeSmall)
     assert calc.nepy is nepy
 
 
-def test_nepy_rebuilt_when_number_of_atoms_changes(NEP3File, PbTeSmall, PbTeLarge):
+def test_nepy_rebuilt_when_number_of_atoms_changes(NEP4File, PbTeSmall, PbTeLarge):
     """The backend must be rebuilt when the number of atoms changes."""
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     calc.get_descriptors(PbTeSmall)
     nepy = calc.nepy
     assert calc.natoms == len(PbTeSmall)
@@ -1328,9 +1315,9 @@ def test_nepy_rebuilt_when_number_of_atoms_changes(NEP3File, PbTeSmall, PbTeLarg
 @pytest.mark.parametrize(
     'entry_point', ['get_descriptors', 'get_potential_energy', 'calculate']
 )
-def test_invalid_species_through_atoms_argument(NEP3File, PbTeBulk, C, entry_point):
+def test_invalid_species_through_atoms_argument(NEP4File, PbTeBulk, C, entry_point):
     """Passing an unsupported structure must raise rather than end the process."""
-    calc = CPUNEP(NEP3File)
+    calc = CPUNEP(NEP4File)
     calc.get_potential_energy(PbTeBulk)
     with pytest.raises(ValueError) as e:
         getattr(calc, entry_point)(C)
@@ -1408,12 +1395,12 @@ def test_get_polarizability_gradient_with_atoms_argument(
 
 
 # --- _nepy guards ---
-def make_nepy(NEP3File):
+def make_nepy(NEP4File):
     """Creates a NEPY object for a two-atom PbTe structure."""
     cell = [6.0, 0, 0, 0, 6.0, 0, 0, 0, 6.0]
     positions = [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]  # [x1, x2, y1, y2, z1, z2]
     return _nepy.NEPY(
-        NEP3File, 2, cell, ['Pb', 'Te'], positions, [207.2, 127.6]
+        NEP4File, 2, cell, ['Pb', 'Te'], positions, [207.2, 127.6]
     )
 
 
@@ -1429,22 +1416,22 @@ def make_nepy(NEP3File):
         ('set_cell', [0.0] * 8),
     ],
 )
-def test_nepy_setters_reject_wrong_size(NEP3File, setter, argument):
+def test_nepy_setters_reject_wrong_size(NEP4File, setter, argument):
     """The setters must raise rather than write outside their buffers."""
-    nepy = make_nepy(NEP3File)
+    nepy = make_nepy(NEP4File)
     with pytest.raises(RuntimeError) as e:
         getattr(nepy, setter)(argument)
     assert 'Expected' in str(e)
     # The object must be untouched and still usable.
-    model = read_model(NEP3File)
+    model = read_model(NEP4File)
     dimension = model.n_descriptor_radial + model.n_descriptor_angular
     assert len(nepy.get_descriptors()) == 2 * dimension
 
 
 @pytest.mark.parametrize('symbols', [['Pb', 'C'], ['C', 'C']])
-def test_nepy_rejects_unsupported_species(NEP3File, symbols):
+def test_nepy_rejects_unsupported_species(NEP4File, symbols):
     """An unsupported species must raise rather than end the process."""
-    nepy = make_nepy(NEP3File)
+    nepy = make_nepy(NEP4File)
     with pytest.raises(ValueError) as e:
         nepy.set_symbols(symbols)
     assert 'not used in the given NEP model' in str(e)
@@ -1461,8 +1448,8 @@ def test_nepy_rejects_unsupported_species(NEP3File, symbols):
     ],
 )
 def test_nepy_constructor_rejects_inconsistent_sizes(
-    NEP3File, natoms, cell, symbols, positions, masses, error
+    NEP4File, natoms, cell, symbols, positions, masses, error
 ):
     """The constructor must reject arguments that disagree on the atom count."""
     with pytest.raises(error):
-        _nepy.NEPY(NEP3File, natoms, cell, symbols, positions, masses)
+        _nepy.NEPY(NEP4File, natoms, cell, symbols, positions, masses)

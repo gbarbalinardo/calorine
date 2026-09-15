@@ -12,7 +12,7 @@ from calorine.nep import read_nepfile, setup_training, setup_fine_tuning_nep89
 
 @pytest.fixture
 def nep_parameters():
-    return dict(version=3,
+    return dict(version=4,
                 type=[2, 'Au', 'Cu'],
                 cutoff=[8, 4],
                 n_max=[8, 6],
