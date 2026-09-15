@@ -171,6 +171,23 @@ def test_init_with_nonexistent_model():
     assert 'does not exist' in str(e)
 
 
+@pytest.mark.parametrize('version_token', ['nep3', 'nep5'])
+def test_init_rejects_unsupported_version(tmp_path, version_token):
+    """GPUNEP must reject a NEP3 or NEP5 model before ever shelling out to gpumd."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        f'{version_token} 2 C H',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0',
+    ]
+    p.write_text('\n'.join(rows))
+    with pytest.raises(ValueError, match='Unsupported NEP version'):
+        GPUNEP(str(p))
+
+
 @pytest.mark.parametrize(
     'calculator',
     [(4, True), (4, True), (4, False)],

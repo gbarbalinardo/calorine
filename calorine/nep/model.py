@@ -162,6 +162,36 @@ def _get_charge_mode(model_type_token: str) -> int:
     return int(match.group(1)) if match else 0
 
 
+def _parse_nep_version(token: str) -> int:
+    """Extracts the integer NEP version from a header token such as ``nep4``."""
+    return int(token.replace('nep', '').split('_')[0])
+
+
+def _require_nep4(version: int) -> None:
+    """Raises a ValueError unless `version` is 4, the only version calorine supports."""
+    if version != 4:
+        raise ValueError(
+            f'Unsupported NEP version {version}; only NEP4 models are supported.'
+        )
+
+
+def _get_nep_version(filename: str) -> int:
+    """Reads only the first line of a ``nep.txt`` file and returns the NEP version.
+    Cheaper than :func:`_get_nep_contents` when only the version is needed.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    """
+    with open(filename) as f:
+        first_line = f.readline()
+    flds = first_line.split()
+    if not flds or not flds[0].startswith('nep'):
+        raise ValueError(f'Invalid model file: {filename}')
+    return _parse_nep_version(flds[0])
+
+
 def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     """Parses a ``nep.txt`` file, and returns a dict describing the header
     and an unformatted list of all model parameters.
@@ -175,18 +205,13 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     # parse file and split header and parameters
     header = []
     parameters = []
-    nheader = 5  # 5 rows for NEP2, 6-7 rows for NEP3 onwards
-    base_line = 3
+    nheader = 6  # nep4, cutoff, n_max, basis_size, l_max, ANN, and an optional zbl row
     with open(filename) as f:
         for k, line in enumerate(f.readlines()):
             flds = line.split()
             if len(flds) == 0:
                 raise IOError(f'Empty line number {k}')
             if k == 0 and 'zbl' in flds[0]:
-                base_line += 1
-                nheader += 1
-            if k == base_line and 'basis_size' in flds[0]:
-                # Introduced in nep.txt after GPUMD v3.2
                 nheader += 1
             if k < nheader:
                 header.append(tuple(flds))
@@ -202,8 +227,8 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
         elif flds[0] in ['n_max', 'l_max', 'ANN', 'basis_size']:
             data[flds[0]] = tuple(map(int, flds[1:]))
         elif flds[0].startswith('nep'):
-            version = flds[0].replace('nep', '').split('_')[0]
-            version = int(version)
+            version = _parse_nep_version(flds[0])
+            _require_nep4(version)
             data['version'] = version
             data['types'] = flds[2:]
             data['model_type'] = _get_model_type(flds)
@@ -249,9 +274,7 @@ def _sort_descriptor_parameters(parameters: list[float],
     return radial_descriptor_weights, angular_descriptor_weights
 
 
-def _number_of_output_biases(version: int,
-                             n_types: int,
-                             is_model_with_charges: bool) -> int:
+def _number_of_output_biases(is_model_with_charges: bool) -> int:
     """Returns the number of output-layer bias values in a single network pass.
 
     This is the trailing block of a network pass in ``nep.txt`` and ``nep.restart``,
@@ -261,10 +284,6 @@ def _number_of_output_biases(version: int,
 
     Parameters
     ----------
-    version
-        NEP version (3, 4, or 5).
-    n_types
-        Number of atomic species in the model.
     is_model_with_charges
         Whether the model has a charge output head, i.e. whether its type is
         ``potential_with_charges``.
@@ -273,29 +292,22 @@ def _number_of_output_biases(version: int,
     -------
     int
         Number of bias values per network pass: 2 for a model with charges, since
-        ``sqrt_epsilon_infinity`` precedes the global bias, ``1 + n_types`` for NEP5,
-        which adds one bias per species to the global one, and 1 otherwise.
+        ``sqrt_epsilon_infinity`` precedes the global bias, and 1 otherwise.
 
     Example
     -------
     >>> from calorine.nep.model import _number_of_output_biases
-    >>> _number_of_output_biases(4, 2, False)
+    >>> _number_of_output_biases(False)
     1
-    >>> _number_of_output_biases(5, 2, False)
-    3
+    >>> _number_of_output_biases(True)
+    2
     """
-    if is_model_with_charges:
-        return 2
-    if version == 5:
-        return 1 + n_types
-    return 1
+    return 2 if is_model_with_charges else 1
 
 
 def _sort_ann_parameters(parameters: list[float],
                          ann_groupings: list[str],
                          n_neuron: int,
-                         n_networks: int,
-                         version: int,
                          n_descriptor: int,
                          is_polarizability_model: bool,
                          is_model_with_charges: bool
@@ -304,14 +316,13 @@ def _sort_ann_parameters(parameters: list[float],
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function
     and by :meth:`Model.read_restart <calorine.nep.Model.read_restart>`.
     """
-    # ann_groupings holds one entry per species for NEP4 and NEP5, and a single shared
-    # entry for NEP3, which has no per-species biases for its length to bear on
-    n_bias = _number_of_output_biases(version, len(ann_groupings), is_model_with_charges)
+    # ann_groupings holds one entry per species
+    n_bias = _number_of_output_biases(is_model_with_charges)
     n_ann_input_weights = (n_descriptor + 1) * n_neuron  # weights + bias
     n_ann_output_weights = 2*n_neuron if is_model_with_charges else n_neuron  # only weights
     n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
-    ) * n_networks + n_bias
+    ) * len(ann_groupings) + n_bias
 
     # Group ANN parameters
     pars = {}
@@ -325,8 +336,7 @@ def _sort_ann_parameters(parameters: list[float],
         # need to offset n1 by +1 to handle bias
         n1 += count
         for s in ann_groupings:
-            # Get the parameters for the ANN; in the case of NEP4, there is effectively
-            # one network per atomic species.
+            # Get the parameters for the ANN. There is one network per atomic species.
             ann_parameters = parameters[n1 : n1 + n_network_params]
             ann_input_weights = ann_parameters[:n_ann_input_weights]
             w0 = np.zeros((n_neuron, n_descriptor))
@@ -371,17 +381,8 @@ def _sort_ann_parameters(parameters: list[float],
                 pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
             # Jump to bias
             n1 += n_network_params
-            if version == 5 and not is_model_with_charges:
-                # NEP5 models additionally have one bias term per species, which is
-                # what _number_of_output_biases accounts for. Currently NEP5 only
-                # exists for potential models, but we'll keep it here in case it gets
-                # added down the line.
-                bias_label = 'b1' if count == 0 else 'b1_polar'
-                pars[s][bias_label] = parameters[n1]
-                n1 += 1
-        # For NEP3 and NEP4 we only have one bias.
-        # For NEP4 with charges we have two biases.
-        # For NEP5 we have one bias per species, and one global.
+        # For a model without charges we only have one (global) bias.
+        # For a model with charges we have two (global) biases.
         if count == 0 and n_outputs == 1:
             pars['b1'] = parameters[n1]
         elif count == 0 and n_outputs == 2:
@@ -455,16 +456,14 @@ def _restart_leaves(model, restart_params, component=None, species=None):
     else:
         species_filter = {species} if isinstance(species, str) else set(species)
 
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     ann_mu, ann_sigma = restart_params['ann_mu'], restart_params['ann_sigma']
 
     if 'network_weights' in wanted:
         for s in keys:
             if species_filter is not None and s not in species_filter:
                 continue
-            # b1 appears here only for NEP5, which carries a per-species bias alongside
-            # the global one handled below.  For every other version it is global only.
-            for pname in ('w0', 'b0', 'w1', 'b1', 'w0_polar', 'b0_polar', 'w1_polar', 'b1_polar'):
+            for pname in ('w0', 'b0', 'w1', 'w0_polar', 'b0_polar', 'w1_polar'):
                 if pname in ann_mu[s]:
                     yield ann_mu[s][pname], ann_sigma[s], pname
         if species_filter is None:
@@ -548,7 +547,7 @@ def _model_parameter_leaves(model, component=None, species=None):
     else:
         species_filter = {species} if isinstance(species, str) else set(species)
 
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
 
     for s in keys:
         if species_filter is not None and s not in species_filter:
@@ -730,7 +729,7 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
     parameters: ``mu`` is copied from the model, ``sigma`` is set to ``NaN``
     everywhere (unset), to be filled in via :meth:`Model.set_restart_sigma`.
     """
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     suffixes = ['', '_polar'] if model.model_type == 'polarizability' else ['']
 
     ann_mu, ann_sigma = {}, {}
@@ -744,12 +743,6 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
                     arr = np.array(params[pname], dtype=float)
                     mu_entry[pname] = arr.copy()
                     sigma_entry[pname] = np.full(arr.shape, np.nan)
-            # NEP5 adds a per-species bias to the global one, and it is a scalar
-            # rather than an array, matching how the model itself stores it.
-            bias_name = f'b1{suffix}'
-            if bias_name in params:
-                mu_entry[bias_name] = float(params[bias_name])
-                sigma_entry[bias_name] = float('nan')
         ann_mu[s] = mu_entry
         ann_sigma[s] = sigma_entry
 
@@ -791,8 +784,8 @@ def _recalculate_parameter_counts(new) -> None:
     n_types = len(new.types)
     n_desc = new.n_descriptor_radial + new.n_descriptor_angular
     is_charged = new.model_type == 'potential_with_charges'
-    n_networks = n_types if new.version in (4, 5) else 1
-    n_output_biases = _number_of_output_biases(new.version, n_types, is_charged)
+    n_networks = n_types
+    n_output_biases = _number_of_output_biases(is_charged)
     n_ann_input_weights = (n_desc + 1) * new.n_neuron
     n_ann_output_weights = 2 * new.n_neuron if is_charged else new.n_neuron
     new.n_ann_parameters = (
@@ -816,7 +809,7 @@ class Model:
     Attributes
     ----------
     version : int
-        NEP version.
+        NEP version. Currently the only supported version is NEP4.
     model_type: str
         One of ``potential``, ``dipole`` or ``polarizability``.
     types : tuple[str, ...]
@@ -977,7 +970,7 @@ class Model:
             # print('xxx', fld, d)
             if fld.endswith('descriptor_weights'):
                 dim = list(d.values())[0].shape
-            elif fld == 'ann_parameters' and self.version == 4:
+            elif fld == 'ann_parameters':
                 dim = (len(self.types), len(list(d.values())[0]))
             else:
                 dim = len(d)
@@ -1287,12 +1280,11 @@ class Model:
         types_to_keep = [t for t in self.types if t not in species]
         new.types = tuple(types_to_keep)
 
-        # Prune ANN parameters (for NEP4 and NEP5)
-        if self.version in [4, 5]:
-            new.ann_parameters = {
-                key: value for key, value in new.ann_parameters.items()
-                if key in types_to_keep or key.startswith('b1')
-            }
+        # Prune ANN parameters
+        new.ann_parameters = {
+            key: value for key, value in new.ann_parameters.items()
+            if key in types_to_keep or key.startswith('b1')
+        }
 
         # Prune descriptor weights; key is a (species1, species2) tuple
         new.radial_descriptor_weights = {
@@ -1314,14 +1306,13 @@ class Model:
         if new.restart_parameters is not None:
             for param_type in ['mu', 'sigma']:
                 ann_key = f'ann_{param_type}'
-                if self.version in [4, 5]:
-                    # Keep per-species keys for survivors, global bias keys, and
-                    # sqrt_epsilon_infinity (charge models)
-                    new.restart_parameters[ann_key] = {
-                        key: value for key, value in new.restart_parameters[ann_key].items()
-                        if (key in types_to_keep or key.startswith('b1')
-                            or key == 'sqrt_epsilon_infinity')
-                    }
+                # Keep per-species keys for survivors, global bias keys, and
+                # sqrt_epsilon_infinity (charge models)
+                new.restart_parameters[ann_key] = {
+                    key: value for key, value in new.restart_parameters[ann_key].items()
+                    if (key in types_to_keep or key.startswith('b1')
+                        or key == 'sqrt_epsilon_infinity')
+                }
 
                 # Prune descriptor restart parameters
                 for desc_type in ['radial', 'angular']:
@@ -1432,9 +1423,6 @@ class Model:
         matching GPUMD. Existing parameters (``mu`` and ``sigma``) are left
         untouched. Call :meth:`initialize_parameters` to draw the new values from
         a different distribution instead, or to give ``w1_charge`` a non-zero start.
-
-        Only supported for NEP4 models. For NEP3 the ANN is shared across all
-        species and adding a per-species sub-network is not meaningful.
 
         Parameters
         ----------
@@ -1569,6 +1557,7 @@ class Model:
             If provided, also write restart parameters to this file in
             `nep.restart` format. Defaults to None.
         """
+        _require_nep4(self.version)
         with open(filename, 'w') as f:
             # header
             version_name = f'nep{self.version}'
@@ -1610,11 +1599,11 @@ class Model:
             f.write(f'ANN {self.n_neuron} 0\n')
 
             # neural network weights
-            keys = self.types if self.version in (4, 5) else ['all_species']
+            keys = self.types
             suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
             for suffix in suffixes:
                 for s in keys:
-                    # Order: w0, b0, w1 (, b1 if NEP5)
+                    # Order: w0, b0, w1
                     # w0 indexed as: n*N_descriptor + nu
                     w0 = self.ann_parameters[s][f'w0{suffix}']
                     b0 = self.ann_parameters[s][f'b0{suffix}']
@@ -1631,9 +1620,6 @@ class Model:
                     if f'w1_charge{suffix}' in self.ann_parameters[s]:
                         for v in self.ann_parameters[s][f'w1_charge{suffix}']:
                             f.write(f'{v:15.7e}\n')
-                    if self.version == 5:
-                        b1 = self.ann_parameters[s][f'b1{suffix}']
-                        f.write(f'{b1:15.7e}\n')
                 if self.sqrt_epsilon_infinity is not None:
                     f.write(f'{self.sqrt_epsilon_infinity:15.7e}\n')
                 b1 = self.ann_parameters[f'b1{suffix}']
@@ -1684,14 +1670,6 @@ class Model:
         ann_parameters = restart_parameters[:n1]
         descriptor_parameters = np.array(restart_parameters[n1:n2])
 
-        if self.version == 3:
-            n_networks = 1
-        elif self.version in (4, 5):
-            # one hidden layer per atomic species
-            n_networks = len(self.types)
-        else:
-            raise ValueError(f'Cannot load nep.restart for NEP model version {self.version}')
-
         ann_groups = [s for s in self.ann_parameters.keys() if not s.startswith('b1')]
         n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
         restart = {}
@@ -1700,8 +1678,6 @@ class Model:
             ann = _sort_ann_parameters(ann_parameters[:, i],
                                        ann_groups,
                                        self.n_neuron,
-                                       n_networks,
-                                       self.version,
                                        n_descriptor,
                                        is_polarizability_model,
                                        is_charged_model)
@@ -1748,7 +1724,7 @@ class Model:
                     f'{sigma_key!r}. Call Model.set_restart_sigma() to initialize it '
                     'before write_restart().'
                 )
-        keys = self.types if self.version in (4, 5) else ['all_species']
+        keys = self.types
         suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
         columns = []
         for i, parameter in enumerate(['mu', 'sigma']):
@@ -1757,7 +1733,7 @@ class Model:
             column = []
             for suffix in suffixes:
                 for s in keys:
-                    # Order: w0, b0, w1 (, b1 if NEP5)
+                    # Order: w0, b0, w1
                     # w0 indexed as: n*N_descriptor + nu
                     w0 = ann_parameters[s][f'w0{suffix}']
                     b0 = ann_parameters[s][f'b0{suffix}']
@@ -1774,8 +1750,6 @@ class Model:
                     if f'w1_charge{suffix}' in ann_parameters[s]:
                         for v in ann_parameters[s][f'w1_charge{suffix}']:
                             column.append(f'{v:15.7e}')
-                    if f'b1{suffix}' in ann_parameters[s]:
-                        column.append(f'{ann_parameters[s][f"b1{suffix}"]:15.7e}')
                 if f'sqrt_epsilon_infinity{suffix}' in ann_parameters:
                     column.append(f'{ann_parameters[f"sqrt_epsilon_infinity{suffix}"]:15.7e}')
                 b1 = ann_parameters[f'b1{suffix}']
@@ -2199,9 +2173,9 @@ class Model:
             ``sqrt_epsilon_infinity``.
         """
         # Structural checks (independent of restart)
-        if self.version not in (3, 4):
+        if self.version != 4:
             raise ValueError(
-                f'augment() only supports NEP versions 3 and 4; got version {self.version}.'
+                f'augment() only supports NEP4 models; got version {self.version}.'
             )
         if n_neuron is not None and n_neuron < self.n_neuron:
             raise ValueError(
@@ -2231,12 +2205,6 @@ class Model:
             raise ValueError(
                 f'charge_head=True requires model_type="potential"; '
                 f'got "{self.model_type}".'
-            )
-        if charge_head and self.version != 4:
-            # GPUMD only accepts nep4_charge1/nep4_charge2 for the qNEP charge modes, so a
-            # nep3_charge1 model would be written but could not be read back.
-            raise ValueError(
-                f'charge_head=True requires a NEP4 model; got version {self.version}.'
             )
         if charge_head and charge_mode not in (1, 2):
             raise ValueError(f'charge_mode must be 1 or 2; got {charge_mode}.')
@@ -2273,7 +2241,7 @@ class Model:
         delta_desc = new_n_desc - old_n_desc
         delta_neuron = new_n_neuron - self.n_neuron
 
-        keys = self.types if self.version in (4, 5) else ['all_species']
+        keys = self.types
 
         # Step 1: Expand descriptor dimensions (new columns in w0, new q_scaler entries)
         if delta_desc > 0:
@@ -2462,9 +2430,9 @@ class Model:
         new_has_q_134 = 0 if has_q_134 is False else self.has_q_134
 
         # --- Validate ---
-        if self.version not in (3, 4):
+        if self.version != 4:
             raise ValueError(
-                f'prune() only supports NEP versions 3 and 4; got version {self.version}.'
+                f'prune() only supports NEP4 models; got version {self.version}.'
             )
         if new_n_neuron > self.n_neuron:
             raise ValueError(
@@ -2502,7 +2470,7 @@ class Model:
             )
 
         new = copy.deepcopy(self)
-        keys = self.types if self.version in (4, 5) else ['all_species']
+        keys = self.types
 
         # Step 1: Neuron pruning — keep the most important neurons
         if new_n_neuron < self.n_neuron:
@@ -2621,8 +2589,6 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     for fld in ['version', 'types', 'model_type', 'cutoff', 'basis_size', 'n_max', 'l_max', 'ANN']:
         if fld not in data:
             raise ValueError(f'Invalid model file; {fld} line is missing')
-    if data['version'] not in [3, 4, 5]:
-        raise ValueError('Invalid model file; only NEP versions 3, 4 and 5 are currently supported')
 
     # split up zbl tuple (optional typewise cutoff factor as a third entry)
     if 'zbl' in data:
@@ -2707,9 +2673,9 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data['n_neuron'] = data['ANN'][0]
     del data['ANN']
     n_types = len(data['types'])
-    # NEP4 and NEP5 have one hidden layer per atomic species, NEP3 a single shared one
-    n = n_types if data['version'] in (4, 5) else 1
-    n_output_biases = _number_of_output_biases(data['version'], n_types, is_charged_model)
+    # one hidden layer per atomic species
+    n = n_types
+    n_output_biases = _number_of_output_biases(is_charged_model)
 
     n_ann_input_weights = (n_descriptor + 1) * data['n_neuron']  # weights + bias
     n_ann_output_weights = 2*data['n_neuron'] if is_charged_model else data['n_neuron']  # weights
@@ -2756,12 +2722,10 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data['q_scaler'] = parameters[n2:]
 
     # add ann parameters to data dict
-    ann_groups = data['types'] if data['version'] in (4, 5) else ['all_species']
+    ann_groups = data['types']
     sorted_ann_parameters = _sort_ann_parameters(data['ann_parameters'],
                                                  ann_groups,
                                                  data['n_neuron'],
-                                                 n,
-                                                 data['version'],
                                                  n_descriptor,
                                                  is_polarizability_model,
                                                  is_charged_model)

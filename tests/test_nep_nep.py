@@ -57,11 +57,6 @@ def CON():
 
 
 @pytest.fixture
-def BaZrO3():
-    return read('tests/example_files/polarizability/BaZrO3.xyz')
-
-
-@pytest.fixture
 def H2O():
     return read('tests/example_files/polarizability/H2O.xyz')
 
@@ -72,18 +67,13 @@ def nep4_dipole():
 
 
 @pytest.fixture
-def nep3_pol():
-    return 'tests/nep_models/nep3_polarizability_BaZrO3.txt'
-
-
-@pytest.fixture
 def nep4_pol():
     return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
 
 
 @pytest.fixture
-def nep3_PbTe():
-    return 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+def nep4_PbTe():
+    return 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
 
 
 def get_expected(path):
@@ -110,47 +100,75 @@ def _load_nep_from_file(file: str) -> str:
 
 
 # --- get_descriptors ---
-def test_get_descriptors_no_cell(PbTe_no_cell, nep3_PbTe):
+def test_get_descriptors_no_cell(PbTe_no_cell, nep4_PbTe):
     """Should get descriptors for atoms without a specified cell, and raise a warning."""
     with pytest.warns(UserWarning) as record:
-        descriptors = get_descriptors(PbTe_no_cell, model_filename=nep3_PbTe)
+        descriptors = get_descriptors(PbTe_no_cell, model_filename=nep4_PbTe)
     assert get_warning_messages(record) == [
         'Using default unit cell (cubic with side 100 Å).'
     ]
     assert descriptors.shape == (2, 30)
 
 
-def test_get_descriptors_NEP3(PbTe):
-    """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep3)
+def test_get_descriptors(PbTe):
+    """Case: NEP4 model supplied. Compares results to output from `nep_cpu`"""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    descriptors_PbTe = get_descriptors(PbTe, model_filename=nep4)
     expected_PbTe = np.loadtxt(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_descriptor.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_descriptor.out'
     )
     assert np.allclose(descriptors_PbTe, expected_PbTe, atol=1e-12, rtol=0)
 
 
-def test_get_descriptors_debug(PbTe, nep3_PbTe, capsys):
+def test_get_descriptors_debug(PbTe, nep4_PbTe, capsys):
     """Check that the output from GPUMD is printed to stdout when in debug mode"""
-    get_descriptors(PbTe, model_filename=nep3_PbTe, debug=True)
+    get_descriptors(PbTe, model_filename=nep4_PbTe, debug=True)
     captured = capsys.readouterr()
-    assert 'Use the NEP3 potential with 2 atom types' in captured.out
+    assert 'Use the NEP4 potential with 2 atom types' in captured.out
     assert captured.err == ''
 
 
+@pytest.mark.parametrize('version_token', ['nep3', 'nep5'])
+def test_get_descriptors_rejects_unsupported_version(tmp_path, PbTe, version_token):
+    """get_descriptors reaches _setup_nepy without first going through
+    _get_nep_contents, so it must pin the version guard there directly."""
+    p = tmp_path / 'nep.txt'
+    rows = [
+        f'{version_token} 2 Te Pb',
+        'cutoff 8 4 12 12',
+        'n_max 8 6',
+        'basis_size 12 12',
+        'l_max 4 2 0',
+        'ANN 50 0',
+    ]
+    p.write_text('\n'.join(rows))
+    with pytest.raises(ValueError, match='Unsupported NEP version'):
+        get_descriptors(PbTe, model_filename=str(p))
+
+
+def test_get_descriptors_invalid_model_file(tmp_path, PbTe):
+    """A model file whose first line is not a NEP header is only ever reached
+    through _setup_nepy, since _get_nep_version reads the file before anything
+    else runs."""
+    p = tmp_path / 'nep.txt'
+    p.write_text('not a nep header\n')
+    with pytest.raises(ValueError, match='Invalid model file'):
+        get_descriptors(PbTe, model_filename=str(p))
+
+
 # --- get_potential_forces_and_virials ---
-def test_get_potential_forces_and_virials_NEP3(PbTe):
-    """Case: NEP3 model supplied. Compares results to output from `nep_cpu`"""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+def test_get_potential_forces_and_virials(PbTe):
+    """Case: NEP4 model supplied. Compares results to output from `nep_cpu`"""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        PbTe, model_filename=nep3
+        PbTe, model_filename=nep4
     )
 
     expected_forces = get_expected(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_force.out'
     )
     expected_virials = get_expected(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out'
     )
 
     assert energies.shape == (2,)
@@ -160,18 +178,18 @@ def test_get_potential_forces_and_virials_NEP3(PbTe):
     assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
-def test_get_potential_forces_and_virials_NEP3_debug(PbTe):
+def test_get_potential_forces_and_virials_debug(PbTe):
     """Compares result with debug flag enabled."""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
     energies, forces, virials = get_potential_forces_and_virials(
-        PbTe, model_filename=nep3, debug=True
+        PbTe, model_filename=nep4, debug=True
     )
 
     expected_forces = get_expected(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_force.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_force.out'
     )
     expected_virials = get_expected(
-        'tests/example_output/nep3_v3.3.1_PbTe_Fan22_PbTe_2atom_virial.out'
+        'tests/example_output/nep4_v3.9.5_PbTe_PbTe_2atom_virial.out'
     )
 
     assert energies.shape == (2,)
@@ -608,19 +626,15 @@ def test_get_dipole_gradient_invalid_displacement(backend, PbTe):
 
 
 # --- get_polarizability ---
-def test_get_polarizability_NEP3(nep3_pol, BaZrO3):
-    """Case: NEP3 model supplied. Compares results to output from DFT."""
-
-    pol = get_polarizability(BaZrO3, model_filename=nep3_pol)
-    dft_pol = BaZrO3.info['pol'].reshape(3, 3)
-    delta = pol - dft_pol
-
+def test_get_polarizability(nep4_pol, H2O):
+    """Case: NEP4 model supplied. Ensures output has proper shape."""
+    pol = get_polarizability(H2O, model_filename=nep4_pol)
     assert pol.shape == (3, 3)
-    assert np.allclose(delta.mean(), 0.0323862, atol=1e-12, rtol=1e-5)
+    assert not np.any(np.isnan(pol))
 
 
 def test_get_polarizability_no_potential(PbTe):
-    """Tries to get dipole without specifying potential"""
+    """Tries to get polarizability without specifying potential"""
     with pytest.raises(ValueError) as e:
         get_polarizability(PbTe)
     assert 'Model is undefined' in str(e)
@@ -644,7 +658,6 @@ def test_get_polarizability_invalid_potential(PbTe):
             ('full', 3)
         ])
 @pytest.mark.parametrize('model_fixture,structure_fixture', [
-    ('nep3_pol', 'BaZrO3'),
     ('nep4_pol', 'H2O')
 ])
 def test_get_polarizability_gradient(request,
@@ -689,11 +702,11 @@ def test_get_polarizability_gradient(request,
                           (['lmao', 'invalid'], 'Invalid component lmao'),
                           (['full'], 'Write ``component="full"`` to get all components')]
                          )
-def test_get_polarizability_gradient_invalid_components(nep3_pol, BaZrO3, component, message):
+def test_get_polarizability_gradient_invalid_components(nep4_pol, H2O, component, message):
     with pytest.raises(ValueError) as e:
         get_polarizability_gradient(
-            BaZrO3,
-            model_filename=nep3_pol,
+            H2O,
+            model_filename=nep4_pol,
             displacement=1e-2,
             component=component
         )
@@ -831,11 +844,11 @@ def test_get_polarizability_gradient_invalid_displacement(PbTe, nep4_pol):
 
 
 # --- get_latent_space ---
-def test_get_latent_space_NEP3(PbTe):
-    """Case: NEP3 model supplied. Returns a latent space with expected shape."""
-    nep3 = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
-    latent = get_latent_space(PbTe, model_filename=nep3)
-    reference_latent = latent_space_reference(PbTe, nep3)
+def test_get_latent_space(PbTe):
+    """Case: NEP4 model supplied. Returns a latent space with expected shape."""
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    latent = get_latent_space(PbTe, model_filename=nep4)
+    reference_latent = latent_space_reference(PbTe, nep4)
     assert latent.shape == (2, 30)
     assert np.allclose(latent, reference_latent)
 
@@ -848,16 +861,22 @@ def test_get_latent_space_no_potential(PbTe):
 
 
 def latent_space_reference(structure: Atoms, model_filename: str) -> np.ndarray:
-    """Reference function for computing the latent space representation of a structure"""
+    """Reference function for computing the latent space representation of a structure.
+
+    NEP4 has one network per species, so each atom's descriptor is run through the
+    network of its own species rather than a single shared one.
+    """
     potential = read_model(model_filename)
-    # Network parameters
-    w0 = potential.ann_parameters['all_species']['w0']
-    b0 = potential.ann_parameters['all_species']['b0']
-    w1 = potential.ann_parameters['all_species']['w1']
     d = get_descriptors(structure, model_filename=model_filename)
-    z0 = w0 @ d.T
-    a0 = np.tanh(z0 - b0)
-    z1 = a0.T * w1
+    symbols = structure.get_chemical_symbols()
+    z1 = np.zeros((len(structure), potential.n_neuron))
+    for i, s in enumerate(symbols):
+        w0 = potential.ann_parameters[s]['w0']
+        b0 = potential.ann_parameters[s]['b0']
+        w1 = potential.ann_parameters[s]['w1']
+        z0 = w0 @ d[i]
+        a0 = np.tanh(z0 - b0[:, 0])
+        z1[i] = a0 * w1[0]
 
     return z1
 

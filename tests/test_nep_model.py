@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from ase.build import bulk, molecule
+from ase.build import bulk
 from ase.io import read
 
 from calorine.calculators import CPUNEP
@@ -18,6 +18,7 @@ from calorine.nep.model import (
     _get_nep_contents,
     _get_restart_contents,
     _number_of_output_biases,
+    _parse_nep_version,
     _restart_leaves,
     _same_nepfile_value,
 )
@@ -25,62 +26,20 @@ from calorine.nep.model import (
 from warning_utils import get_warning_messages
 
 
-def test_read_potential_case1():
-    """Reads a NEP3 nep.txt file"""
-    potential = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
-    assert potential.zbl == (1, 2)
-    assert potential.zbl_typewise_cutoff_factor is None
-    assert potential.radial_cutoff == 8
-    assert potential.angular_cutoff == 4
-    assert potential.n_max_radial == 8
-    assert potential.n_max_angular == 6
-    assert potential.l_max_3b == 4
-    assert potential.l_max_4b == 2
-    assert potential.l_max_5b == 0
-    assert potential.has_q_112 == 0
-    assert potential.has_q_123 == 0
-    assert potential.has_q_233 == 0
-    assert potential.has_q_134 == 0
-    assert potential.n_basis_radial == 12
-    assert potential.n_basis_angular == 12
-    assert potential.n_neuron == 50
-
-
 def test_read_potential_zbl_typewise_cutoff_factor():
-    """Reads a NEP3 nep.txt file with a typewise cutoff factor on the zbl line"""
-    potential = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt')
-    assert potential.zbl == (1, 2)
+    """Reads a NEP4 nep.txt file with a typewise cutoff factor on the zbl line"""
+    potential = read_model('tests/nep_models/nep4_zbl_typewise_cutoff_factor.txt')
+    assert potential.zbl == (0.75, 1.5)
     assert potential.zbl_typewise_cutoff_factor == 0.7
 
     with tempfile.NamedTemporaryFile() as tmp:
         potential.write(tmp.name)
         rewritten = read_model(tmp.name)
-    assert rewritten.zbl == (1, 2)
+    assert rewritten.zbl == (0.75, 1.5)
     assert rewritten.zbl_typewise_cutoff_factor == 0.7
 
 
-def test_read_potential_case2():
-    """Reads a NEP3 nep.txt file"""
-    potential = read_model('tests/nep_models/CsPbI3-SCAN.txt')
-    assert potential.radial_cutoff == 8
-    assert potential.angular_cutoff == 4
-    assert potential.max_neighbors_radial == 74
-    assert potential.max_neighbors_angular == 14
-    assert potential.n_max_radial == 8
-    assert potential.n_max_angular == 6
-    assert potential.l_max_3b == 4
-    assert potential.l_max_4b == 0
-    assert potential.l_max_5b == 0
-    assert potential.has_q_112 == 0
-    assert potential.has_q_123 == 0
-    assert potential.has_q_233 == 0
-    assert potential.has_q_134 == 0
-    assert potential.n_basis_radial == 8
-    assert potential.n_basis_angular == 8
-    assert potential.n_neuron == 50
-
-
-def test_read_potential_case3():
+def test_read_potential_nep4_pbte():
     """Reads a NEP4 nep.txt file"""
     potential = read_model('tests/nep_models/nep4_PbTe.txt')
     assert potential.radial_cutoff == 8
@@ -129,7 +88,7 @@ def test_read_model_charge(charge_mode):
 @pytest.mark.parametrize(
     'nep_file,expected',
     [
-        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', None),
+        ('tests/nep_models/nep4_PbTe.txt', None),
         ('tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', ([8, 6], [4, 3])),
         (
             'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
@@ -155,19 +114,14 @@ def test_read_potential_typewise_cutoffs(nep_file, expected):
 @pytest.mark.parametrize(
     'nep_file',
     [
-        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
         'tests/nep_models/nep4_PbTe.txt',
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-        'tests/nep_models/nep5_PbTe.txt',
-        'tests/nep_models/nep3_v3.8_CH_zbl.txt',
     ],
 )
 def test_potential_read_and_write_case1(nep_file):
     """
     Reads and rewrites a NEP nep.txt file, and verifies that
     the energies are consistent.
-
-    Test is performed both with NEP3, NEP4 and NEP5 potentials.
     """
 
     def get_energies(confs, fname):
@@ -209,19 +163,15 @@ def test_potential_read_and_write_case1(nep_file):
 @pytest.mark.parametrize(
     'nep_file',
     [
-        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
         'tests/nep_models/nep4_PbTe.txt',
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt',
-        'tests/nep_models/nep5_PbTe.txt',
-        'tests/nep_models/nep3_v3.8_CH_zbl.txt',
     ],
 )
 def test_reorder_prediction_invariance(nep_file):
     """
     Model.reorder() must leave predictions unchanged, including for
     typewise-cutoff models where the cutoff lists must follow the
-    permutation. Covers NEP3, NEP4 (with and without typewise cutoffs
-    and ZBL), and NEP5 potentials.
+    permutation. Covers NEP4 with and without typewise cutoffs and ZBL.
     """
 
     def get_energies(confs, fname):
@@ -247,21 +197,12 @@ def test_reorder_prediction_invariance(nep_file):
     assert np.allclose(new_data, ref_data)
 
 
-@pytest.mark.parametrize(
-    'nep_file',
-    [
-        'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-        'tests/nep_models/nep4_PbTe.txt',
-        'tests/nep_models/nep5_PbTe.txt',
-    ],
-)
-def test_potential_read_and_write_zero_parameters(nep_file):
+def test_potential_read_and_write_zero_parameters():
     """
     Reads a NEP.txt file and sets all parameters to zero.
     Verifies that the prediction is exactly zero.
-
-    Test is performed with a NEP2, a NEP4 and a NEP5 potential.
     """
+    nep_file = 'tests/nep_models/nep4_PbTe.txt'
 
     def get_energies(confs, fname):
         energies = []
@@ -299,31 +240,16 @@ def test_potential_read_and_write_zero_parameters(nep_file):
 
 
 @pytest.mark.parametrize(
-    'nep_file,types,conf_file,nep_version',
+    'nep_file,types,conf_file',
     [
-        (
-            'tests/nep_models/nep3_polarizability_BaZrO3.txt',
-            ['Zr', 'O', 'Ba'],
-            'tests/example_files/polarizability/BaZrO3.xyz',
-            3,
-        ),
-        (
-            'tests/nep_models/nep3_GPUMD@a33bdf9_BaZrO3_zbl_polarizability.txt',
-            ['Zr', 'O', 'Ba'],
-            'tests/example_files/polarizability/BaZrO3.xyz',
-            3,
-        ),
         (
             'tests/nep_models/nep4_polarizability_water_tnep.txt',
             ['H', 'O'],
             'tests/example_files/polarizability/H2O.xyz',
-            4,
         ),
     ],
 )
-def test_potential_read_and_write_polarizability_model(
-    nep_file, types, conf_file, nep_version
-):
+def test_potential_read_and_write_polarizability_model(nep_file, types, conf_file):
     """
     Reads and rewrites a nep nep.txt file, and verifies that
     the predictions are consistant.
@@ -349,17 +275,10 @@ def test_potential_read_and_write_polarizability_model(
     assert np.allclose(new_data, ref_data)
 
     # Check that polarizability parameters are accessible and have correct shape.
-    if nep_version == 3:
-        par = potential.ann_parameters['all_species']
+    for s in types:
+        par = potential.ann_parameters[s]
         assert np.all(par['w0'].shape == par['w0_polar'].shape)
         assert np.all(par['w1'].shape == par['w1_polar'].shape)
-    elif nep_version == 4:
-        for s in types:
-            par = potential.ann_parameters[s]
-            assert np.all(par['w0'].shape == par['w0_polar'].shape)
-            assert np.all(par['w1'].shape == par['w1_polar'].shape)
-    else:
-        raise ValueError(f'Unknown nep version {nep_version}')
     assert isinstance(par['b0_polar'], np.ndarray)
     assert isinstance(potential.ann_parameters['b1_polar'], float)
 
@@ -391,38 +310,6 @@ def test_potential_read_and_write_dipole_model(nep_file):
     assert np.allclose(new_data, ref_data)
 
 
-def test_potential_read_and_write_case2():
-    """Reads a NEP3 nep.txt file"""
-
-    def get_energies(confs, fname):
-        energies = []
-        for conf in confs:
-            conf.calc = CPUNEP(fname)
-            energies.append(conf.get_potential_energy())
-        return np.array(energies)
-
-    confs = []
-    confs.append(bulk('Cs', crystalstructure='fcc', a=4))
-    confs.append(bulk('Pb', crystalstructure='fcc', a=4))
-    confs.append(bulk('I', crystalstructure='fcc', a=4))
-
-    fname = 'tests/nep_models/CsPbI3-SCAN.txt'
-    ref_data = get_energies(confs, fname)
-
-    potential = read_model(fname)
-    with tempfile.NamedTemporaryFile() as tmp:
-        potential.write(tmp.name)
-        new_data = get_energies(confs, tmp.name)
-    assert np.allclose(new_data, ref_data)
-
-    potential = read_model(fname)
-    potential.types = ['I', 'Cs', 'Pb']
-    with tempfile.NamedTemporaryFile() as tmp:
-        potential.write(tmp.name)
-        new_data = get_energies(confs, tmp.name)
-    assert np.allclose(new_data, ref_data)
-
-
 @pytest.mark.parametrize(
     'nep_file,nep_restart,expected_keys',
     [
@@ -430,11 +317,6 @@ def test_potential_read_and_write_case2():
             'tests/nep_models/nep4_PbTe.txt',
             'tests/nep_models/nep4_PbTe.restart',
             ['Pb', 'Te', 'b1'],
-        ),
-        (
-            'tests/nep_models/nep3_benzene.txt',
-            'tests/nep_models/nep3_benzene.restart',
-            ['all_species', 'b1'],
         ),
     ],
 )
@@ -477,11 +359,11 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
 
 
 # Every model in tests/nep_models/, collected by glob so a fixture added later is covered without
-# touching this list. nep3_v3.8_BaZrO3_polarizability.txt is excluded because read_model rejects it
-# on purpose: it is the fixture for the GPUMD <= 3.8 polarizability header error.
+# touching this list. nep4_old_style_polarizability_header.txt is excluded because read_model
+# rejects it on purpose: it is the fixture for the GPUMD <= 3.8 polarizability header error.
 _ROUND_TRIP_MODELS = sorted(
     str(p) for p in Path('tests/nep_models').glob('*.txt')
-    if p.name != 'nep3_v3.8_BaZrO3_polarizability.txt'
+    if p.name != 'nep4_old_style_polarizability_header.txt'
 )
 
 
@@ -573,30 +455,8 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
 @pytest.mark.parametrize(
     'nep_file,nep_restart,n_parameters,to_remove,remaining',
     [
-        (
-            'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt',
-            None,
-            1081,
-            'Te',
-            ['Pb'],
-        ),  # Should be unmodified
         ('tests/nep_models/nep4_PbTe.txt', None, 1081, 'Te', ['Pb']),
-        (
-            'tests/nep_models/nep3_polarizability_BaZrO3.txt',
-            None,
-            669,
-            'Zr',
-            ['O', 'Ba'],
-        ),
         ('tests/nep_models/nep4_polarizability_water_tnep.txt', None, 1225, 'H', ['O']),
-        ('tests/nep_models/nep5_PbTe.txt', None, 1082, 'Te', ['Pb']),
-        (
-            'tests/nep_models/nep3_benzene.txt',
-            'tests/nep_models/nep3_benzene.restart',
-            2196,
-            'H',
-            ['C'],
-        ),
         (
             'tests/nep_models/nep4_PbTe.txt',
             'tests/nep_models/nep4_PbTe.restart',
@@ -636,20 +496,16 @@ def test_modify_species(
     assert model.n_parameters < original_n_params
     assert model.n_descriptor_parameters < original_n_desc_params
 
-    # For NEP4/5, ANN parameters should decrease. For NEP3, they remain the same.
-    if model.version > 3:
-        assert model.n_ann_parameters < original_n_ann_params
-    else:
-        assert model.n_ann_parameters == original_n_ann_params
+    # ANN parameters should decrease after removing a species.
+    assert model.n_ann_parameters < original_n_ann_params
 
     # Assert that the number of parameters matches the expected
     assert model.n_parameters == n_parameters
 
     # --- Check internal data structures ---
-    # ANN parameters should not contain keys for the removed species in NEP4/5
-    if model.version > 3:
-        for key in model.ann_parameters:
-            assert to_remove not in key
+    # ANN parameters should not contain keys for the removed species
+    for key in model.ann_parameters:
+        assert to_remove not in key
 
     # Descriptor weights should not contain keys with the removed species
     for key in model.radial_descriptor_weights:
@@ -661,10 +517,8 @@ def test_modify_species(
     if nep_restart:
         assert model.restart_parameters is not None
         for param_type in ['mu', 'sigma']:
-            # Check ANN restart data (NEP4/5 only)
-            if model.version > 3:
-                for key in model.restart_parameters[f'ann_{param_type}']:
-                    assert to_remove not in key
+            for key in model.restart_parameters[f'ann_{param_type}']:
+                assert to_remove not in key
 
             # Check descriptor restart data
             for desc_type in ['radial', 'angular']:
@@ -688,9 +542,7 @@ def test_modify_species(
 @pytest.mark.parametrize(
     'nep_file,to_remove',
     [
-        ('tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt', 'X'),  # Should be unmodified
         ('tests/nep_models/nep4_PbTe.txt', 'Ha'),
-        ('tests/nep_models/nep3_polarizability_BaZrO3.txt', 'Te'),
         ('tests/nep_models/nep4_polarizability_water_tnep.txt', 'P'),
         ('tests/nep_models/nep4_PbTe.txt', None),
     ],
@@ -705,7 +557,7 @@ def test_remove_species_invalid_species(nep_file, to_remove):
 
 
 def test_potential_str():
-    fname = 'tests/nep_models/CsPbI3-SCAN.txt'
+    fname = 'tests/nep_models/nep4_PbTe.txt'
     potential = read_model(fname)
     s = str(potential)
     for fld in [
@@ -723,7 +575,6 @@ def test_potential_str():
 @pytest.mark.parametrize(
     'nep_file',
     [
-        'tests/nep_models/CsPbI3-SCAN.txt',
         'tests/nep_models/nep4_PbTe.txt',
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
     ],
@@ -758,7 +609,7 @@ def test_read_malformed_potential(tmp_path):
 def test_read_malformed_potential_empty_line(tmp_path):
     """Should fail, raising an IOError, for a blank line in nep.txt."""
     p = tmp_path / 'nep.txt'
-    rows = ['nep3 2 C H', '', 'cutoff 8 4 12 12']
+    rows = ['nep4 2 C H', '', 'cutoff 8 4 12 12']
     p.write_text('\n'.join(rows))
     with pytest.raises(IOError) as e:
         read_model(p)
@@ -767,7 +618,7 @@ def test_read_malformed_potential_empty_line(tmp_path):
 
 def test_read_malformed_restart(tmp_path):
     """Should fail, raising an IOError."""
-    nep_file = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep_file = 'tests/nep_models/nep4_PbTe.txt'
     model = read_model(nep_file)
 
     p = tmp_path / 'nep.restart'
@@ -782,7 +633,7 @@ def test_read_malformed_restart(tmp_path):
 
 def test_read_malformed_restart_empty_line(tmp_path):
     """Should fail, raising an IOError, for a blank line in nep.restart."""
-    nep_file = 'tests/nep_models/nep3_v3.3.1_PbTe_Fan22.txt'
+    nep_file = 'tests/nep_models/nep4_PbTe.txt'
     model = read_model(nep_file)
 
     p = tmp_path / 'nep.restart'
@@ -792,11 +643,12 @@ def test_read_malformed_restart_empty_line(tmp_path):
     assert 'Empty line number 1' in str(e)
 
 
-def test_read_invalid_nep_version(tmp_path):
-    """Should fail, raising an ValueError."""
+@pytest.mark.parametrize('version_token', ['nep1337', 'nep3', 'nep5'])
+def test_read_invalid_nep_version(tmp_path, version_token):
+    """Should fail, raising a ValueError, for any NEP version other than 4."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep1337 2 C H',
+        f'{version_token} 2 C H',
         'cutoff 8 4 12 12',
         'n_max 8 6',
         'basis_size 12 12',
@@ -806,10 +658,11 @@ def test_read_invalid_nep_version(tmp_path):
     rows.append('1.0')
     text = '\n'.join(rows)
     p.write_text(text)
+    version = _parse_nep_version(version_token)
     with pytest.raises(ValueError) as e:
         read_model(p)
     assert (
-        'Invalid model file; only NEP versions 3, 4 and 5 are currently supported'
+        f'Unsupported NEP version {version}; only NEP4 models are supported.'
         in str(e)
     )
 
@@ -836,7 +689,7 @@ def test_read_non_finite_cutoff(tmp_path, bad_value):
     """Should fail, raising a ValueError, for a non-finite cutoff value."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3 2 C H',
+        'nep4 2 C H',
         f'cutoff {bad_value} 4 12 12',
         'n_max 8 6',
         'basis_size 12 12',
@@ -854,7 +707,7 @@ def test_read_invalid_zbl_length(tmp_path):
     """Should fail, raising a ValueError, for a zbl line with neither 2 nor 3 entries."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3_zbl 2 C H',
+        'nep4_zbl 2 C H',
         'zbl 1',
         'cutoff 8 4 374 54',
         'n_max 8 6',
@@ -874,7 +727,7 @@ def test_read_invalid_cutoff_length(tmp_path):
     neither 4 (global cutoffs) nor 2*N_types+2 (typewise cutoffs)."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3 2 C H',
+        'nep4 2 C H',
         'cutoff 8 4 12 12 1',
         'n_max 8 6',
         'basis_size 12 12',
@@ -893,7 +746,7 @@ def test_read_invalid_basis_size_length(tmp_path):
     """Should fail, raising a ValueError, for a basis_size line without 2 entries."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3 2 C H',
+        'nep4 2 C H',
         'cutoff 8 4 12 12',
         'n_max 8 6',
         'basis_size 12',
@@ -911,7 +764,7 @@ def test_read_invalid_n_max_length(tmp_path):
     """Should fail, raising a ValueError, for an n_max line without 2 entries."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3 2 C H',
+        'nep4 2 C H',
         'cutoff 8 4 12 12',
         'n_max 8',
         'basis_size 12 12',
@@ -929,7 +782,7 @@ def test_read_invalid_l_max_length(tmp_path):
     """Should fail, raising a ValueError, for an l_max line with more than 7 entries."""
     p = tmp_path / 'nep.txt'
     rows = [
-        'nep3 2 C H',
+        'nep4 2 C H',
         'cutoff 8 4 12 12',
         'n_max 8 6',
         'basis_size 12 12',
@@ -941,17 +794,6 @@ def test_read_invalid_l_max_length(tmp_path):
     with pytest.raises(ValueError) as e:
         read_model(p)
     assert 'Invalid model file; l_max line must have between 1 and 7 entries, got 8' in str(e)
-
-
-def test_read_restart_invalid_nep_version(tmp_path):
-    """Should fail, raising an ValueError."""
-    nep_file = 'tests/nep_models/nep4_PbTe.txt'
-    restart_file = 'tests/nep_models/nep4_PbTe.restart'
-    model = read_model(nep_file)
-    model.version = 1337
-    with pytest.raises(ValueError) as e:
-        model.read_restart(restart_file)
-    assert 'Cannot load nep.restart for NEP model version 1337' in str(e)
 
 
 def test_read_invalid_keyword(tmp_path):
@@ -998,10 +840,10 @@ def test_potential_read_and_write_old_polarizability_model():
     Tries to read an old polarizability model (GPUMD <=v3.8),
     which doesn't have model type in header.
     """
-    fname = './tests/nep_models/nep3_v3.8_BaZrO3_polarizability.txt'
+    fname = './tests/nep_models/nep4_old_style_polarizability_header.txt'
     with pytest.raises(ValueError) as e:
         read_model(fname)
-    assert '`nep3_polarizability`' in str(e)
+    assert '`nep4_polarizability`' in str(e)
 
 
 @pytest.mark.parametrize(
@@ -1039,16 +881,16 @@ def test_extended_l_max_write_format(
 
 NEP4_FILE = 'tests/nep_models/nep4_PbTe.txt'
 NEP4_RESTART = 'tests/nep_models/nep4_PbTe.restart'
-NEP3_FILE = 'tests/nep_models/nep3_benzene.txt'
-NEP3_RESTART = 'tests/nep_models/nep3_benzene.restart'
 
 
 def _load_nep4():
     return read_model(NEP4_FILE, restart_file=NEP4_RESTART)
 
 
-def _load_nep3():
-    return read_model(NEP3_FILE, restart_file=NEP3_RESTART)
+def _load_qnep_bto():
+    """Ternary charge model with no committed restart file.
+    Bootstraps one via set_restart_sigma() instead."""
+    return read_model('tests/nep_models/qnep_BTO.txt').set_restart_sigma()
 
 
 def test_augment_no_op():
@@ -1107,15 +949,6 @@ def test_augment_expand_neurons_nep4():
     expected_ann = ((n_desc + 1 + 1) * new_n) * n_types + 1
     assert aug.n_ann_parameters == expected_ann
     assert aug.n_parameters == expected_ann + m.n_descriptor_parameters + n_desc
-
-
-def test_augment_expand_neurons_nep3():
-    """Neuron expansion works for NEP3 (single shared network)."""
-    m = _load_nep3()
-    new_n = m.n_neuron + 5
-    aug = m.augment(n_neuron=new_n)
-    assert aug.n_neuron == new_n
-    assert aug.ann_parameters['all_species']['w0'].shape[0] == new_n
 
 
 def test_augment_expand_descriptors_enable_5b():
@@ -1436,8 +1269,9 @@ def test_augment_errors_charge_head_on_charge_model():
 
 
 def test_augment_errors_wrong_version():
-    """augment() raises for models with version not in (3, 4)."""
-    m = read_model('tests/nep_models/nep5_PbTe.txt')
+    """augment() raises for a model whose version is not 4."""
+    m = _load_nep4()
+    m.version = 5
     with pytest.raises(ValueError, match='version'):
         m.augment(n_neuron=40)
 
@@ -1739,9 +1573,12 @@ def test_add_species_parameter_counts():
     assert new.n_parameters == expected_ann + expected_desc + n_desc
 
 
-def test_add_species_restart_sigma():
-    """New species get unset (NaN) sigma; existing species are untouched."""
-    m = _load_nep4()
+@pytest.mark.parametrize('loader', [_load_nep4, _load_qnep_bto], ids=['nep4_PbTe', 'qnep_BTO'])
+def test_add_species_restart_sigma(loader):
+    """New species get unset (NaN) sigma; existing species are untouched.
+    Parametrized over a binary potential model and a ternary charge model so the
+    per-species loops are not only ever exercised with two species."""
+    m = loader()
     new = m.add_species(['Bi'], seed=0)
 
     # New species' sigma is unset
@@ -1884,7 +1721,8 @@ def test_add_species_errors_no_restart():
 
 
 def test_add_species_errors_wrong_version():
-    m = _load_nep3()
+    m = _load_nep4()
+    m.version = 3
     with pytest.raises(ValueError, match='NEP4'):
         m.add_species(['Bi'])
 
@@ -1976,7 +1814,7 @@ def test_training_parameters_zbl():
     cutoff is always half of it), not the (inner, outer) pair stored in
     Model.zbl.
     """
-    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    m = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
     p = m.training_parameters
     assert 'zbl' in p
     assert p['zbl'] == m.zbl[1]
@@ -2000,7 +1838,7 @@ def test_training_parameters_roundtrip(tmp_path):
     ('tests/nep_models/nep4_PbTe.txt', 0),
     ('tests/nep_models/qnep_BTO.txt', 0),
     ('tests/nep_models/nep4_dipole_water.txt', 1),
-    ('tests/nep_models/nep3_polarizability_BaZrO3.txt', 2),
+    ('tests/nep_models/nep4_polarizability_water_tnep.txt', 2),
 ])
 def test_training_parameters_model_type(filename, expected):
     """model_type is emitted as the integer that nep.in expects."""
@@ -2029,16 +1867,16 @@ def test_training_parameters_type_precedes_cutoff():
 
 def test_training_parameters_use_typewise_cutoff_zbl():
     """A typewise cutoff factor on the zbl line becomes use_typewise_cutoff_zbl."""
-    p = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt').training_parameters
+    p = read_model('tests/nep_models/nep4_v3.8_CH_zbl_typewise.txt').training_parameters
     assert p['zbl'] == 2
     assert p['use_typewise_cutoff_zbl'] == 0.7
-    p = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt').training_parameters
+    p = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt').training_parameters
     assert 'use_typewise_cutoff_zbl' not in p
 
 
 def test_training_parameters_flexible_zbl_warns():
     """A flexible ZBL potential cannot be expressed in nep.in, which is reported."""
-    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    m = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
     m.zbl = (0.0, 0.0)
     with pytest.warns(UserWarning, match='flexible ZBL'):
         m.training_parameters
@@ -2047,7 +1885,7 @@ def test_training_parameters_flexible_zbl_warns():
 def test_training_parameters_inconsistent_zbl_cutoffs_warn():
     """nep.in ties the inner ZBL cutoff to half the outer one, so a model that
     does not follow that relation cannot be reproduced exactly."""
-    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl.txt')
+    m = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
     m.zbl = (1.5, 2.0)
     with pytest.warns(UserWarning, match='not expressible in nep.in'):
         p = m.training_parameters
@@ -2061,8 +1899,8 @@ _ALWAYS_WRITTEN_KEYWORDS = {'version', 'model_type', 'type', 'cutoff', 'n_max', 
 @pytest.mark.parametrize('filename, optional', [
     ('tests/nep_models/nep4_PbTe.txt', set()),
     ('tests/nep_models/qnep_BTO.txt', {'charge_mode'}),
-    ('tests/nep_models/nep3_v3.8_CH_zbl.txt', {'zbl'}),
-    ('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt', {'zbl', 'use_typewise_cutoff_zbl'}),
+    ('tests/nep_models/nep4_v3.8_CH_zbl.txt', {'zbl'}),
+    ('tests/nep_models/nep4_v3.8_CH_zbl_typewise.txt', {'zbl', 'use_typewise_cutoff_zbl'}),
 ])
 def test_training_parameters_covers_every_checked_keyword(filename, optional):
     """training_parameters covers every nep.in keyword that the nep executable compares
@@ -2194,7 +2032,7 @@ def test_write_nepfile_bare_use_typewise_cutoff_zbl_agrees_with_default(tmp_path
     with a model that carries exactly that factor."""
     import warnings
 
-    m = read_model('tests/nep_models/nep3_v3.8_CH_zbl_typewise.txt')
+    m = read_model('tests/nep_models/nep4_v3.8_CH_zbl_typewise.txt')
     with warnings.catch_warnings():
         warnings.simplefilter('error', UserWarning)
         m.write_nepfile(str(tmp_path / 'nep.in'), {'use_typewise_cutoff_zbl': ''})
@@ -2239,8 +2077,8 @@ def test_write_nepfile_roundtrips_through_read_nepfile(tmp_path):
         try:
             model = read_model(str(filename))
         except ValueError:
-            # nep3_v3.8_BaZrO3_polarizability.txt carries a header that read_model rejects
-            # on purpose, so there is no model to write a nep.in for
+            # nep4_old_style_polarizability_header.txt carries a header that read_model
+            # rejects on purpose, so there is no model to write a nep.in for
             continue
         checked += 1
         model.write_nepfile(str(tmp_path / 'nep.in'))
@@ -2248,6 +2086,23 @@ def test_write_nepfile_roundtrips_through_read_nepfile(tmp_path):
         for key, value in model.training_parameters.items():
             assert _same_nepfile_value(written[key], value), f'{filename.name}: {key}'
     assert checked > 10
+
+
+@pytest.mark.parametrize('version', [1337, 3, 5])
+def test_write_invalid_nep_version(tmp_path, version):
+    """Should fail, raising a ValueError, for any NEP version other than 4, without
+    truncating a pre-existing file at the target path."""
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    m.version = version
+    target = tmp_path / 'fail.txt'
+    target.write_text('pre-existing content')
+    with pytest.raises(ValueError) as e:
+        m.write(target)
+    assert (
+        f'Unsupported NEP version {version}; only NEP4 models are supported.'
+        in str(e)
+    )
+    assert target.read_text() == 'pre-existing content'
 
 
 # ---------------------------------------------------------------------------
@@ -2295,16 +2150,6 @@ def test_prune_neurons_keeps_most_important():
     assert pruned.n_neuron == 1
     for s in pruned.types:
         assert pruned.ann_parameters[s]['w0'][0, 0] == 100.0
-
-
-def test_prune_neurons_nep3():
-    """Neuron pruning works for NEP3 (single shared network)."""
-    m = _load_nep3()
-    new_n = m.n_neuron - 5
-    pruned = m.prune(n_neuron=new_n)
-    assert pruned.n_neuron == new_n
-    assert pruned.ann_parameters['all_species']['w0'].shape[0] == new_n
-    assert pruned.ann_parameters['all_species']['b0'].shape[0] == new_n
 
 
 def test_prune_neurons_charge_model():
@@ -2610,8 +2455,9 @@ def test_prune_charge_head_on_noncharge_raises():
 
 
 def test_prune_wrong_version_raises():
-    """prune() raises for NEP5 models."""
-    m = read_model('tests/nep_models/nep5_PbTe.txt')
+    """prune() raises for a model whose version is not 4."""
+    m = _load_nep4()
+    m.version = 5
     with pytest.raises(ValueError, match='version'):
         m.prune(n_neuron=20)
 
@@ -2882,7 +2728,7 @@ def _count_restart_entries(model):
     the _restart_leaves helper that the properties under test use."""
     restart = model.restart_parameters
     ann_sigma = restart['ann_sigma']
-    species_keys = model.types if model.version in (4, 5) else ['all_species']
+    species_keys = model.types
     total = 0
     for key, value in ann_sigma.items():
         if key in species_keys:
@@ -2897,11 +2743,10 @@ def _count_restart_entries(model):
     return total
 
 
-@pytest.mark.parametrize('nep_file', [NEP4_FILE, NEP3_FILE])
-def test_parameter_state_counts_none_without_restart(nep_file):
+def test_parameter_state_counts_none_without_restart():
     """The two sigma-derived counts are None when restart_parameters is not loaded, while
     parameter_counts reports the totals of the model without a frozen/unset split."""
-    m = read_model(nep_file)
+    m = read_model(NEP4_FILE)
     assert m.restart_parameters is None
     assert m.n_frozen_parameters is None
     assert m.n_unset_parameters is None
@@ -2912,19 +2757,17 @@ def test_parameter_state_counts_none_without_restart(nep_file):
         assert category['total'] > 0
 
 
-@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
-def test_parameter_state_counts_zero_after_reading_restart(load):
+def test_parameter_state_counts_zero_after_reading_restart():
     """A model read from a restart file has no frozen and no unset parameters."""
-    m = load()
+    m = _load_nep4()
     assert m.n_frozen_parameters == 0
     assert m.n_unset_parameters == 0
 
 
-@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
-def test_n_frozen_parameters_counts_every_entry_when_all_frozen(load):
+def test_n_frozen_parameters_counts_every_entry_when_all_frozen():
     """Freezing everything makes n_frozen_parameters equal the total number of
     restart entries."""
-    m = load().set_restart_sigma(strategy='constant', value=0.0, target='all')
+    m = _load_nep4().set_restart_sigma(strategy='constant', value=0.0, target='all')
     assert m.n_unset_parameters == 0
     assert m.n_frozen_parameters == _count_restart_entries(m)
 
@@ -2969,12 +2812,11 @@ def test_n_unset_parameters_agrees_with_write_restart(tmp_path):
     filled.write_restart(tmp_path / 'nep.restart')
 
 
-@pytest.mark.parametrize('load', [_load_nep4, _load_nep3])
-def test_parameter_counts_categories_add_up(load):
+def test_parameter_counts_categories_add_up():
     """The per-category totals cover every restart entry exactly once, and the frozen
     and unset counts per category add up to the two overall counts."""
     # Freeze one category and grow another, so that both counts are non-trivial.
-    original = load()
+    original = _load_nep4()
     m = original.augment(n_neuron=original.n_neuron + 10).set_restart_sigma(
         strategy='constant', value=0.0, component='descriptor', target='all')
     counts = m.parameter_counts
@@ -3014,9 +2856,7 @@ def test_parameter_counts_includes_charge_head_only_for_charge_models():
 
 
 @pytest.mark.parametrize('nep_file', [
-    NEP3_FILE,
     NEP4_FILE,
-    'tests/nep_models/nep5_PbTe.txt',
     'tests/nep_models/qnep_BTO.txt',
     'tests/nep_models/nep4_polarizability_water_tnep.txt',
     'tests/nep_models/nep4_dipole_water.txt',
@@ -3046,13 +2886,11 @@ def test_parameter_counts_without_restart_counts_both_polarizability_networks():
     assert m.parameter_counts['network_weights']['total'] == 2 * m.n_ann_parameters
 
 
-@pytest.mark.parametrize('nep_file,restart_file',
-                         [(NEP3_FILE, NEP3_RESTART), (NEP4_FILE, NEP4_RESTART)])
-def test_parameter_counts_agree_with_and_without_restart(nep_file, restart_file):
+def test_parameter_counts_agree_with_and_without_restart():
     """The category totals derived from the model parameters match those derived from the
     restart entries, so the two groupings cannot drift apart."""
-    without_restart = read_model(nep_file).parameter_counts
-    with_restart = read_model(nep_file, restart_file=restart_file).parameter_counts
+    without_restart = read_model(NEP4_FILE).parameter_counts
+    with_restart = read_model(NEP4_FILE, restart_file=NEP4_RESTART).parameter_counts
     assert set(without_restart) == set(with_restart)
     for category, expected in without_restart.items():
         assert with_restart[category]['total'] == expected['total']
@@ -3096,17 +2934,6 @@ def test_higher_body_flag_descriptor_dimension_matches_engine(flag, tmp_path):
     )
 
 
-def test_augment_charge_head_requires_nep4():
-    """charge_head=True on a NEP3 model must raise rather than write an unreadable model.
-
-    GPUMD only accepts nep4_charge1/nep4_charge2 for the qNEP charge modes, so a
-    nep3_charge1 model could be written but not read back.
-    """
-    model = _load_nep3()
-    with pytest.raises(ValueError, match='NEP4'):
-        model.augment(charge_head=True)
-
-
 # ---------------------------------------------------------------------------
 # Structural invariants of augment()
 #
@@ -3119,16 +2946,9 @@ def _pbte_bulk():
     return bulk('PbTe', 'rocksalt', a=6.5).repeat(2)
 
 
-def _benzene_molecule():
-    mol = molecule('C6H6')
-    mol.center(vacuum=4.0)
-    return mol
-
-
 # (nep_file, restart_file, structure factory) for every model that ships restart data.
 # augment() needs restart_parameters, so models without a .restart cannot appear here.
 RESTART_MODELS = [
-    pytest.param(NEP3_FILE, NEP3_RESTART, _benzene_molecule, id='nep3_benzene'),
     pytest.param(NEP4_FILE, NEP4_RESTART, _pbte_bulk, id='nep4_PbTe'),
 ]
 
@@ -3151,7 +2971,7 @@ def _restart_leaf_map(model):
     """
     leaves = {}
     restart = model.restart_parameters
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     for species in keys:
         for name in restart['ann_mu'][species]:
             leaves[('ann', species, name)] = (
@@ -3181,7 +3001,7 @@ def test_restart_leaves_reaches_every_ann_parameter(nep_file, restart_file, _str
         key for _, _, key in _restart_leaves(model, model.restart_parameters)
         if isinstance(key, str)
     }
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     for species in keys:
         missing = set(model.restart_parameters['ann_mu'][species]) - yielded
         assert not missing, f'{species}: heads unreachable via _restart_leaves: {sorted(missing)}'
@@ -3288,7 +3108,7 @@ def _model_value_map(model):
     """Map a stable path to the parameter values of *model*, i.e. the counterpart of
     ``_restart_leaf_map`` for what goes into ``nep.txt``."""
     values = {}
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     for species in keys:
         for name, value in model.ann_parameters[species].items():
             values[('ann', species, name)] = value
@@ -3437,22 +3257,6 @@ def test_initialize_parameters_charge_head():
         assert np.all(initialized.restart_parameters['ann_mu'][species]['w1_charge'] == 0.25)
 
 
-def test_initialize_parameters_covers_the_nep5_per_species_bias():
-    """The per-species b1 of a NEP5 model is initialized along with every other head.
-
-    It used to be left alone, being the one head the restart layout did not carry, so
-    nothing could tell whether it was new.  Now that the restart carries it, an
-    initialization that claims to cover everything has to reach it as well.
-    """
-    model = read_model('tests/nep_models/nep5_PbTe.txt').set_restart_sigma(
-        strategy='constant', value=0.1
-    )
-    initialized = model.initialize_parameters(strategy='constant', value=4.0, target='all')
-    assert np.all(initialized.ann_parameters['Te']['w0'] == 4.0)
-    assert initialized.ann_parameters['Te']['b1'] == 4.0
-    assert initialized.ann_parameters['b1'] == 4.0
-
-
 def test_initialize_parameters_round_trip(tmp_path):
     """Initialized values survive a write and read of nep.txt and nep.restart."""
     initialized = (
@@ -3526,110 +3330,16 @@ def test_initialize_parameters_invalid_arguments_raise():
         model.initialize_parameters(strategy='normal')
 
 
-# ---- NEP5 restart support ----
-
-NEP5_FILE = 'tests/nep_models/nep5_PbTe.txt'
-
-
-def _nep5_with_restart():
-    """A NEP5 model carrying a bootstrapped restart tree with every sigma set."""
-    return read_model(NEP5_FILE).set_restart_sigma(
-        strategy='constant', value=0.1, target='unset')
-
-
-def test_nep5_restart_counts_match_the_model():
-    """The restart tree of a NEP5 model accounts for every ANN parameter.
-
-    NEP5 keeps a bias per species in addition to the global one.  While those were
-    missing from the restart machinery the bootstrapped tree came up two parameters
-    short for this two-species model, which is the symptom that anything walking the
-    restart, rather than the model, silently skipped them.
-    """
-    model = read_model(NEP5_FILE)
-    bootstrapped = _nep5_with_restart()
-    assert model.parameter_counts['network_weights']['total'] == model.n_ann_parameters
-    assert (bootstrapped.parameter_counts['network_weights']['total']
-            == model.n_ann_parameters)
-
-
-def test_nep5_restart_round_trip(tmp_path):
-    """write_restart and read_restart agree on a NEP5 model, biases included.
-
-    read_restart used to reject version 5 outright, so this whole path was unreachable.
-    """
-    model = _nep5_with_restart()
-    path = tmp_path / 'nep.restart'
-    model.write_restart(str(path))
-
-    rows = [line for line in open(path) if line.strip()]
-    assert len(rows) == model.n_ann_parameters + model.n_descriptor_parameters
-
-    reloaded = read_model(NEP5_FILE)
-    reloaded.read_restart(str(path))
-    written = model.restart_parameters['ann_mu']
-    read_back = reloaded.restart_parameters['ann_mu']
-    for species in model.types:
-        assert sorted(read_back[species]) == sorted(written[species])
-        for head, value in written[species].items():
-            assert np.allclose(np.asarray(read_back[species][head], dtype=float),
-                               np.asarray(value, dtype=float))
-    assert read_back['b1'] == pytest.approx(written['b1'])
-
-
-def test_nep5_restart_preserves_the_trained_biases(tmp_path):
-    """The per-species biases survive the round trip as themselves.
-
-    A layout error that placed the per-species bias in the wrong slot would still
-    round-trip a consistent tree, so this pins the values against the model rather
-    than against another copy of the restart.  They differ from the global bias and
-    from each other, so a swap would show.
-    """
-    model = read_model(NEP5_FILE)
-    path = tmp_path / 'nep.restart'
-    _nep5_with_restart().write_restart(str(path))
-    reloaded = read_model(NEP5_FILE)
-    reloaded.read_restart(str(path))
-
-    ann_mu = reloaded.restart_parameters['ann_mu']
-    for species in model.types:
-        assert ann_mu[species]['b1'] == pytest.approx(
-            float(model.ann_parameters[species]['b1']))
-    assert ann_mu['b1'] == pytest.approx(float(model.ann_parameters['b1']))
-
-
-def test_nep5_per_species_bias_takes_part_in_set_restart_sigma():
-    """set_restart_sigma reaches the per-species bias, so it can be frozen like any head."""
-    model = read_model(NEP5_FILE).set_restart_sigma(
-        strategy='constant', value=0.0, target='unset', component='network_weights')
-    for species in model.types:
-        assert model.restart_parameters['ann_sigma'][species]['b1'] == pytest.approx(0.0)
-
-
-def test_write_restart_rejects_an_unset_nep5_per_species_bias(tmp_path):
-    """The NaN guard covers the per-species bias too.
-
-    Without it an unset sigma there reached the file as a literal nan instead of
-    being reported.
-    """
-    model = _nep5_with_restart()
-    model.restart_parameters['ann_sigma'][model.types[0]]['b1'] = float('nan')
-    with pytest.raises(ValueError, match='b1'):
-        model.write_restart(str(tmp_path / 'nep.restart'))
-
-
 # ---- polarizability restart support ----
 
 POLARIZABILITY_FILES = [
-    'tests/nep_models/nep3_polarizability_BaZrO3.txt',
     'tests/nep_models/nep4_polarizability_water_tnep.txt',
-    'tests/nep_models/nep3_GPUMD@a33bdf9_BaZrO3_zbl_polarizability.txt',
 ]
 
 RESTART_ORDERING_FILES = POLARIZABILITY_FILES + [
     'tests/nep_models/nep4_dipole_water.txt',
     'tests/nep_models/nep4_PbTe.txt',
     'tests/nep_models/qnep_BTO.txt',
-    NEP5_FILE,
 ]
 
 
@@ -3639,16 +3349,13 @@ def _with_bootstrapped_restart(filename):
         strategy='constant', value=0.1, target='unset')
 
 
-@pytest.mark.parametrize('version, n_types, is_model_with_charges, expected', [
-    (3, 3, False, 1),
-    (4, 2, False, 1),
-    (4, 2, True, 2),
-    (5, 2, False, 3),
-    (5, 4, False, 5),
+@pytest.mark.parametrize('is_model_with_charges, expected', [
+    (False, 1),
+    (True, 2),
 ])
-def test_number_of_output_biases(version, n_types, is_model_with_charges, expected):
-    """The output-layer bias count follows from the version and the model type alone."""
-    assert _number_of_output_biases(version, n_types, is_model_with_charges) == expected
+def test_number_of_output_biases(is_model_with_charges, expected):
+    """The output-layer bias count follows from the model type alone."""
+    assert _number_of_output_biases(is_model_with_charges) == expected
 
 
 def test_polarizability_output_biases_are_counted_per_network_pass():
@@ -3656,13 +3363,13 @@ def test_polarizability_output_biases_are_counted_per_network_pass():
 
     The two passes contribute a `b1` and a `b1_polar` at the top level of
     ``ann_parameters``, so counting those keys gives twice the number the layout of a
-    single pass calls for.  Both readers therefore derive the count from the version and
-    the model type instead, which is what this pins.
+    single pass calls for.  Both readers therefore derive the count from the model type
+    instead, which is what this pins.
     """
     model = read_model(POLARIZABILITY_FILES[0])
     top_level_biases = sorted(k for k in model.ann_parameters if k.startswith('b1'))
     assert top_level_biases == ['b1', 'b1_polar']
-    assert _number_of_output_biases(model.version, len(model.types), False) == 1
+    assert _number_of_output_biases(False) == 1
 
 
 @pytest.mark.parametrize('filename', POLARIZABILITY_FILES)
@@ -3684,7 +3391,7 @@ def test_polarizability_restart_round_trip(tmp_path, filename):
     reloaded.read_restart(str(path))
     written = model.restart_parameters['ann_mu']
     read_back = reloaded.restart_parameters['ann_mu']
-    keys = model.types if model.version in (4, 5) else ['all_species']
+    keys = model.types
     for species in keys:
         assert sorted(read_back[species]) == sorted(written[species])
         for head, value in written[species].items():

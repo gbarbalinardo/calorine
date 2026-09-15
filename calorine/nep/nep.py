@@ -11,7 +11,7 @@ from ase.calculators.singlepoint import SinglePointCalculator
 
 import _nepy
 from calorine.env import calorine_getenv
-from calorine.nep.model import Model, _get_nep_contents
+from calorine.nep.model import Model, _get_nep_contents, _get_nep_version, _require_nep4
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
@@ -89,6 +89,9 @@ def _setup_nepy(
     if not os.path.isfile(model_filename):
         raise ValueError(f'{Path(model_filename)} does not exist')
 
+    nep_version = _get_nep_version(model_filename)
+    _require_nep4(nep_version)
+
     # Disable output from C++ code by default
     if debug:
         nepy = _nepy.NEPY(model_filename, natoms, cell, symbols, positions, masses)
@@ -120,7 +123,7 @@ def get_descriptors(
     structure: Atoms, model_filename: str, debug: bool = False
 ) -> np.ndarray:
     """Calculates the NEP descriptors for a given structure. A NEP model defined by a nep.txt
-    can additionally be provided to get the NEP3 model specific descriptors.
+    can additionally be provided to get the model specific descriptors.
 
     Parameters
     ----------
