@@ -176,7 +176,7 @@ def test_read_loss():
         'RMSE_V_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
     assert len(loss) == 95
 
@@ -192,7 +192,7 @@ def test_read_loss_polarizability():
         'RMSE_P_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
     assert len(loss) == 95
 
@@ -216,7 +216,7 @@ def test_read_loss_qnep():
         'RMSE_Z_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
     assert len(loss) == 15
 
@@ -238,7 +238,7 @@ def test_read_loss_single_row(tmpdir):
         'RMSE_V_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
 
 
@@ -255,7 +255,7 @@ def test_read_loss_single_polarizability_row(tmpdir):
         'RMSE_P_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
 
 
@@ -280,8 +280,37 @@ def test_read_loss_single_qnep_row(tmpdir):
         'RMSE_Z_test',
     ]
     assert columns_check.all()
-    assert isinstance(loss.index[0], int)
+    assert loss.index.dtype == int
     assert loss.index[0] == 100
+
+
+def test_read_loss_custom_output_interval(tmpdir):
+    """Reads a loss.out file written with an output_interval other than 100"""
+    p = tmpdir.join('loss.out')
+    rows = [f'{generation} 2 3 4 5 6 7 8 9 10' for generation in range(5, 105, 5)]
+    p.write('\n'.join(rows) + '\n')
+    loss = read_loss(str(p))
+    assert loss.index.dtype == int
+    assert list(loss.index) == list(range(5, 105, 5))
+
+
+def test_read_loss_restart(tmpdir):
+    """Reads a loss.out file to which a restarted run has appended its own generations"""
+    p = tmpdir.join('loss.out')
+    run = [f'{generation} 2 3 4 5 6 7 8 9 10' for generation in range(5, 105, 5)]
+    p.write('\n'.join(run + run + run) + '\n')
+    loss = read_loss(str(p))
+    assert loss.index.dtype == int
+    assert list(loss.index) == list(range(5, 305, 5))
+
+
+def test_read_loss_restart_of_unequal_length(tmpdir):
+    """Reads a loss.out file whose runs stopped at different generations"""
+    p = tmpdir.join('loss.out')
+    rows = [f'{generation} 2 3 4 5 6 7 8 9 10' for generation in [50, 100, 150, 50, 100, 50]]
+    p.write('\n'.join(rows) + '\n')
+    loss = read_loss(str(p))
+    assert list(loss.index) == [50, 100, 150, 200, 250, 300]
 
 
 def test_read_loss_malformed_file(tmpdir):
