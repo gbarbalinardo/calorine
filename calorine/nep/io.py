@@ -19,6 +19,12 @@ def read_loss(filename: str) -> DataFrame:
     content and units can be found `here
     <https://gpumd.org/nep/output_files/loss_out.html>`__.
 
+    The data frame is indexed by the generation number, which is read from the
+    first column of the file. The spacing between rows is therefore the value of
+    the ``output_interval`` keyword in `nep.in`. A restart makes `nep` count from
+    zero again while appending to the same file; the index accumulates the runs
+    so that it keeps increasing.
+
     Parameters
     ----------
     filename
@@ -43,9 +49,15 @@ def read_loss(filename: str) -> DataFrame:
         tags += ' RMSE_E_test RMSE_F_test RMSE_V_test RMSE_Q_test RMSE_Z_test'
     else:
         raise ValueError(
-            f'Input file contains {len(data[0])} data columns. Expected 6 or 10 columns.'
+            f'Input file contains {len(data[0])} data columns. Expected 6, 10 or 14 columns.'
         )
-    generations = range(100, len(data) * 100 + 1, 100)
+    generations = data[:, 0].astype(int)
+    # a restart counts from zero again while appending to the same file, so offset
+    # each run by the generation the preceding one reached
+    restarts = np.zeros(len(generations), dtype=bool)
+    restarts[1:] = generations[1:] <= generations[:-1]
+    offsets = np.where(restarts, np.concatenate(([0], generations[:-1])), 0)
+    generations += np.cumsum(offsets)
     df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
     return df
 
