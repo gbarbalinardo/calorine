@@ -196,6 +196,11 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     Target and predicted data are included in the :attr:`info` dict of the :class:`Atoms`
     objects.
 
+    A missing `train.xyz` or `test.xyz` yields an empty list in its place.
+    `setup_training` writes no `test.xyz` for a full model, which is trained on every
+    structure, so that case is expected and passes silently.
+    A missing `train.xyz` is reported as a warning.
+
     Parameters
     ----------
     dirname
@@ -260,7 +265,9 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
         try:
             structures[stype] = read(filename, format='extxyz', index=':')
         except FileNotFoundError:
-            warn(f'File {filename} not found.')
+            # a model trained on every structure has no test.xyz
+            if stype == 'train':
+                warn(f'File {filename} not found.')
             structures[stype] = []
             continue
 
@@ -509,6 +516,8 @@ def get_parity_data(
     if flatten:
         for stype in ['target', 'predicted']:
             value = data[stype]
+            if len(value) == 0:
+                continue
             if len(np.shape(value[0])) > 0:
                 data[stype] = np.concatenate(value).ravel().tolist()
         if property in ['force', 'atomic_v']:

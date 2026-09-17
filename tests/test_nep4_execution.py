@@ -90,14 +90,13 @@ def test_nep_execution(nep_parameters, structures, setup_parameters):
         # test read_structures
         train_structures, test_structures = read_structures(path)
         train_structures_ref = read(join_path(path, 'train.xyz'), ':')
-        test_structures_ref = read(join_path(path, 'test.xyz'), ':')
 
         assert len(train_structures) == len(train_structures_ref), \
             'number of training structures inconsistent'
-        assert len(test_structures) == len(test_structures_ref), \
-            'number of test structures inconsistent'
+        assert len(test_structures) == 0, \
+            'nepmodel_full should contain no test structures'
 
-        for sref, s in zip(structures, train_structures + test_structures):
+        for sref, s in zip(structures, train_structures):
             assert len(sref) == len(s)
             assert np.allclose(sref.positions, s.positions, atol=1e-6)
             assert np.allclose(sref.get_forces(), s.get_forces(), atol=1e-6)

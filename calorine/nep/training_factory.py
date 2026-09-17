@@ -53,7 +53,8 @@ def setup_training(parameters: dict[str, Any],
         ``train_structures``/``test_structures`` as given directly to a single
         ``nepmodel`` directory under ``rootdir``, rather than the
         ``nepmodel_full``/``nepmodel_split*`` directories written by ``'kfold'``/
-        ``'bagging'``.
+        ``'bagging'``. ``nepmodel_full`` holds every structure in ``train.xyz`` and
+        receives no ``test.xyz``.
     n_splits
         Number of splits of the input structures in training and test sets that ought to be
         performed. By default no split will be done and all input structures will be used
@@ -133,7 +134,9 @@ def _prepare_training(parameters: dict[str, Any],
 
     dirname = join_path(rootdir, 'nepmodel_full')
     makedirs(dirname, exist_ok=True)
-    _write_structures(structures, dirname, list(set(range(len(structures)))), [0])
+
+    # Only write train.xyz for full model
+    _write_structures(structures, dirname, list(set(range(len(structures)))), None)
     write_nepfile(join_path(dirname, 'nep.in'), parameters)
 
     if n_splits is None:
@@ -189,7 +192,7 @@ def _prepare_training(parameters: dict[str, Any],
 def _write_structures(structures: list[Atoms],
                       dirname: str,
                       train_selection: list[int],
-                      test_selection: list[int]):
+                      test_selection: list[int] | None):
     """Writes structures in format readable by nep executable.
 
     See docstring for `setup_training` for documentation of parameters.
@@ -197,9 +200,10 @@ def _write_structures(structures: list[Atoms],
     write_structures(
         join_path(dirname, 'train.xyz'),
         [s for k, s in enumerate(structures) if k in train_selection])
-    write_structures(
-        join_path(dirname, 'test.xyz'),
-        [s for k, s in enumerate(structures) if k in test_selection])
+    if test_selection is not None:
+        write_structures(
+            join_path(dirname, 'test.xyz'),
+            [s for k, s in enumerate(structures) if k in test_selection])
 
 
 def setup_fine_tuning_nep89(parameters: dict[str, Any],

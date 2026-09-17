@@ -36,6 +36,6 @@ def get_warning_messages(
     -------
     >>> with pytest.warns(UserWarning) as record:
     ...     read_structures(directory)
-    >>> assert get_warning_messages(record) == ['File test.xyz not found.']
+    >>> assert get_warning_messages(record) == ['File train.xyz not found.']
     """
     return [str(w.message) for w in record if issubclass(w.category, category)]
