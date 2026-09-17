@@ -3,10 +3,12 @@ import warnings
 
 import numpy as np
 import pytest
+from ase.units import _e as e_SI, _eps0 as eps0_SI, _k as kB_SI
 from pandas import DataFrame
 
 from calorine.gpumd import read_dipole, read_polarizability
-from calorine.tools import (apply_quantum_correction, get_ir_spectrum, get_raman_spectrum)
+from calorine.tools import (apply_quantum_correction, get_dielectric_function,
+                            get_ir_spectrum, get_raman_spectrum)
 
 cwd = os.path.dirname(os.path.abspath(__file__))
 dipole_file = os.path.join(cwd, 'example_files', 'dipole.out')
@@ -550,3 +552,87 @@ def test_ir_polarized_invalid_shape(sinusoidal_dipole):
     with pytest.raises(ValueError, match='shape'):
         get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
                         column='mu', polarization=np.array([1.0, 0.0]))
+
+
+# ── IR vs dielectric tensor: relative normalization ───────────────────────────
+
+@pytest.fixture
+def anisotropic_dipole():
+    """Three-component dipole with a distinct frequency and amplitude per direction."""
+    t = np.arange(_N) * _DT
+    rng = np.random.default_rng(0)
+    return DataFrame({
+        'time': t,
+        'mu_x': 1.0 * np.sin(2 * np.pi * 5e-3 * t) + 0.1 * rng.normal(size=_N),
+        'mu_y': 0.7 * np.sin(2 * np.pi * 7e-3 * t) + 0.1 * rng.normal(size=_N),
+        'mu_z': 0.4 * np.sin(2 * np.pi * 9e-3 * t) + 0.1 * rng.normal(size=_N),
+    })
+
+
+def test_ir_isotropic_matches_trace_of_dielectric_tensor(anisotropic_dipole):
+    """get_ir_spectrum must equal one third of the trace of the dielectric tensor."""
+    ir = get_ir_spectrum(anisotropic_dipole, volume=_VOL, temperature=_TEMP, column='mu')
+    tensor = get_dielectric_function(anisotropic_dipole, volume=_VOL, temperature=_TEMP,
+                                     column='mu', return_real_part=False)
+    for prop in ('epsilon_imag', 'conductivity'):
+        trace_third = np.mean([tensor[f'{prop}_{lbl}'].to_numpy() for lbl in ('xx', 'yy', 'zz')],
+                              axis=0)
+        scale = np.max(np.abs(trace_third))
+        assert np.allclose(ir[prop].to_numpy(), trace_third, rtol=0.0, atol=1e-10 * scale)
+
+
+def _project_tensor(tensor, prop, n):
+    """Contract the Voigt columns of a dielectric tensor with a direction: n . eps . n."""
+    voigt = {'xx': (0, 0), 'yy': (1, 1), 'zz': (2, 2), 'yz': (1, 2), 'xz': (0, 2), 'xy': (0, 1)}
+    return sum((1 if a == b else 2) * n[a] * n[b] * tensor[f'{prop}_{lbl}'].to_numpy()
+               for lbl, (a, b) in voigt.items())
+
+
+@pytest.mark.parametrize('n', [np.array([1.0, 0.0, 0.0]),
+                               np.array([0.0, 1.0, 0.0]),
+                               np.array([0.0, 0.0, 1.0]),
+                               np.ones(3) / np.sqrt(3)])
+def test_ir_polarized_matches_projected_dielectric_tensor(anisotropic_dipole, n):
+    """A polarized spectrum must reproduce the tensor projected on that direction."""
+    tensor = get_dielectric_function(anisotropic_dipole, volume=_VOL, temperature=_TEMP,
+                                     column='mu', return_real_part=False)
+    ir = get_ir_spectrum(anisotropic_dipole, volume=_VOL, temperature=_TEMP,
+                         column='mu', polarization=n)
+    for prop in ('epsilon_imag', 'conductivity'):
+        expected = _project_tensor(tensor, prop, n)
+        scale = np.max(np.abs(expected))
+        assert np.allclose(ir[prop].to_numpy(), expected, rtol=0.0, atol=1e-10 * scale)
+
+
+# ── Absolute normalization: Kramers-Kronig static limit ───────────────────────
+
+@pytest.fixture
+def exponential_dipole():
+    """Single-component dipole with an exponentially decaying ACF (an AR(1) process)."""
+    tau = 0.02  # ps, short enough to decay well inside the trajectory
+    a = np.exp(-_DT / tau)
+    rng = np.random.default_rng(42)
+    x = np.zeros(_N)
+    noise = rng.normal(size=_N) * np.sqrt(1 - a ** 2)
+    for k in range(1, _N):
+        x[k] = a * x[k - 1] + noise[k]
+    return DataFrame({'time': np.arange(_N) * _DT, 'mu_x': x, 'mu_y': 0.0, 'mu_z': 0.0})
+
+
+def _static_limit(df, column):
+    """eps_s - 1 via the Kramers-Kronig relation, (2/pi) * integral of eps_2(w)/w dw."""
+    w = df['angular_frequency'].to_numpy() * 1e12  # THz -> rad/s
+    y = df[column].to_numpy() / w
+    return (2 / np.pi) * np.sum(0.5 * (y[1:] + y[:-1]) * np.diff(w))
+
+
+def test_static_limit_matches_fluctuation_formula(exponential_dipole):
+    """The absolute magnitude must satisfy eps_s - 1 = <M^2> / (eps0 V kB T)."""
+    mu_SI = exponential_dipole['mu_x'].to_numpy() * e_SI * 1e-10
+    expected = np.var(mu_SI) / (eps0_SI * _VOL * 1e-30 * kB_SI * _TEMP)
+    ir = get_ir_spectrum(exponential_dipole, volume=_VOL, temperature=_TEMP, column='mu',
+                         polarization=np.array([1.0, 0.0, 0.0]))
+    tensor = get_dielectric_function(exponential_dipole, volume=_VOL, temperature=_TEMP,
+                                     column='mu', return_real_part=False)
+    assert _static_limit(ir, 'epsilon_imag') == pytest.approx(expected, rel=0.02)
+    assert _static_limit(tensor, 'epsilon_imag_xx') == pytest.approx(expected, rel=0.02)
