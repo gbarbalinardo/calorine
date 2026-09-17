@@ -92,15 +92,13 @@ def test_setup_training(nep_parameters, structures, setup_parameters):
     path = join_path(rootdir, 'nepmodel_full')
     assert exists(path), 'nepmodel_full subdirectory not created'
     assert exists(join_path(path, 'train.xyz')), 'Training structures not written'
-    assert exists(join_path(path, 'test.xyz')), 'Testing structures not written'
+    assert not exists(join_path(path, 'test.xyz')), \
+        'test.xyz should not be written for nepmodel_full'
     assert exists(join_path(path, 'nep.in')), 'nep.in not written'
 
     train_structures = read(join_path(path, 'train.xyz'), ':')
-    test_structures = read(join_path(path, 'test.xyz'), ':')
     assert len(train_structures) == len(structures), \
         'Incorrect number of training structures generated'
-    assert len(test_structures) == 1, \
-        'Incorrect number of test structures generated'
 
     all_test_structures = []
     for k in range(1, n_splits + 1):
@@ -164,12 +162,11 @@ def test_setup_training_n_splits_is_none(nep_parameters, structures, setup_param
     setup_parameters['n_splits'] = None
     setup_training(nep_parameters, structures, **setup_parameters)
     path = join_path(setup_parameters['rootdir'], 'nepmodel_full')
+    assert not exists(join_path(path, 'test.xyz')), \
+        'test.xyz should not be written for nepmodel_full'
     train_structures = read(join_path(path, 'train.xyz'), ':')
-    test_structures = read(join_path(path, 'test.xyz'), ':')
     assert len(train_structures) == len(structures), \
         'Incorrect number of training structures generated'
-    assert len(test_structures) == 1, \
-        'Incorrect number of test structures generated'
 
 
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],

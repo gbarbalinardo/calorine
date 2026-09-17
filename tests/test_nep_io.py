@@ -1,4 +1,5 @@
 import shutil
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -743,6 +744,22 @@ def test_get_parity_data_missing_info():
 
 
 @pytest.mark.parametrize(
+    'property, flatten, columns', [
+        ('energy', True, ['predicted', 'target']),
+        ('energy', False, ['predicted', 'target']),
+        ('force', True, ['predicted', 'target', 'species', 'component']),
+        ('force', False, ['predicted', 'target']),
+    ]
+)
+def test_get_parity_data_no_structures(property, flatten, columns):
+    """An empty list of structures, as obtained for a missing test.xyz,
+    should yield an empty DataFrame carrying the usual columns."""
+    parity = get_parity_data([], property=property, flatten=flatten)
+    assert len(parity) == 0
+    assert list(parity.columns) == columns
+
+
+@pytest.mark.parametrize(
     'property, count_wo_flatten, count_with_flatten',
     [
         ('energy', 10, 10),
@@ -1062,7 +1079,7 @@ def test_read_structures_missing_directory():
     'ntrain,ntest', [(7, 0), (0, 4), (0, 0)]
 )
 def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
-    """Should still be able to read the other file, but raise a warning"""
+    """Should still be able to read the other file, and warn for a missing train.xyz only"""
 
     # set up mock structures and output for testing
     reference_structures = dict(
@@ -1070,12 +1087,12 @@ def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
         test=[get_mock_structure() for _ in range(ntest)]
     )
     set_up_output_for_testing(reference_structures, 0, 0, tmpdir)
-
-    with pytest.warns(UserWarning) as record:
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter('always')
         train, test = read_structures(tmpdir)
     messages = get_warning_messages(record)
     if (ntrain, ntest) == (7, 0):
-        assert messages == [f'File {tmpdir}/test.xyz not found.']
+        assert messages == []
         assert len(train) == 7
         assert len(test) == 0
     elif (ntrain, ntest) == (0, 4):
@@ -1083,10 +1100,7 @@ def test_read_structures_missing_train_or_test(tmpdir, ntrain, ntest):
         assert len(train) == 0
         assert len(test) == 4
     else:
-        assert messages == [
-            f'File {tmpdir}/train.xyz not found.',
-            f'File {tmpdir}/test.xyz not found.',
-        ]
+        assert messages == [f'File {tmpdir}/train.xyz not found.']
         assert len(train) == 0
         assert len(test) == 0
 
