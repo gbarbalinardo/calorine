@@ -35,6 +35,7 @@ import warnings
 
 import numpy as np
 from pandas import DataFrame
+from scipy.signal import correlate
 from ase.units import _k as kB_SI, _e as e_SI, _eps0 as eps0_SI, _c as c_SI, _hbar as hbar_SI
 
 _rad_s_to_thz = 1e-12
@@ -44,7 +45,8 @@ _rad_s_to_invcm = 1 / (2 * np.pi * c_SI * 100)
 def _compute_correlation_function(Z1, Z2):
     """Normalized cross-correlation; normalization divides by the number of contributing pairs."""
     N = len(Z1)
-    return np.correlate(Z1, Z2, mode='full')[N - 1:] / np.arange(N, 0, -1)
+    # scipy.signal.correlate switches to an FFT for long signals, np.correlate is always O(N^2).
+    return correlate(Z1, Z2, mode='full')[N - 1:] / np.arange(N, 0, -1)
 
 
 def _gaussian_decay(t, t_sigma):
@@ -53,7 +55,11 @@ def _gaussian_decay(t, t_sigma):
 
 
 def _psd_from_acf(acf, dt):
-    """Power spectral density via even extension of the ACF followed by rfft."""
+    """Power spectral density via even extension of the ACF followed by rfft.
+
+    The even extension makes this the two-sided transform, so a Green-Kubo integral, which
+    takes the one-sided one, needs a factor of one half.
+    """
     signal = np.hstack((acf, acf[:0:-1]))
     fft = dt * np.fft.rfft(signal)
     freqs = 2 * np.pi * np.fft.rfftfreq(len(signal), dt)
@@ -146,7 +152,8 @@ def _ir_spectrum_1d(dt, signal, volume_SI, temperature, t_sigma, window_size, de
 
     if volume_SI is not None:
         beta = 1.0 / (kB_SI * temperature)
-        conductivity = (beta / (3.0 * volume_SI)) * S_dpdt
+        # One-sided transform.
+        conductivity = (beta / (2 * volume_SI)) * S_dpdt
         with np.errstate(divide='ignore', invalid='ignore'):
             eps_imag = conductivity / (eps0_SI * w)
         return w, eps_imag, conductivity
@@ -165,6 +172,21 @@ def get_ir_spectrum(
     window_size: float = None,
 ) -> DataFrame:
     r"""Compute the IR spectrum from a time series of dipole moments or polarizations.
+
+    With :attr:`volume` and :attr:`temperature` given, the returned
+    ``epsilon_imag`` is the isotropic average of the dielectric tensor,
+
+    .. math::
+
+        \epsilon_2(\omega) = \frac{1}{3} \sum_\alpha \frac{\beta}{\epsilon_0 \omega V}
+        \,\mathrm{Re}\!\left[\int_0^\infty
+        \langle \dot{P}_\alpha(0)\,\dot{P}_\alpha(t) \rangle
+        e^{-i\omega t}\,dt\right],
+
+    where :math:`\beta = 1/(k_\mathrm{B}T)` and :math:`V` is the cell volume.
+    A given :attr:`polarization` :math:`\hat{n}` replaces the average by the single
+    projected component :math:`\hat{n} \cdot \boldsymbol{\epsilon}_2 \cdot \hat{n}`.
+    ``conductivity`` is :math:`\epsilon_0 \omega \epsilon_2(\omega)`.
 
     Parameters
     ----------
@@ -605,7 +627,8 @@ def get_dielectric_function(
         zi = signal_SI[:, i]
         zj = signal_SI[:, j]
         w, S_dpdt = _psd(zi) if i == j else _psd(zi, zj)
-        conductivity = (beta / volume_SI) * S_dpdt
+        # One-sided transform.
+        conductivity = (beta / (2 * volume_SI)) * S_dpdt
         with np.errstate(divide='ignore', invalid='ignore'):
             eps_imag = conductivity / (eps0_SI * w)
         conductivities[lbl] = conductivity
