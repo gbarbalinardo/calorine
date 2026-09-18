@@ -71,6 +71,12 @@ additional_features = [
 Documentation = "https://calorine.materialsmodeling.org"
 Repository = "https://gitlab.com/materials-modeling/calorine/"
 
+[tool.pytest.ini_options]
+addopts = "--strict-markers"
+markers = [
+    "gpumd: needs the gpumd or nep executable, and hence a GPU",
+]
+
 [tool.setuptools.dynamic]
 version = {attr = "calorine.__version__"}
 

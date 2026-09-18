@@ -63,6 +63,7 @@ def setup_parameters(request):
 
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
                          indirect=['setup_parameters'])
+@pytest.mark.gpumd
 def test_nep_execution(nep_parameters, structures, setup_parameters):
     """This function tests running the nep executable with input generated
     by calorine. Since running the nep binary takes a couple of

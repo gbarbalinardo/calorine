@@ -43,6 +43,9 @@ binary import long enough to rebuild.
 coverage run -m pytest --verbose tests/
 coverage report -m
 
+# Run everything that works without a GPU
+pytest -m 'not gpumd' tests/
+
 # Run a single test file
 pytest tests/test_cpunep.py -v
 
@@ -53,11 +56,19 @@ pytest tests/test_cpunep.py::test_function_name -v
 Run pytest from the project root, since the suite resolves fixture paths such as
 `tests/nep_models/` relative to the working directory.
 
-Tests that drive the `gpumd` or `nep` executable fail rather than skip when the executable is
-missing.
-With neither binary available the suite reports 54 failed and 910 passed (11 September 2026).
+Tests that drive the `gpumd` or `nep` executable carry the `gpumd` marker, registered in
+`pyproject.toml`, and fail rather than skip when the executable is missing.
 Point `CALORINE_GPUMD_COMMAND` and `CALORINE_NEP_COMMAND` at a GPUMD build to run them.
 Those tests need a GPU as well.
+`pytest -m 'not gpumd'` deselects them, which is what the python version matrix in
+`.gitlab-ci.yml` runs.
+With neither binary available the suite reports 52 failed and 862 passed, and the same 52 are
+deselected by the marker (18 September 2026).
+A new test that drives either executable has to carry the marker, since nothing checks for a
+missing one.
+
+`addopts = "--strict-markers"` in `pyproject.toml` turns a mistyped marker into an error rather
+than a warning.
 
 ### Style and lint
 
@@ -607,3 +618,11 @@ scheduled `fresh_install` job, which installs into a fresh venv, is allowed to f
 pytest warnings summary so a coming incompatibility becomes visible before it turns into a failure.
 The documentation job runs `sphinx-build -W`, so a warning fails the build.
 The tutorial notebooks run under `pytest --nbmake` on a GPU runner, as a manual job.
+
+The `test:py3XX` jobs cover the python versions declared in `pyproject.toml`.
+They install from source in a plain `python:$PYTHON_VERSION` image, so the C++ extension is
+compiled against each interpreter, and run `pytest -m 'not gpumd'` on a runner without a GPU.
+The torch CPU wheels are installed first, since the default ones depend on the nvidia CUDA
+packages that these jobs never use.
+`test:py310` runs on every pipeline, and the rest are manual outside a scheduled pipeline.
+A python version added to the classifiers needs a job here as well.

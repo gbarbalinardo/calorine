@@ -262,6 +262,7 @@ def test_get_dipole_invalid_potential(PbTe):
     assert 'A NEP model trained for predicting dipoles must be used.' in str(e)
 
 
+@pytest.mark.gpumd
 def test_dipole_consistent_CPU_GPU(nep4_dipole):
     """
     Make sure that the NEP_CPU implementation yields the same results as
@@ -283,6 +284,7 @@ def test_dipole_consistent_CPU_GPU(nep4_dipole):
 
 
 # --- get_dipole_gradient ---
+@pytest.mark.gpumd
 def test_get_dipole_gradient(nep4_dipole):
     """Dipole gradients are computed using finite differences"""
     structure = read('tests/example_files/dipole/test.xyz')
@@ -429,6 +431,7 @@ def test_get_dipole_gradient_second_order(nep4_dipole):
     )
 
 
+@pytest.mark.gpumd
 def test_get_dipole_gradient_numeric(nep4_dipole):
     """Compare gradient to manually computed, for a two atom system"""
     structure = read('tests/example_files/dipole/test.xyz')[:2]
@@ -486,6 +489,7 @@ def test_get_dipole_gradient_numeric(nep4_dipole):
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
+@pytest.mark.gpumd
 def test_get_dipole_gradient_numeric_without_correction(nep4_dipole):
     """Compare gradient to manually computed, for a two atom system"""
     structure = read('tests/example_files/dipole/test.xyz')[:2]
@@ -535,6 +539,7 @@ def test_get_dipole_gradient_numeric_without_correction(nep4_dipole):
     assert np.allclose(expected, gradient, atol=1e-12, rtol=1e-6)
 
 
+@pytest.mark.gpumd
 def test_get_dipole_gradient_nep_too_small_displacement(nep4_dipole):
     """
     NEP implementation seems susceptible to small displacements,

@@ -83,6 +83,79 @@ basic_tests:linux:
   needs:
     - build:linux
 
+# Whether calorine builds and runs on every python version it declares support for.
+# The jobs install from source in a plain python image, so the C++ extension is
+# compiled against each interpreter.
+# The gpumd marker deselects the tests that drive the gpumd or nep executable, which
+# need a GPU and the image built from Dockerfile.
+.python_version_tests:
+  stage: test
+  image: "python:$PYTHON_VERSION"
+  needs: []
+  tags:
+    - linux
+  variables:
+    PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    PIP_CACHE_DIR: "$CI_PROJECT_DIR/.pip-cache"
+  cache:
+    key:
+      files:
+        - pyproject.toml
+    paths:
+      - .pip-cache/
+  before_script:
+    - python -m pip install -U pip
+    # The default torch wheels depend on the nvidia CUDA packages, which these jobs never
+    # use, since every test that needs a GPU is deselected below.
+    # The CPU wheel is 196 MB, against 555 MB plus those packages.
+    - pip install torch --index-url https://download.pytorch.org/whl/cpu
+    - pip install ".[test,additional_features]"
+  script:
+    - python -m pytest --verbose -m 'not gpumd' --junitxml=report.xml tests/
+  artifacts:
+    expire_in: 2 days
+    reports:
+      junit: report.xml
+
+# The versions between the oldest and the newest run on demand and on a schedule.
+# A failure there means a python release has moved under calorine, which is a separate
+# question from whether an individual change is sound.
+.python_version_tests:on_demand:
+  extends: .python_version_tests
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: always
+      allow_failure: true
+    - when: manual
+      allow_failure: true
+
+# The oldest supported version runs on every pipeline, since a syntax or standard
+# library feature introduced after it is the failure this matrix catches most often.
+test:py310:
+  extends: .python_version_tests
+  variables:
+    PYTHON_VERSION: "3.10"
+
+test:py311:
+  extends: .python_version_tests:on_demand
+  variables:
+    PYTHON_VERSION: "3.11"
+
+test:py312:
+  extends: .python_version_tests:on_demand
+  variables:
+    PYTHON_VERSION: "3.12"
+
+test:py313:
+  extends: .python_version_tests:on_demand
+  variables:
+    PYTHON_VERSION: "3.13"
+
+test:py314:
+  extends: .python_version_tests:on_demand
+  variables:
+    PYTHON_VERSION: "3.14"
+
 .test_tutorials:
   stage: test
   tags:
