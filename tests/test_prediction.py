@@ -66,6 +66,7 @@ def qnep_structure():
     return read('tests/example_files/qnep/test.xyz', index=0)
 
 
+@pytest.mark.gpumd
 def test_potential_model_matches_cpunep(nep4_PbTe, PbTe_structures):
     """Energy, forces and stress from a potential model should agree with
     per-structure CPUNEP evaluation."""
@@ -85,6 +86,7 @@ def test_potential_model_matches_cpunep(nep4_PbTe, PbTe_structures):
         )
 
 
+@pytest.mark.gpumd
 def test_qnep_charge_mode1_matches_cpunep(nep_cm1, qnep_structure):
     """Charges and Born effective charges from a charge_mode=1 qNEP model should
     agree with per-structure CPUNEP evaluation. This also exercises the dummy
@@ -109,6 +111,7 @@ def test_qnep_charge_mode1_matches_cpunep(nep_cm1, qnep_structure):
     )
 
 
+@pytest.mark.gpumd
 def test_qnep_charge_mode2_matches_cpunep(nep_cm2, qnep_structure):
     """Same as above, but for a charge_mode=2 qNEP model, verifying that
     Model.charge_mode correctly distinguishes between the two variants."""
@@ -132,6 +135,7 @@ def test_qnep_charge_mode2_matches_cpunep(nep_cm2, qnep_structure):
     )
 
 
+@pytest.mark.gpumd
 def test_dipole_model_matches_cpunep(nep4_dipole):
     structure = read('tests/example_files/dipole/test.xyz')
     result = batch_predict_properties([structure], nep4_dipole)[0]
@@ -141,6 +145,7 @@ def test_dipole_model_matches_cpunep(nep4_dipole):
     )
 
 
+@pytest.mark.gpumd
 def test_polarizability_model_matches_cpunep(nep4_pol):
     structure = read('tests/example_files/polarizability/H2O.xyz')
     structure.rattle(0.1, seed=3)
@@ -151,6 +156,7 @@ def test_polarizability_model_matches_cpunep(nep4_pol):
     )
 
 
+@pytest.mark.gpumd
 def test_model_object_matches_path(nep_cm1, qnep_structure):
     """Passing a Model object should give identical results to passing a path,
     exercising the Model.write() round-trip for the charge_mode fix."""
@@ -174,6 +180,7 @@ def test_nonexistent_model_raises(PbTe_structures):
         batch_predict_properties(PbTe_structures, 'no-such-model.txt')
 
 
+@pytest.mark.gpumd
 def test_cell_less_structure_uses_default_cell(nep4_PbTe):
     structure = Atoms('PbTe', positions=[(0, 0, 0), (0, 0, 3.2)])
     with pytest.warns(UserWarning, match='default unit cell'):
@@ -182,6 +189,7 @@ def test_cell_less_structure_uses_default_cell(nep4_PbTe):
     assert result.get_forces().shape == (2, 3)
 
 
+@pytest.mark.gpumd
 def test_mixed_batch_of_different_sizes_and_species(nep4_PbTe, PbTe_structures):
     """A single call should handle structures of different sizes/species without
     mixing up results between them."""
@@ -199,6 +207,7 @@ def test_mixed_batch_of_different_sizes_and_species(nep4_PbTe, PbTe_structures):
         )
 
 
+@pytest.mark.gpumd
 def test_directory_argument_keeps_files_for_inspection(
     tmp_path, nep4_PbTe, PbTe_structures
 ):
@@ -218,6 +227,7 @@ def test_directory_argument_keeps_files_for_inspection(
         assert (tmp_path / 'nep_run' / fname).exists()
 
 
+@pytest.mark.gpumd
 def test_directory_argument_warns_if_earlier_run_present(tmp_path, nep4_PbTe, PbTe_structures):
     """Reusing the same directory across calls should warn, mirroring
     GPUNEP's behavior."""
@@ -227,6 +237,7 @@ def test_directory_argument_warns_if_earlier_run_present(tmp_path, nep4_PbTe, Pb
         batch_predict_properties(PbTe_structures, nep4_PbTe, directory=directory)
 
 
+@pytest.mark.gpumd
 def test_directory_argument_does_not_warn_for_unrelated_files(
     tmp_path, nep4_PbTe, PbTe_structures
 ):

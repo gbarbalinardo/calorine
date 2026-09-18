@@ -193,6 +193,7 @@ def test_init_rejects_unsupported_version(tmp_path, version_token):
     [(4, True), (4, True), (4, False)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md(PbTe, calculator, custom_parameters):
     """Tests run custom MD function in temporary directory."""
     PbTe.calc = calculator
@@ -379,6 +380,7 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_potential_energy_and_stresses_from_file(
     PbTe, custom_parameters, calculator, target_energy, target_stress
 ):
@@ -406,6 +408,7 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
 
 
 @pytest.mark.parametrize('expected_energy', [-5.5740926266])
+@pytest.mark.gpumd
 def test_get_potential_energy_with_changed_environment_variable(PbTe, expected_energy):
     """Make sure setting the GPU identifier index explicitly does not change things"""
     calculator = GPUNEP(nep4_fname, gpu_identifier_index=0)
@@ -414,6 +417,7 @@ def test_get_potential_energy_with_changed_environment_variable(PbTe, expected_e
     assert abs(e - expected_energy) < 1e-5
 
 
+@pytest.mark.gpumd
 def test_run_custom_md_with_changed_environment_variable(PbTe, custom_parameters):
     """Make sure changing the number of GPUs does not change things"""
     calculator = GPUNEP(nep4_fname, gpu_identifier_index=0)
@@ -424,6 +428,7 @@ def test_run_custom_md_with_changed_environment_variable(PbTe, custom_parameters
     assert not np.allclose(atoms.get_positions(), PbTe.get_positions())
 
 
+@pytest.mark.gpumd
 def test_assert_gpu_identifier_does_not_change_system_env(PbTe):
     """
     Assert that setting the GPU identifier in GPUMD does not
@@ -437,6 +442,7 @@ def test_assert_gpu_identifier_does_not_change_system_env(PbTe):
     assert device_after == device_before
 
 
+@pytest.mark.gpumd
 def test_succeed_to_set_gpu_identifier_to_None(PbTe):
     """Setting GPU identifier to None should not crash"""
     calc = GPUNEP(nep4_fname, gpu_identifier_index=None)
@@ -444,6 +450,7 @@ def test_succeed_to_set_gpu_identifier_to_None(PbTe):
     PbTe.get_potential_energy()
 
 
+@pytest.mark.gpumd
 def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
     """Tests failure when reading potential energy and stresses."""
     calc = GPUNEP(nep4_fname, gpu_identifier_index=1337)
@@ -517,6 +524,7 @@ def test_failure_without_error_output_still_raises(PbTe, tmp_path):
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces):
     """Tests reading of potential energy and stresses."""
     PbTe.calc = calculator
@@ -533,6 +541,7 @@ def test_get_forces_from_file(PbTe, custom_parameters, calculator, target_forces
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_potential_energy(PbTe, calculator, expected_energy):
     """Tests standard way of calculating potential energy."""
     PbTe.calc = calculator
@@ -560,6 +569,7 @@ def test_get_potential_energy(PbTe, calculator, expected_energy):
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_forces(PbTe, calculator, expected_forces):
     """Tests standard way of calculating forces."""
     PbTe.calc = calculator
@@ -595,6 +605,7 @@ def test_get_forces(PbTe, calculator, expected_forces):
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_stress(PbTe, calculator, expected_stress):
     """Tests standard way of calculating forces."""
     PbTe.calc = calculator
@@ -607,6 +618,7 @@ def test_get_stress(PbTe, calculator, expected_stress):
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_read_results(PbTe, calculator, custom_parameters):
     """Tests read_results function."""
     PbTe.calc = calculator
@@ -623,6 +635,7 @@ def test_read_results(PbTe, calculator, custom_parameters):
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_clean(PbTe, calculator, custom_parameters):
     """Tests that directories are properly deleted."""
     PbTe.calc = calculator
@@ -694,6 +707,7 @@ def test_set_directory(calculator, tmpdir):
     ],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_calculator_reuse(PbTe, calculator, expected_energy):
     """Test that calculator can be reused with different atoms object."""
     PbTe.calc = calculator
@@ -715,6 +729,7 @@ def test_calculator_reuse(PbTe, calculator, expected_energy):
     [('4_charge', True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_charges(calculator):
     """Compares results to predicted values from the NEP module."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -730,6 +745,7 @@ def test_get_charges(calculator):
     [('4_charge', True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_charges_consistent_with_CPUNEP(calculator):
     """Compares results to predicted from the NEP_CPU-based CPU calculator."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -761,6 +777,7 @@ def test_get_charges_invalid_potential(calculator, PbTe):
     [('4_charge', True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_born_effective_charges(calculator):
     """Compares results to output from DFT and predicted values from the NEP module."""
     structure = read('tests/example_files/qnep/test.xyz')
@@ -784,6 +801,7 @@ def test_get_born_effective_charges(calculator):
     [('4_charge', True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_get_bec_consistent_with_CPUNEP(calculator):
     """Compares results to predicted from the NEP_CPU-based CPU calculator."""
     structure = read('tests/example_files/qnep/test.xyz')

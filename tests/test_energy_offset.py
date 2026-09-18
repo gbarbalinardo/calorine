@@ -90,6 +90,7 @@ def test_apply_energy_offsets_does_not_modify_input():
     assert atoms.get_potential_energy() == pytest.approx(original_energy)
 
 
+@pytest.mark.gpumd
 def test_determine_energy_offsets_with_reference_model(nep4_PbTe):
     """Fits offsets against the residual between target energies and a reference
     model's predictions, exercising the batch_predict_properties-backed branch.

@@ -594,6 +594,7 @@ def test_qnep_forces_agree_with_finite_differences(BTO, nep_file):
     np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-4, rtol=0)
 
 
+@pytest.mark.gpumd
 def test_CPU_GPU_equivalent(PbTe):
     """Assert that the CPU and GPU implementation are equivalent"""
     nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
@@ -613,6 +614,7 @@ def test_CPU_GPU_equivalent(PbTe):
     assert np.allclose(cpu_stress, gpu_stress, atol=1e-12, rtol=1e-4)
 
 
+@pytest.mark.gpumd
 def test_CPU_GPU_equivalent_bulk(PbTeBulk):
     """Assert that the CPU and GPU implementation are equivalent for a bulk PbTE system"""
     nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
@@ -642,6 +644,7 @@ def test_CPU_GPU_equivalent_bulk(PbTeBulk):
         pytest.param(3, [-0.05, 0.05, 0]),
     ],
 )
+@pytest.mark.gpumd
 def test_CPUNEP_GPUNEP_equivalent_qnep(atom_index, displacement, BTO):
     """CPUNEP and GPUNEP agree on the energy and the forces of a qNEP model.
 
@@ -664,6 +667,7 @@ def test_CPUNEP_GPUNEP_equivalent_qnep(atom_index, displacement, BTO):
     )
 
 
+@pytest.mark.gpumd
 def test_CPUNEP_GPUNEP_equivalent_qnep_larger_cell():
     """CPUNEP and GPUNEP agree on a 20-atom cell, where the qNEP charges reach 0.86e.
 
@@ -686,6 +690,7 @@ def test_CPUNEP_GPUNEP_equivalent_qnep_larger_cell():
 
 
 @pytest.mark.parametrize('charge_mode', [1, 2])
+@pytest.mark.gpumd
 def test_qnep_write_read_roundtrip_predictions_agree(charge_mode, BTO, tmp_path):
     """CPUNEP and GPUNEP predictions on a Model round-tripped through
     read_model()/write() must match the original nep.txt file, for both
