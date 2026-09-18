@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import sys
+from glob import glob
 
 import setuptools
 from pybind11.setup_helpers import Pybind11Extension
@@ -11,6 +12,7 @@ from setuptools.command.build_ext import build_ext
 nepy_cpp_module = Pybind11Extension(
     '_nepy',
     ['src/nepy/nepy.cpp'],
+    depends=sorted(glob('src/nepy/*.cpp')) + sorted(glob('src/nepy/*.h')),
     language='c++')
 
 
@@ -64,6 +66,12 @@ class BuildExt(build_ext):
             opts.append(cpp_flag(self.compiler))
             if has_flag(self.compiler, '-fvisibility=hidden'):
                 opts.append('-fvisibility=hidden')
+            # The CFLAGS of Python carry -g, which makes the extension several
+            # times larger.
+            # -g0 asks for no debug information, and it comes later on the
+            # command line, so it takes precedence over that -g.
+            if has_flag(self.compiler, '-g0'):
+                opts.append('-g0')
         elif ct == 'msvc':
             opts.append("/DVERSION_INFO=\\'{}\\'"
                         .format(self.distribution.get_version()))

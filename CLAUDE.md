@@ -19,18 +19,16 @@ It provides:
 
 ```bash
 # Rebuild the C++ extension in place (use this, not pip install -e .)
-python setup.py build_ext --inplace --force
+python setup.py build_ext --inplace
 ```
 
 A C++17 compiler is required and `setup.py` enforces the standard, and pybind11 must be available.
 
-`--force` is not optional in practice.
-`src/nepy/nepy.cpp` includes `nep.cpp`, `neighbor_nep.cpp` and `ewald_nep.cpp` instead of having
-them compiled separately, so setuptools sees one source file and skips the rebuild when only an
-included file changed.
-Without `--force` an edit to one of the included files silently has no effect.
-Rebuild after switching branches as well, since the compiled `.so` is a build artifact that a
-checkout leaves alone while `src/nepy/` changes underneath it.
+`src/nepy/nepy.cpp` includes the other sources of `src/nepy/` instead of having them compiled
+separately, so setuptools sees one source file.
+The extension lists the rest as dependencies, so an edit to any of them triggers a rebuild.
+Rebuild after switching branches, since the compiled `.so` is a build artifact that a checkout
+leaves alone while `src/nepy/` changes underneath it.
 
 An extension built against a newer libstdc++ than the environment it runs in fails to import at
 all, with `ImportError: ... version GLIBCXX_... not found`.

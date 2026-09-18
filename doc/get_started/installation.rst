@@ -35,6 +35,6 @@ Rebuilding the C++ extension during development
 If you have cloned the repository and are editing the C++ source under ``src/nepy/``,
 rebuild the extension in place rather than reinstalling the package::
 
-    python setup.py build_ext --inplace --force
+    python setup.py build_ext --inplace
 
 This requires a C++17 compliant compiler and, for the Python bindings, `pybind11 <https://pybind11.readthedocs.io/>`_ to be available.
