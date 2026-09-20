@@ -1,6 +1,7 @@
 from .io import (
-    read_dipole, read_dpdt, read_hac, read_kappa, read_msd, read_mcmd, read_polarizability,
-    read_runfile, read_thermo, read_thermodynamic_data, read_xyz, write_runfile, write_xyz
+    read_dipole, read_dpdt, read_hac, read_kappa, read_msd, read_mcmd,
+    read_polarizability, read_runfile, read_sdc, read_shc, read_thermo,
+    read_viscosity, read_xyz, write_runfile, write_xyz
 )
 
 __all__ = [
@@ -12,8 +13,10 @@ __all__ = [
     'read_mcmd',
     'read_polarizability',
     'read_runfile',
+    'read_sdc',
+    'read_shc',
     'read_thermo',
-    'read_thermodynamic_data',
+    'read_viscosity',
     'read_xyz',
     'write_runfile',
     'write_xyz',

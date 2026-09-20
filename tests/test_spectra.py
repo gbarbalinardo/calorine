@@ -6,13 +6,10 @@ import pytest
 from ase.units import _e as e_SI, _eps0 as eps0_SI, _k as kB_SI
 from pandas import DataFrame
 
-from calorine.gpumd import read_dipole, read_polarizability
 from calorine.tools import (apply_quantum_correction, get_dielectric_function,
                             get_ir_spectrum, get_raman_spectrum)
 
 cwd = os.path.dirname(os.path.abspath(__file__))
-dipole_file = os.path.join(cwd, 'example_files', 'dipole.out')
-polarizability_file = os.path.join(cwd, 'example_files', 'polarizability.out')
 
 _DT = 0.001          # 1 fs = 0.001 ps
 _VOL = 5e4           # Å³ (representative cell)
@@ -37,7 +34,9 @@ def sinusoidal_polarizability():
     signal = np.sin(2 * np.pi * 3e-3 * t)
     pol = np.zeros((_N, 6))
     pol[:, 0] = pol[:, 1] = pol[:, 2] = signal   # pure isotropic (gamma non-zero, beta=0)
-    return DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
+    df = DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
+    df.insert(0, 'time', t)
+    return df
 
 
 @pytest.fixture
@@ -50,84 +49,13 @@ def anisotropic_polarizability():
     return DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
 
 
-# ── IO: read_dipole ───────────────────────────────────────────────────────────
-
-@pytest.fixture
-def dipole_df():
-    return read_dipole(dipole_file)
-
-
-def test_read_dipole_columns(dipole_df):
-    assert list(dipole_df.columns) == ['step', 'mu_x', 'mu_y', 'mu_z']
-
-
-def test_read_dipole_step_dtype(dipole_df):
-    assert dipole_df['step'].dtype in (np.int32, np.int64)
-
-
-def test_read_dipole_shape(dipole_df):
-    assert dipole_df.shape == (5, 4)
-
-
-def test_read_dipole_values(dipole_df):
-    assert np.isclose(dipole_df['mu_x'].iloc[0], -9.10887, rtol=0, atol=1e-5)
-    assert np.isclose(dipole_df['mu_z'].iloc[0], -4.08236, rtol=0, atol=1e-5)
-    assert dipole_df['step'].iloc[0] == 1
-
-
-def test_read_dipole_dtypes(dipole_df):
-    for col in ['mu_x', 'mu_y', 'mu_z']:
-        assert dipole_df[col].dtype == np.float64
-
-
-def test_read_dipole_file_not_found():
-    with pytest.raises(Exception):
-        read_dipole('nonexistent_dipole.out')
-
-
-# ── IO: read_polarizability ───────────────────────────────────────────────────
-
-@pytest.fixture
-def polarizability_df():
-    return read_polarizability(polarizability_file)
-
-
-def test_read_polarizability_columns(polarizability_df):
-    assert list(polarizability_df.columns) == ['step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
-
-
-def test_read_polarizability_step_dtype(polarizability_df):
-    assert polarizability_df['step'].dtype in (np.int32, np.int64)
-
-
-def test_read_polarizability_shape(polarizability_df):
-    assert polarizability_df.shape == (5, 7)
-
-
-def test_read_polarizability_values(polarizability_df):
-    assert np.isclose(polarizability_df['xx'].iloc[0], 1.23456789e+01, rtol=1e-6)
-    assert np.isclose(polarizability_df['xy'].iloc[0], 2.34567890e-01, rtol=1e-6)
-    assert polarizability_df['step'].iloc[4] == 5
-
-
-def test_read_polarizability_dtypes(polarizability_df):
-    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
-        assert polarizability_df[col].dtype == np.float64
-
-
-def test_read_polarizability_file_not_found():
-    with pytest.raises(Exception):
-        read_polarizability('nonexistent_polarizability.out')
-
-
-def test_read_polarizability_scale():
-    """scale divides signal columns by the given factor; step is unaffected."""
-    df_raw = read_polarizability(polarizability_file)
-    df_scaled = read_polarizability(polarizability_file, scale=2.0)
-    assert df_scaled['step'].equals(df_raw['step'])
-    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
-        np.testing.assert_allclose(df_scaled[col].to_numpy(),
-                                   df_raw[col].to_numpy() / 2.0, rtol=1e-12)
+def test_constant_time_column_is_rejected(sinusoidal_polarizability):
+    """A constant time column is uniformly spaced with dt = 0."""
+    df = sinusoidal_polarizability.copy()
+    df['time'] = 0.0
+    with pytest.raises(ValueError) as e:
+        get_raman_spectrum(df)
+    assert 'positive' in str(e.value)
 
 
 # ── get_ir_spectrum ───────────────────────────────────────────────────────────
@@ -276,11 +204,18 @@ def test_ir_no_time_column_no_dt(sinusoidal_dipole):
         get_ir_spectrum(no_time_df, column='mu')
 
 
+def test_ir_too_short_time_column_no_dt(sinusoidal_dipole):
+    """Signal with a time column with only one row and no explicit dt should raise ValueError."""
+    short_df = sinusoidal_dipole.iloc[:1]
+    with pytest.raises(ValueError, match='fewer than two rows'):
+        get_ir_spectrum(short_df, column='mu')
+
+
 # ── get_raman_spectrum ────────────────────────────────────────────────────────
 
 @pytest.fixture
 def raman_df(sinusoidal_polarizability):
-    return get_raman_spectrum(_DT, sinusoidal_polarizability)
+    return get_raman_spectrum(sinusoidal_polarizability, _DT)
 
 
 def test_raman_columns_default(raman_df):
@@ -305,20 +240,20 @@ def test_raman_wavenumber_increasing(raman_df):
 
 def test_raman_isotropic_zero_for_traceless(anisotropic_polarizability):
     """Pure off-diagonal (traceless) alpha should give near-zero isotropic spectrum."""
-    df = get_raman_spectrum(_DT, anisotropic_polarizability)
+    df = get_raman_spectrum(anisotropic_polarizability, _DT)
     assert df['raman_isotropic'].max() < 1e-20
 
 
 def test_raman_anisotropic_zero_for_pure_isotropic(sinusoidal_polarizability):
     """Pure trace (alpha = gamma*I) has beta = 0, so anisotropic spectrum should be zero."""
-    df = get_raman_spectrum(_DT, sinusoidal_polarizability)
+    df = get_raman_spectrum(sinusoidal_polarizability, _DT)
     assert df['raman_anisotropic'].max() < 1e-20
 
 
 def test_raman_polarized_column_added(sinusoidal_polarizability):
     n_in = np.array([1.0, 0.0, 0.0])
     n_out = np.array([1.0, 0.0, 0.0])
-    df = get_raman_spectrum(_DT, sinusoidal_polarizability,
+    df = get_raman_spectrum(sinusoidal_polarizability, _DT,
                             polarization_in=n_in, polarization_out=n_out)
     assert 'raman_polarized' in df.columns
     assert np.isfinite(df['raman_polarized'].to_numpy()).all()
@@ -330,8 +265,8 @@ def test_raman_polarized_column_absent_without_vectors(raman_df):
 
 def test_raman_t_sigma_changes_result(sinusoidal_polarizability):
     """Fix window_size for both calls so only the Gaussian windowing itself differs."""
-    df_base = get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=5.0)
-    df_win = get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=5.0)
+    df_base = get_raman_spectrum(sinusoidal_polarizability, _DT, window_size=5.0)
+    df_win = get_raman_spectrum(sinusoidal_polarizability, _DT, t_sigma=1.0, window_size=5.0)
     assert not np.allclose(df_base['raman_isotropic'].to_numpy(),
                            df_win['raman_isotropic'].to_numpy(), atol=0, rtol=1e-3)
 
@@ -339,21 +274,57 @@ def test_raman_t_sigma_changes_result(sinusoidal_polarizability):
 def test_raman_missing_columns():
     """DataFrame missing required columns should raise ValueError."""
     with pytest.raises(ValueError, match='missing columns'):
-        get_raman_spectrum(_DT, DataFrame({'xx': np.ones(100), 'yy': np.ones(100)}))
+        get_raman_spectrum(DataFrame({'xx': np.ones(100), 'yy': np.ones(100)}), _DT)
 
 
 def test_raman_invalid_polarization_shape(sinusoidal_polarizability):
     with pytest.raises(ValueError):
-        get_raman_spectrum(_DT, sinusoidal_polarizability,
+        get_raman_spectrum(sinusoidal_polarizability, _DT,
                            polarization_in=np.array([1.0, 0.0]),
                            polarization_out=np.array([1.0, 0.0, 0.0]))
+
+
+def test_raman_missing_time_no_dt(sinusoidal_polarizability):
+    """Step-indexed polarizability without explicit dt should raise ValueError."""
+    step_df = sinusoidal_polarizability.rename(columns={'time': 'step'})
+    with pytest.raises(ValueError, match='dt must be provided'):
+        get_raman_spectrum(step_df)
+
+
+def test_raman_non_uniform_time_column(sinusoidal_polarizability):
+    """A time column that is not uniformly spaced cannot supply `dt`."""
+    df = sinusoidal_polarizability.copy()
+    df.loc[df.index[-1], 'time'] = df['time'].iloc[-1] * 2
+    with pytest.raises(ValueError) as e:
+        get_raman_spectrum(df)
+    assert 'not uniformly spaced' in str(e)
+
+
+def test_raman_dt_auto_extracted_from_time_column(sinusoidal_polarizability):
+    """Without explicit dt, dt is auto-extracted from the time column and
+    the calculation proceeds, matching the result with dt given explicitly."""
+    df_auto = get_raman_spectrum(sinusoidal_polarizability)
+    df_explicit = get_raman_spectrum(sinusoidal_polarizability, dt=_DT)
+    np.testing.assert_allclose(df_auto['wavenumber_invcm'].to_numpy(),
+                               df_explicit['wavenumber_invcm'].to_numpy(), rtol=1e-12)
+    np.testing.assert_allclose(df_auto['raman_isotropic'].to_numpy(),
+                               df_explicit['raman_isotropic'].to_numpy(), rtol=1e-12)
+    np.testing.assert_allclose(df_auto['raman_anisotropic'].to_numpy(),
+                               df_explicit['raman_anisotropic'].to_numpy(), rtol=1e-12)
+
+
+def test_raman_no_time_column_no_dt(sinusoidal_polarizability):
+    """Polarizability without a time column and no explicit dt should raise ValueError."""
+    no_time_df = sinusoidal_polarizability.drop(columns=['time'])
+    with pytest.raises(ValueError, match='dt must be provided'):
+        get_raman_spectrum(no_time_df)
 
 
 # ── apply_quantum_correction ──────────────────────────────────────────────────
 
 @pytest.fixture
 def raman_for_qc(sinusoidal_polarizability):
-    return get_raman_spectrum(_DT, sinusoidal_polarizability)
+    return get_raman_spectrum(sinusoidal_polarizability, _DT)
 
 
 def test_qc_adds_qm_column(raman_for_qc):
@@ -434,45 +405,45 @@ def test_qc_force_override(raman_for_qc):
 
 def test_raman_only_polarization_in_raises(sinusoidal_polarizability):
     with pytest.raises(ValueError):
-        get_raman_spectrum(_DT, sinusoidal_polarizability,
+        get_raman_spectrum(sinusoidal_polarizability, _DT,
                            polarization_in=np.array([1.0, 0.0, 0.0]))
 
 
 def test_raman_only_polarization_out_raises(sinusoidal_polarizability):
     with pytest.raises(ValueError):
-        get_raman_spectrum(_DT, sinusoidal_polarizability,
+        get_raman_spectrum(sinusoidal_polarizability, _DT,
                            polarization_out=np.array([1.0, 0.0, 0.0]))
 
 
 def test_raman_window_size_reduces_points(raman_df, sinusoidal_polarizability):
     """window_size (ps) truncates the ACF relative to the full-length default."""
-    df_short = get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=1.0)
+    df_short = get_raman_spectrum(sinusoidal_polarizability, _DT, window_size=1.0)
     assert len(df_short) < len(raman_df)
 
 
 def test_raman_window_size_too_small_warns(sinusoidal_polarizability):
     """window_size below 3*t_sigma should warn about an undecayed Gaussian window."""
     with pytest.warns(UserWarning, match='window_size'):
-        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=2.0)
+        get_raman_spectrum(sinusoidal_polarizability, _DT, t_sigma=1.0, window_size=2.0)
 
 
 def test_raman_window_size_sufficient_no_warning(sinusoidal_polarizability):
     """window_size at exactly 3*t_sigma should not warn."""
     with warnings.catch_warnings():
         warnings.simplefilter('error', UserWarning)
-        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=1.0, window_size=3.0)
+        get_raman_spectrum(sinusoidal_polarizability, _DT, t_sigma=1.0, window_size=3.0)
 
 
 def test_raman_window_size_exceeds_trajectory_raises(sinusoidal_polarizability):
     """An explicit window_size longer than the trajectory should raise ValueError."""
     with pytest.raises(ValueError, match='window_size'):
-        get_raman_spectrum(_DT, sinusoidal_polarizability, window_size=20.0)
+        get_raman_spectrum(sinusoidal_polarizability, _DT, window_size=20.0)
 
 
 def test_raman_window_size_default_exceeds_trajectory_raises(sinusoidal_polarizability):
     """A t_sigma whose 5*t_sigma default exceeds the trajectory should raise ValueError."""
     with pytest.raises(ValueError, match='window_size'):
-        get_raman_spectrum(_DT, sinusoidal_polarizability, t_sigma=3.0)
+        get_raman_spectrum(sinusoidal_polarizability, _DT, t_sigma=3.0)
 
 
 def test_qc_works_on_epsilon_imag(sinusoidal_dipole):

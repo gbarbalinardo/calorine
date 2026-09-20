@@ -6,11 +6,15 @@ import numpy as np
 import pytest
 from ase import Atoms
 from ase.io import read
-from ase.build import bulk
+from ase.build import bulk, molecule
 from ase.calculators.calculator import CalculationFailed, PropertyNotImplementedError
 
 from calorine.calculators import GPUNEP, CPUNEP
 from calorine.env import calorine_getenv
+from calorine.gpumd import (
+    read_dipole, read_dpdt, read_msd, read_polarizability, read_sdc, read_shc, read_thermo,
+    read_viscosity
+)
 
 nep4_fname = 'tests/nep_models/nep4_PbTe.txt'
 nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
@@ -39,6 +43,120 @@ def custom_parameters() -> list[tuple]:
         ('time_step', 1),
         ('ensemble', ['nvt_ber', 300, 300, 100]),
         ('run', 30),
+    ]
+
+
+@pytest.fixture
+def sdc_parameters() -> list[tuple]:
+    """MD parameters that enable compute_sdc, sized to keep the run fast
+    while covering enough steps for the requested correlation length."""
+    return [
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('compute_sdc', [1, 5]),
+        ('run', 30),
+    ]
+
+
+@pytest.fixture
+def msd_parameters() -> list[tuple]:
+    """MD parameters that enable compute_msd, sized to keep the run fast
+    while covering enough steps for the requested correlation length."""
+    return [
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('compute_msd', [1, 5]),
+        ('run', 30),
+    ]
+
+
+@pytest.fixture
+def viscosity_parameters() -> list[tuple]:
+    """MD parameters that enable compute_viscosity, sized to keep the run
+    fast while covering enough steps for the requested correlation length."""
+    return [
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('compute_viscosity', [1, 5]),
+        ('run', 30),
+    ]
+
+
+@pytest.fixture
+def shc_parameters() -> list[tuple]:
+    """MD parameters that enable compute_shc, sized to keep the run fast.
+    GPUMD requires Nc >= 100 for compute_shc."""
+    return [
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('compute_shc', [1, 100, 1, 5, 50]),  # sample_interval, Nc, direction, num_omega, max_omega
+        ('run', 150),
+    ]
+
+
+@pytest.fixture
+def dpdt_parameters() -> list[tuple]:
+    """MD parameters that enable compute_dpdt, sized to keep the run fast."""
+    return [
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 1),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('compute_dpdt', 2),
+        ('run', 10),
+    ]
+
+
+@pytest.fixture
+def H2O() -> Atoms:
+    """A single water molecule in a large, non-periodic cell; compatible
+    with the committed O/H NEP4 energy/dipole/polarizability models used
+    below."""
+    structure = molecule('H2O')
+    structure.set_cell([20, 20, 20])
+    structure.center()
+    structure.pbc = False
+    return structure
+
+
+@pytest.fixture
+def dipole_parameters() -> list[tuple]:
+    """MD parameters that enable dump_dipole. Supplying `potential` here
+    ourselves (twice) is required: GPUMD's dump_dipole needs both a driving
+    energy potential and a secondary dipole-only potential, and GPUNEP only
+    auto-writes its own `potential` line when the caller doesn't supply one
+    at all."""
+    energy_model = os.path.abspath('tests/nep_models/nep4_water.txt')
+    dipole_model = os.path.abspath('tests/nep_models/nep4_dipole_water.txt')
+    return [
+        ('potential', energy_model),
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 0.5),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('dump_dipole', (2, dipole_model)),
+        ('run', 10),
+    ]
+
+
+@pytest.fixture
+def polarizability_parameters() -> list[tuple]:
+    """MD parameters that enable dump_polarizability, using the same
+    two-potential setup as dipole_parameters (driving energy potential plus
+    a secondary polarizability-only potential)."""
+    energy_model = os.path.abspath('tests/nep_models/nep4_water.txt')
+    polarizability_model = os.path.abspath(
+        'tests/nep_models/nep4_polarizability_water.txt'
+    )
+    return [
+        ('potential', energy_model),
+        ('velocity', [300, 'seed', 12345]),
+        ('time_step', 0.5),
+        ('ensemble', ['nvt_ber', 300, 300, 100]),
+        ('dump_polarizability', (2, polarizability_model)),
+        ('run', 10),
     ]
 
 
@@ -132,6 +250,7 @@ def test_init(fname, species):
         ),
         (nep4_fname, 'tmp', 'custom_label', 'custom_command'),
         (nep4_fname, 'tmp', 'custom_label', 'custom_command > out'),
+        (nep4_fname, 'tmp', 'custom_label', 'custom_command 2> custom_stderr'),
     ],
 )
 def test_init_with_custom_settings(fname, directory, label, command):
@@ -142,7 +261,9 @@ def test_init_with_custom_settings(fname, directory, label, command):
         label=label,
         command=command,
     )
-    if '>' in command:
+    if '2>' in command:
+        assert calc.command == command
+    elif '>' in command:
         assert calc.command == command + ' 2> stderr'
     else:
         assert calc.command == command + ' > stdout 2> stderr'
@@ -210,6 +331,221 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
         )
     else:
         assert not os.path.exists(calculator.directory)
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_compute_sdc_produces_readable_sdc_out(
+    PbTe, calculator, sdc_parameters
+):
+    """Runs a short real MD with compute_sdc enabled and verifies the
+    resulting sdc.out is written with the new header format and can be
+    parsed by read_sdc."""
+    PbTe.calc = calculator
+    calculator.run_custom_md(sdc_parameters, return_last_atoms=False)
+
+    sdc_path = os.path.join(calculator.directory, 'sdc.out')
+    assert os.path.exists(sdc_path)
+    with open(sdc_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_sdc(sdc_path)
+    assert list(df.columns) == [
+        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+    ]
+    assert len(df) == 5
+    assert np.all(np.isfinite(df.to_numpy()))
+    assert df.time.iloc[0] == 0
+    assert (df.time.diff().dropna() >= 0).all()
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_compute_viscosity_produces_readable_viscosity_out(
+    PbTe, calculator, viscosity_parameters
+):
+    """Runs a short real MD with compute_viscosity enabled and verifies the
+    resulting viscosity.out is written with the new header format and can
+    be parsed by read_viscosity."""
+    PbTe.calc = calculator
+    calculator.run_custom_md(viscosity_parameters, return_last_atoms=False)
+
+    viscosity_path = os.path.join(calculator.directory, 'viscosity.out')
+    assert os.path.exists(viscosity_path)
+    with open(viscosity_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_viscosity(viscosity_path)
+    expected_columns = ['time']
+    expected_columns += [
+        f'sacf_{c}' for c in ['xx', 'yy', 'zz', 'xy', 'xz', 'yz', 'yx', 'zx', 'zy']
+    ]
+    expected_columns += [
+        f'visc_{c}' for c in ['xx', 'yy', 'zz', 'xy', 'xz', 'yz', 'yx', 'zx', 'zy']
+    ]
+    assert list(df.columns) == expected_columns
+    assert len(df) == 5
+    assert np.all(np.isfinite(df.to_numpy()))
+    assert df.time.iloc[0] == 0
+    assert (df.time.diff().dropna() >= 0).all()
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_compute_msd_produces_readable_msd_out(
+    PbTe, calculator, msd_parameters
+):
+    """Runs a short real MD with compute_msd enabled and verifies the
+    resulting msd.out is written with the new header format and can be
+    parsed by read_msd."""
+    PbTe.calc = calculator
+    calculator.run_custom_md(msd_parameters, return_last_atoms=False)
+
+    msd_path = os.path.join(calculator.directory, 'msd.out')
+    assert os.path.exists(msd_path)
+    with open(msd_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_msd(msd_path)
+    assert list(df.columns) == [
+        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+    ]
+    assert len(df) == 5
+    assert np.all(np.isfinite(df.to_numpy()))
+    assert df.time.iloc[0] == 0
+    assert (df.time.diff().dropna() >= 0).all()
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_dump_thermo_produces_readable_thermo_out(
+    PbTe, calculator, custom_parameters
+):
+    """Runs a short real MD (dump_thermo is already part of
+    `custom_parameters`) and verifies the resulting thermo.out is written
+    with the new header format and can be parsed by read_thermo."""
+    PbTe.calc = calculator
+    calculator.run_custom_md(custom_parameters, return_last_atoms=False)
+
+    thermo_path = os.path.join(calculator.directory, 'thermo.out')
+    assert os.path.exists(thermo_path)
+    with open(thermo_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_thermo(thermo_path)
+    assert 'time' in df.columns
+    assert len(df) == 3
+    assert np.all(np.isfinite(df[['time', 'temperature', 'volume', 'pressure']].to_numpy()))
+    # `dump_thermo 10` with `time_step 1` fs
+    np.testing.assert_allclose(df.time.to_numpy(), [0.010, 0.020, 0.030])
+    assert (df.time.diff().dropna() >= 0).all()
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_compute_shc_produces_readable_shc_out(
+    PbTe, calculator, shc_parameters
+):
+    """Runs a short real MD with compute_shc enabled and verifies the
+    resulting shc.out is written with the new header format and can be
+    parsed by read_shc."""
+    PbTe.calc = calculator
+    calculator.run_custom_md(shc_parameters, return_last_atoms=False)
+
+    shc_path = os.path.join(calculator.directory, 'shc.out')
+    assert os.path.exists(shc_path)
+    with open(shc_path) as f:
+        assert f.readline().startswith('#')
+
+    correlation, shc = read_shc(shc_path)
+    assert list(correlation.columns) == ['time', 'ki', 'ko']
+    assert list(shc.columns) == ['omega', 'shc_i', 'shc_o']
+    assert len(correlation) == 2 * 100 - 1  # Nc = 100
+    assert len(shc) == 5  # num_omega
+    assert np.all(np.isfinite(correlation.to_numpy()))
+    assert np.all(np.isfinite(shc.to_numpy()))
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [('4_charge', True)],
+    indirect=['calculator'],
+)
+def test_run_custom_md_compute_dpdt_produces_readable_dpdt_out(calculator, dpdt_parameters):
+    """Runs a short real MD with compute_dpdt enabled (using the existing
+    charge-capable qNEP model/structure pairing) and verifies the resulting
+    dpdt.out is written with the new header format and can be parsed by
+    read_dpdt."""
+    structure = read('tests/example_files/qnep/test.xyz')
+    structure.calc = calculator
+    calculator.run_custom_md(dpdt_parameters, return_last_atoms=False)
+
+    dpdt_path = os.path.join(calculator.directory, 'dpdt.out')
+    assert os.path.exists(dpdt_path)
+    with open(dpdt_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_dpdt(dpdt_path)
+    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert len(df) == 5
+    assert np.all(np.isfinite(df.to_numpy()))
+
+
+def test_run_custom_md_dump_dipole_produces_readable_dipole_out(H2O, dipole_parameters, tmpdir):
+    """Runs a short real MD with dump_dipole enabled (a driving energy
+    potential plus a secondary dipole-only potential) and verifies the
+    resulting dipole.out is written with the new header format and can be
+    parsed by read_dipole."""
+    calculator = GPUNEP('tests/nep_models/nep4_water.txt', directory=tmpdir)
+    H2O.calc = calculator
+    calculator.run_custom_md(dipole_parameters, return_last_atoms=False)
+
+    dipole_path = os.path.join(calculator.directory, 'dipole.out')
+    assert os.path.exists(dipole_path)
+    with open(dipole_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_dipole(dipole_path)
+    assert list(df.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z']
+    assert len(df) == 5
+    assert np.all(np.isfinite(df[['mu_x', 'mu_y', 'mu_z']].to_numpy()))
+
+
+def test_run_custom_md_dump_polarizability_produces_readable_polarizability_out(
+    H2O, polarizability_parameters, tmpdir
+):
+    """Runs a short real MD with dump_polarizability enabled (a driving
+    energy potential plus a secondary polarizability-only potential) and
+    verifies the resulting polarizability.out is written with the new
+    header format and can be parsed by read_polarizability."""
+    calculator = GPUNEP('tests/nep_models/nep4_water.txt', directory=tmpdir)
+    H2O.calc = calculator
+    calculator.run_custom_md(polarizability_parameters, return_last_atoms=False)
+
+    polarizability_path = os.path.join(calculator.directory, 'polarizability.out')
+    assert os.path.exists(polarizability_path)
+    with open(polarizability_path) as f:
+        assert f.readline().startswith('#')
+
+    df = read_polarizability(polarizability_path)
+    assert list(df.columns) == ['time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert len(df) == 5
+    assert np.all(np.isfinite(df[['xx', 'yy', 'zz', 'xy', 'yz', 'xz']].to_numpy()))
 
 
 @pytest.mark.parametrize(
@@ -401,10 +737,10 @@ def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, t
     """Tests failure when reading potential energy and stresses."""
     PbTe.calc = calculator
     p = tmpdir.join('thermo.out')
-    p.write('NaN NaN NaN NaN NaN NaN\n')
+    p.write(' '.join(['NaN'] * 12) + '\n')
     with pytest.raises(ValueError) as e:
         calculator.get_potential_energy_and_stresses_from_file()
-    assert 'Failed to extract energy and/or stresses:' in str(e)
+    assert 'Failed to extract energy and/or stresses:' in str(e.value)
 
 
 @pytest.mark.parametrize('expected_energy', [-5.5740926266])

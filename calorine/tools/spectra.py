@@ -88,6 +88,31 @@ _SIGNAL_COLS = {
 }
 
 
+def _extract_dt(df, dt):
+    """Return dt (ps), auto-extracting from the DataFrame's time column when not given."""
+    if dt is None:
+        if 'time' not in df.columns:
+            raise ValueError(
+                'dt must be provided when the DataFrame has no time column '
+                f'(got columns: {list(df.columns)!r})'
+            )
+        diffs = df['time'].diff().dropna()
+        if diffs.empty:
+            raise ValueError(
+                'dt must be provided when the DataFrame has fewer than two rows '
+                f'(got {len(df)} row(s))'
+            )
+        dt = float(diffs.iloc[0])
+        if not np.allclose(diffs, dt, rtol=1e-6, atol=0):
+            raise ValueError(
+                'dt must be provided when the time column is not uniformly spaced '
+                f'(spacing ranges from {diffs.min()} to {diffs.max()} ps)'
+            )
+    if dt <= 0:
+        raise ValueError(f'dt must be positive, got {dt} ps')
+    return dt
+
+
 def _resolve_signal(signal, column, dt):
     """Select signal columns from a DataFrame, infer derivative flag, auto-extract dt."""
     if column not in _SIGNAL_COLS:
@@ -100,13 +125,7 @@ def _resolve_signal(signal, column, dt):
         raise ValueError(
             f'signal is missing columns {missing!r} for column={column!r}'
         )
-    if dt is None:
-        if 'time' not in signal.columns:
-            raise ValueError(
-                'dt must be provided when signal has no time column '
-                f'(got columns: {list(signal.columns)!r})'
-            )
-        dt = float(signal['time'].diff().dropna().iloc[0])
+    dt = _extract_dt(signal, dt)
     return signal[col_names].to_numpy(dtype=float), dt, derivative
 
 
@@ -288,8 +307,8 @@ _POL_COLS = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']
 
 
 def get_raman_spectrum(
-    dt: float,
     polarizability: DataFrame,
+    dt: float = None,
     polarization_in: np.ndarray = None,
     polarization_out: np.ndarray = None,
     t_sigma: float = None,
@@ -299,14 +318,17 @@ def get_raman_spectrum(
 
     Parameters
     ----------
-    dt
-        Time between consecutive frames in ps.
     polarizability
         DataFrame with columns ``xx``, ``yy``, ``zz``, ``xy``, ``yz``, ``xz``
         containing the polarizability :math:`\alpha` (molecules) or susceptibility
         :math:`\chi` (extended systems), as returned by
         :func:`~calorine.gpumd.read_polarizability`.  Units are those of the
         TNEP training data (typically bohr³).
+    dt
+        Time between consecutive frames in ps.  Auto-extracted from the
+        ``time`` column when present (i.e. for
+        :func:`~calorine.gpumd.read_polarizability` output with a header).
+        Must be supplied explicitly for header-less/step-indexed input.
     polarization_in
         Unit vector ``(3,)`` for the polarization of the incoming light.  If
         both :attr:`polarization_in` and :attr:`polarization_out` are given,
@@ -344,6 +366,7 @@ def get_raman_spectrum(
     missing = [c for c in _POL_COLS if c not in polarizability.columns]
     if missing:
         raise ValueError(f'polarizability is missing columns: {missing}')
+    dt = _extract_dt(polarizability, dt)
 
     # Remove mean (Rayleigh component) before computing fluctuation spectrum.
     pol = polarizability[_POL_COLS] - polarizability[_POL_COLS].mean()

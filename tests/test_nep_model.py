@@ -243,7 +243,7 @@ def test_potential_read_and_write_zero_parameters():
     'nep_file,types,conf_file',
     [
         (
-            'tests/nep_models/nep4_polarizability_water_tnep.txt',
+            'tests/nep_models/nep4_polarizability_water.txt',
             ['H', 'O'],
             'tests/example_files/polarizability/H2O.xyz',
         ),
@@ -456,7 +456,7 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
     'nep_file,nep_restart,n_parameters,to_remove,remaining',
     [
         ('tests/nep_models/nep4_PbTe.txt', None, 1081, 'Te', ['Pb']),
-        ('tests/nep_models/nep4_polarizability_water_tnep.txt', None, 1225, 'H', ['O']),
+        ('tests/nep_models/nep4_polarizability_water.txt', None, 1225, 'H', ['O']),
         (
             'tests/nep_models/nep4_PbTe.txt',
             'tests/nep_models/nep4_PbTe.restart',
@@ -543,7 +543,7 @@ def test_modify_species(
     'nep_file,to_remove',
     [
         ('tests/nep_models/nep4_PbTe.txt', 'Ha'),
-        ('tests/nep_models/nep4_polarizability_water_tnep.txt', 'P'),
+        ('tests/nep_models/nep4_polarizability_water.txt', 'P'),
         ('tests/nep_models/nep4_PbTe.txt', None),
     ],
 )
@@ -1838,7 +1838,7 @@ def test_training_parameters_roundtrip(tmp_path):
     ('tests/nep_models/nep4_PbTe.txt', 0),
     ('tests/nep_models/qnep_BTO.txt', 0),
     ('tests/nep_models/nep4_dipole_water.txt', 1),
-    ('tests/nep_models/nep4_polarizability_water_tnep.txt', 2),
+    ('tests/nep_models/nep4_polarizability_water.txt', 2),
 ])
 def test_training_parameters_model_type(filename, expected):
     """model_type is emitted as the integer that nep.in expects."""
@@ -2858,7 +2858,7 @@ def test_parameter_counts_includes_charge_head_only_for_charge_models():
 @pytest.mark.parametrize('nep_file', [
     NEP4_FILE,
     'tests/nep_models/qnep_BTO.txt',
-    'tests/nep_models/nep4_polarizability_water_tnep.txt',
+    'tests/nep_models/nep4_polarizability_water.txt',
     'tests/nep_models/nep4_dipole_water.txt',
 ])
 def test_parameter_counts_without_restart_cover_every_parameter(nep_file):
@@ -2882,7 +2882,7 @@ def test_parameter_counts_without_restart_charge_head():
 def test_parameter_counts_without_restart_counts_both_polarizability_networks():
     """For a polarizability model the network_weights category covers the base and the
     _polar network, while n_ann_parameters counts one of the two."""
-    m = read_model('tests/nep_models/nep4_polarizability_water_tnep.txt')
+    m = read_model('tests/nep_models/nep4_polarizability_water.txt')
     assert m.parameter_counts['network_weights']['total'] == 2 * m.n_ann_parameters
 
 
@@ -3333,7 +3333,7 @@ def test_initialize_parameters_invalid_arguments_raise():
 # ---- polarizability restart support ----
 
 POLARIZABILITY_FILES = [
-    'tests/nep_models/nep4_polarizability_water_tnep.txt',
+    'tests/nep_models/nep4_polarizability_water.txt',
 ]
 
 RESTART_ORDERING_FILES = POLARIZABILITY_FILES + [

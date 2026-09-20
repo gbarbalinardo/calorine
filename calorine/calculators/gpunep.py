@@ -14,7 +14,7 @@ from ase.units import GPa
 
 from calorine.nep.model import _get_nep_contents
 from ..env import calorine_getenv
-from ..gpumd import write_xyz
+from ..gpumd import read_thermo, write_xyz
 
 
 # Files that a previous run in the same directory leaves behind: the input files
@@ -357,17 +357,15 @@ class GPUNEP(FileIOCalculator):
 
     def get_potential_energy_and_stresses_from_file(self):
         """
-        Extract potential energy (third column of last line in thermo.out) and stresses
-        from thermo.out
+        Reads the potential energy and the stresses by column name from the
+        last row of ``thermo.out``.
         """
-        data = np.loadtxt(os.path.join(self._directory, 'thermo.out'))
-        if len(data.shape) == 1:
-            line = data
-        else:
-            line = data[-1, :]
+        thermo = read_thermo(os.path.join(self._directory, 'thermo.out'),
+                             normalize=False)
+        line = thermo.iloc[-1]
 
         # Energy
-        energy = line[2]
+        energy = line['potential_energy']
 
         # Stress. GPUMD's src/measure/dump_thermo.cu (and dump_observer.cu)
         # explicitly re-permutes its internal thermo array (xx,yy,zz,xy,xz,yz)
@@ -379,8 +377,9 @@ class GPUNEP(FileIOCalculator):
         # shear strains applied to a GPUNEP-attached structure, each
         # producing a stress response concentrated at the expected
         # component.
-        stress = [v for v in line[3:9]]
-        stress = -GPa * np.array(stress)  # to eV/A^3
+        stress = line[['stress_xx', 'stress_yy', 'stress_zz',
+                       'stress_yz', 'stress_xz', 'stress_xy']].to_numpy(dtype=float)
+        stress = -GPa * stress  # to eV/A^3
 
         if np.any(np.isnan(stress)) or np.isnan(energy):
             raise ValueError(f'Failed to extract energy and/or stresses:\n {line}')

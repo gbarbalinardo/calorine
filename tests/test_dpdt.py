@@ -210,6 +210,112 @@ def test_read_dpdt_file_not_found():
         read_dpdt('nonexistent_file.txt')
 
 
+def test_read_dpdt_with_header(tmp_path):
+    """Header-driven parsing: column names come from the header's
+    `# columns` line and are translated to calorine's historical names."""
+    p = tmp_path / 'dpdt.out'
+    header = (
+        '# compute_dpdt 4\n'
+        '# format_version 1\n'
+        '# num_atoms 4\n'
+        '# cell 1.0 0.0 0.0 0.0 1.0 0.0 0.0 0.0 1.0\n'
+        '# dt_output 2.0000000000e+01 fs\n'
+        '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n'
+    )
+    row = ' '.join(str(v) for v in range(7)) + '\n'
+    p.write_text(header + row + row)
+
+    df = read_dpdt(str(p))
+    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert len(df) == 2
+    assert np.isclose(df['time'].iloc[0], 0.0)
+    assert np.isclose(df['dPx'].iloc[0], 1.0)
+
+
+def test_read_dpdt_with_header_single_row(tmp_path):
+    """A single data row with a header loads a 1-D array internally and
+    must still be reshaped into a 2-D row."""
+    p = tmp_path / 'dpdt.out'
+    header = (
+        '# num_atoms 4\n'
+        '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n'
+    )
+    row = ' '.join(str(v) for v in range(7)) + '\n'
+    p.write_text(header + row)
+
+    df = read_dpdt(str(p))
+    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert len(df) == 1
+
+
+def test_read_dpdt_lays_the_run_blocks_end_to_end(tmp_path):
+    """GPUMD appends a header per `run` and restarts the time column; the
+    blocks are laid end to end."""
+    p = tmp_path / 'dpdt.out'
+    block1 = ('# format_version 1\n# dt_output 2.0e+00 fs\n'
+              '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n'
+              '2 0 0 0 0 0 0\n4 0 0 0 0 0 0\n')
+    block2 = ('# format_version 1\n# dt_output 8.0e+00 fs\n'
+              '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n'
+              '8 0 0 0 0 0 0\n16 0 0 0 0 0 0\n')
+    p.write_text(block1 + block2)
+    df = read_dpdt(str(p))
+    np.testing.assert_allclose(df.time.to_numpy(), [0.002, 0.004, 0.012, 0.020])
+
+
+def test_read_dpdt_header_only_no_rows(tmp_path):
+    """A header-bearing file that has not been written to yet gives an empty
+    frame carrying the columns the header names."""
+    p = tmp_path / 'dpdt.out'
+    p.write_text('# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n')
+    dpdt = read_dpdt(str(p))
+    assert list(dpdt.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert len(dpdt) == 0
+
+
+def test_read_dpdt_single_row(tmp_path):
+    """A single data row without a header (legacy GPUMD output) also loads
+    a 1-D array internally and must still be reshaped into a 2-D row."""
+    p = tmp_path / 'dpdt.out'
+    p.write_text('0 1 2 3 4 5 6\n')
+
+    df = read_dpdt(str(p))
+    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert len(df) == 1
+    assert np.isclose(df['time'].iloc[0], 0.0)
+    assert np.isclose(df['dPx'].iloc[0], 1.0)
+
+
+def test_read_dpdt_with_header_row_count_mismatch(tmp_path):
+    """Header declares N columns but a data row has a different count."""
+    p = tmp_path / 'dpdt.out'
+    header = '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n'
+    row = ' '.join(str(v) for v in range(6)) + '\n'
+    p.write_text(header + row)
+    with pytest.raises(ValueError) as e:
+        read_dpdt(str(p))
+    assert 'header declares 7 columns' in str(e)
+
+
+def test_read_dpdt_header_unrecognized_column(tmp_path):
+    """An unrecognized column token is carried through under its own name."""
+    p = tmp_path / 'dpdt.out'
+    header = '# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y bogus_column\n'
+    row = ' '.join(str(v) for v in range(7)) + '\n'
+    p.write_text(header + row)
+    dpdt = read_dpdt(str(p))
+    assert list(dpdt.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'bogus_column']
+
+
+def test_read_dpdt_header_missing_columns_line(tmp_path):
+    p = tmp_path / 'dpdt.out'
+    header = '# num_atoms 4\n'
+    p.write_text(header + ' '.join(str(v) for v in range(7)) + '\n')
+    with pytest.raises(ValueError) as e:
+        read_dpdt(str(p))
+    assert 'columns' in str(e)
+
+
 # ── get_dielectric_function ─────────────────────────────────────────────────────
 
 _VOLUME = 531196.7   # Å³ (representative BaTiO3 supercell)
