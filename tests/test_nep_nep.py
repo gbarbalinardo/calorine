@@ -68,7 +68,7 @@ def nep4_dipole():
 
 @pytest.fixture
 def nep4_pol():
-    return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
+    return 'tests/nep_models/nep4_polarizability_water.txt'
 
 
 @pytest.fixture

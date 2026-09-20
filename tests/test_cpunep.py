@@ -105,7 +105,7 @@ def ChargeCPUNEP():
 
 @pytest.fixture
 def PolarizabilityFileNEP4():
-    return 'tests/nep_models/nep4_polarizability_water_tnep.txt'
+    return 'tests/nep_models/nep4_polarizability_water.txt'
 
 
 @pytest.fixture
