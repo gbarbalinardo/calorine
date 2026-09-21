@@ -19,6 +19,7 @@ from calorine.nep.model import (
     _get_restart_contents,
     _number_of_output_biases,
     _parse_nep_version,
+    _restart_leaf_for,
     _restart_leaves,
     _same_nepfile_value,
 )
@@ -3439,3 +3440,72 @@ def test_restart_mu_reproduces_the_nep_txt_body(tmp_path, filename):
     expected = np.asarray(parameters[:len(parameters) - n_scaler])
     assert len(mu) == len(expected)
     assert np.array_equal(np.asarray(mu), expected)
+
+
+def test_same_nepfile_value_mismatched_token_count():
+    """Values that tokenize to a different number of tokens can never agree."""
+    assert not _same_nepfile_value('1 2 3', '1 2')
+    assert not _same_nepfile_value([1, 2], [1, 2, 3])
+
+
+def test_set_restart_sigma_scale_sigma_requires_set_value():
+    """set_restart_sigma rejects scale_sigma against a sigma that is still unset.
+
+    Passing species bootstraps a restart for those species alone, which leaves the shared
+    bias b1 unset, and the second call includes it.
+    """
+    model = read_model('tests/nep_models/qnep_BTO.txt')
+    bootstrapped = model.set_restart_sigma(species=list(model.types))
+    with pytest.raises(ValueError, match='scale_sigma'):
+        bootstrapped.set_restart_sigma(strategy='scale_sigma', factor=2.0, target='all')
+
+
+def test_restart_leaf_for_missing_counterpart_returns_none():
+    """_restart_leaf_for returns None for a parameter head the restart tree does not carry.
+
+    Every shipped model's restart tree carries every head its model has, so this is
+    exercised directly by removing one head's restart entry rather than through a model
+    whose restart happens to be missing one.
+    """
+    m = _load_nep4()
+    species = m.types[0]
+    restart = m.restart_parameters
+    del restart['ann_mu'][species]['w0']
+    del restart['ann_sigma'][species]['w0']
+    assert _restart_leaf_for(restart, species, 'w0', 'w0') is None
+
+
+def test_initialize_parameters_skips_leaf_without_restart_counterpart():
+    """A leaf whose restart tree has no counterpart is left untouched rather than crashing.
+
+    augment() always gives every new leaf a restart counterpart, so this situation only
+    arises from a restart tree assembled or edited by other means; it is reproduced here by
+    deleting one leaf's restart entry after augmenting.
+    """
+    augmented = _load_nep4().augment(n_neuron=35)
+    species = augmented.types[0]
+    del augmented.restart_parameters['ann_mu'][species]['w0']
+    del augmented.restart_parameters['ann_sigma'][species]['w0']
+
+    initialized = augmented.initialize_parameters(strategy='constant', value=1.0, target='all')
+    np.testing.assert_array_equal(
+        initialized.ann_parameters[species]['w0'], augmented.ann_parameters[species]['w0']
+    )
+    other_species = [s for s in augmented.types if s != species][0]
+    assert np.all(initialized.ann_parameters[other_species]['w0'] == 1.0)
+
+
+def test_initialize_parameters_shape_mismatch_raises():
+    """A restart array whose shape no longer matches the live model parameter is rejected.
+
+    Every shipped restart tree is kept shape-consistent with its model by augment()/
+    set_restart_sigma(), so this is reproduced here by corrupting one restart entry's shape
+    directly.
+    """
+    m = _load_nep4()
+    species = m.types[0]
+    m.restart_parameters['ann_mu'][species]['w0'] = (
+        m.restart_parameters['ann_mu'][species]['w0'][:-1]
+    )
+    with pytest.raises(ValueError, match='Shape mismatch'):
+        m.initialize_parameters(strategy='constant', value=0.0, target='all')

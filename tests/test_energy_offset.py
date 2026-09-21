@@ -18,7 +18,9 @@ def _make_structure(counts, energy, forces=None, stress=None):
     symbols = ''.join(s * n for s, n in counts.items())
     positions = [(i, 0, 0) for i in range(sum(counts.values()))]
     atoms = Atoms(symbols, positions=positions, cell=[10, 10, 10], pbc=True)
-    properties = {'energy': energy}
+    properties = {}
+    if energy is not None:
+        properties['energy'] = energy
     if forces is not None:
         properties['forces'] = forces
     if stress is not None:
@@ -125,3 +127,17 @@ def test_determine_energy_offsets_with_reference_model(nep4_PbTe):
     offsets = determine_energy_offsets(targets, reference=nep4_PbTe)
     for s, mu in shift.items():
         assert offsets[s] == pytest.approx(mu, abs=1e-2)
+
+
+def test_apply_energy_offsets_structure_without_energy():
+    """A structure whose calculator carries forces but no energy is returned without an energy.
+
+    Its forces are passed through unchanged.
+    """
+    forces = np.zeros((5, 3))
+    forces[0, 0] = 1.23
+    atoms = _make_structure({'Ba': 1, 'Ti': 1, 'O': 3}, energy=None, forces=forces)
+
+    corrected = apply_energy_offsets([atoms], MU_TRUE)[0]
+    assert 'energy' not in corrected.calc.results
+    assert np.allclose(corrected.get_forces(), forces)

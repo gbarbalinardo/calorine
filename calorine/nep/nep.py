@@ -1001,8 +1001,9 @@ def determine_energy_offsets(
 def apply_energy_offsets(structures: List[Atoms], offsets: Dict[str, float]) -> List[Atoms]:
     """Applies a per-species energy offset, as determined by
     :func:`determine_energy_offsets <calorine.nep.determine_energy_offsets>`, to the
-    target energies of a set of structures. Forces and stresses, if present, are passed
-    through unchanged.
+    target energies of a set of structures.
+    Forces and stresses, if present, are passed through unchanged.
+    A structure carrying no target energy is returned without one.
 
     Parameters
     ----------
