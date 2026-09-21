@@ -3,7 +3,7 @@ Runtime configuration
 
 .. currentmodule:: calorine.env
 
-The runtime behaviour of :program:`calorine` can be tuned through environment
+The runtime behavior of :program:`calorine` can be tuned through environment
 variables. Set them in the shell before running your script:
 
 .. code-block:: bash

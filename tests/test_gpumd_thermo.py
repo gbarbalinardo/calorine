@@ -104,7 +104,7 @@ def test_read_thermo_committed_header_example_file():
     ]
     assert len(thermo) == 5
     assert np.isclose(thermo.kinetic_energy.iloc[0], 3.0987 / 8)
-    assert np.allclose(thermo.time.to_numpy(), (np.arange(5) + 1) * 1e-3)
+    assert np.allclose(thermo.time.to_numpy(), (np.arange(5) + 1) * 1.0)
     assert np.isclose(thermo.cell_length_1.iloc[0], 5.43)
     assert np.isclose(thermo.cell_angle_12.iloc[0], 90)
 

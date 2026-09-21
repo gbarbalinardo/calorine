@@ -1,6 +1,7 @@
+from collections.abc import Iterable
 from os.path import exists
 from os.path import join as join_path
-from typing import Any, Iterable, TextIO
+from typing import Any, TextIO
 from warnings import warn
 
 import numpy as np

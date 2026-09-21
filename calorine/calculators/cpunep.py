@@ -1,9 +1,6 @@
-from __future__ import annotations
-
 import contextlib
 import os
 from tempfile import TemporaryFile
-from typing import List, Union
 
 import numpy as np
 from ase import Atoms
@@ -41,6 +38,7 @@ class CPUNEP(Calculator):
     Example
     -------
 
+    >>> # xdoctest: +SKIP
     >>> calc = CPUNEP('nep.txt')
     >>> atoms.calc = calc
     >>> atoms.get_potential_energy()
@@ -262,8 +260,8 @@ class CPUNEP(Calculator):
     def calculate(
         self,
         atoms: Atoms = None,
-        properties: List[str] = None,
-        system_changes: List[str] = all_changes,
+        properties: list[str] = None,
+        system_changes: list[str] = all_changes,
     ):
         """Calculate energy, per atom energies, forces, stress and dipole.
 
@@ -271,9 +269,9 @@ class CPUNEP(Calculator):
         ----------
         atoms : Atoms, optional
             System for which to calculate properties, by default None
-        properties : List[str], optional
+        properties : list[str], optional
             Properties to calculate, by default None
-        system_changes : List[str], optional
+        system_changes : list[str], optional
             Changes to the system since last call, by default all_changes.
             Accepted for compatibility with the ASE calculator interface and
             not used, since :func:`_sync_nepy` derives the changes itself.
@@ -399,8 +397,8 @@ class CPUNEP(Calculator):
     def get_polarizability(
         self,
         atoms: Atoms = None,
-        properties: List[str] = None,
-        system_changes: List[str] = all_changes,
+        properties: list[str] = None,
+        system_changes: list[str] = all_changes,
     ) -> np.ndarray:
         """Calculates the polarizability tensor for the current structure.
         The model must have been trained to predict the polarizability.
@@ -410,9 +408,9 @@ class CPUNEP(Calculator):
         ----------
         atoms : Atoms, optional
             System for which to calculate properties, by default None
-        properties : List[str], optional
+        properties : list[str], optional
             Properties to calculate, by default None
-        system_changes : List[str], optional
+        system_changes : list[str], optional
             Changes to the system since last call, by default all_changes
 
         Returns
@@ -430,7 +428,7 @@ class CPUNEP(Calculator):
     def get_polarizability_gradient(
         self,
         displacement: float = 0.01,
-        component: Union[str, List[str]] = 'full',
+        component: str | list[str] = 'full',
         atoms: Atoms = None,
     ) -> np.ndarray:
         """Calculates the dipole gradient for a given structure using finite differences.
@@ -483,8 +481,8 @@ class CPUNEP(Calculator):
     def get_descriptors(
         self,
         atoms: Atoms = None,
-        properties: List[str] = None,
-        system_changes: List[str] = all_changes,
+        properties: list[str] = None,
+        system_changes: list[str] = all_changes,
     ) -> np.ndarray:
         """Calculates the descriptor tensor for the current structure.
         This is a wrapper function for :func:`calculate`.
@@ -493,9 +491,9 @@ class CPUNEP(Calculator):
         ----------
         atoms : Atoms, optional
             System for which to calculate properties, by default None
-        properties : List[str], optional
+        properties : list[str], optional
             Properties to calculate, by default None
-        system_changes : List[str], optional
+        system_changes : list[str], optional
             Changes to the system since last call, by default all_changes
 
         Returns
@@ -508,8 +506,8 @@ class CPUNEP(Calculator):
     def get_born_effective_charges(
         self,
         atoms: Atoms = None,
-        properties: List[str] = None,
-        system_changes: List[str] = all_changes,
+        properties: list[str] = None,
+        system_changes: list[str] = all_changes,
     ) -> np.ndarray:
         """Calculates (if needed) and returns the Born effective charges.
         Note that this requires a qNEP model.

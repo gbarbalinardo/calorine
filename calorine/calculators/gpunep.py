@@ -3,7 +3,7 @@ import shutil
 import warnings
 import tempfile
 from collections.abc import Iterable
-from typing import Any, List, Tuple, Union
+from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -29,7 +29,7 @@ _PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz'
 _STDERR_FILE = 'stderr'
 
 
-def _find_previous_run_files(directory: str) -> List[str]:
+def _find_previous_run_files(directory: str) -> list[str]:
     """Return the names of the files in :attr:`directory` that indicate an
     earlier calculation was run there.
 
@@ -50,6 +50,7 @@ def _find_previous_run_files(directory: str) -> List[str]:
 
     Example
     -------
+    >>> # xdoctest: +SKIP
     >>> _find_previous_run_files('some_directory_with_a_thermo_out_file')
     ['thermo.out']
     """
@@ -75,7 +76,7 @@ class GPUMDShellProfile(OldShellProfile):
         when running with more than one GPU if your system is not large enough.
         Default: None
     """
-    def __init__(self, command : str, gpu_identifier_index: Union[int, None]):
+    def __init__(self, command : str, gpu_identifier_index: int | None):
         if gpu_identifier_index is not None:
             # Do not set a specific device to use = use all available GPUs
             self.cuda_environment_variables = f'CUDA_VISIBLE_DEVICES={gpu_identifier_index}'
@@ -123,6 +124,7 @@ class GPUNEP(FileIOCalculator):
     Example
     -------
 
+    >>> # xdoctest: +SKIP
     >>> calc = GPUNEP('nep.txt')
     >>> atoms.calc = calc
     >>> atoms.get_potential_energy()
@@ -154,7 +156,7 @@ class GPUNEP(FileIOCalculator):
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
                  command: str = None,
-                 gpu_identifier_index: Union[int, None] = 0
+                 gpu_identifier_index: int | None = 0
                  ):
         if command is None:
             command = calorine_getenv('GPUMD_COMMAND')
@@ -220,7 +222,7 @@ class GPUNEP(FileIOCalculator):
 
     def run_custom_md(
         self,
-        parameters: List[Tuple[str, Any]],
+        parameters: list[tuple[str, Any]],
         return_last_atoms: bool = False,
         only_prepare: bool = False,
     ):
@@ -363,9 +365,18 @@ class GPUNEP(FileIOCalculator):
                 f.write('\n')
 
     def get_potential_energy_and_stresses_from_file(self):
-        """
-        Reads the potential energy and the stresses by column name from the
-        last row of ``thermo.out``.
+        """Reads the potential energy and the stresses from the last row of
+        ``thermo.out``, taking them by column name.
+
+        Returns
+        -------
+            Potential energy in eV and the stress tensor in eV/Å^3, the latter in
+            ASE Voigt order (xx, yy, zz, yz, xz, xy).
+
+        Raises
+        ------
+        ValueError
+            If the last row of ``thermo.out`` holds no energy or no stress.
         """
         thermo = read_thermo(os.path.join(self._directory, 'thermo.out'),
                              normalize=False)
@@ -398,8 +409,11 @@ class GPUNEP(FileIOCalculator):
             self.get_potential_energy_and_stresses_from_file()
 
     def get_forces_from_file(self):
-        """
-        Extract forces (in eV/A) from last snapshot in movie.xyz
+        """Reads the forces from the last frame of ``movie.xyz``.
+
+        Returns
+        -------
+            Forces in eV/Å, of shape ``(len(atoms), 3)``.
         """
         # GPUMD writes the energy and the stress on the comment line, so ase attaches a
         # SinglePointCalculator and the forces are reached through get_forces rather than arrays.
@@ -412,8 +426,14 @@ class GPUNEP(FileIOCalculator):
         self.results['forces'] = self.get_forces_from_file()
 
     def get_charges_and_becs_from_file(self):
-        """Extract charges and Born Effective Charges from last
-        snapshot in `charges_and_bec.xyz`"""
+        """Reads the charges and the Born effective charges from the last frame of
+        ``charges_and_bec.xyz``, which a charge model writes.
+
+        Returns
+        -------
+            Charges in e, of shape ``(len(atoms),)``, and Born effective charges of
+            shape ``(len(atoms), 9)`` in row-major full-3x3 order.
+        """
         structure = ase_read(os.path.join(self._directory, 'charges_and_bec.xyz'), '-1')
         charges = structure.get_charges()
         # Raw, row-major full-3x3 per atom (xx,xy,xz,yx,yy,yz,zx,zy,zz); BEC
@@ -482,8 +502,8 @@ class GPUNEP(FileIOCalculator):
     def get_born_effective_charges(
         self,
         atoms: Atoms = None,
-        properties: List[str] = None,
-        system_changes: List[str] = all_changes,
+        properties: list[str] = None,
+        system_changes: list[str] = all_changes,
     ) -> np.ndarray:
         """Calculates (if needed) and returns the Born effective charges.
         Note that this requires a qNEP model.

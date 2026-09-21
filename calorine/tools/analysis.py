@@ -1,8 +1,6 @@
-from ase import units
-from typing import Optional
-
 import numpy as np
 import pandas as pd
+from ase import units
 from scipy import stats
 
 
@@ -62,7 +60,7 @@ def get_autocorrelation_function(data: np.ndarray, max_lag: int = None) -> np.nd
     return np.array(acf)
 
 
-def get_correlation_length(data: np.ndarray) -> Optional[int]:
+def get_correlation_length(data: np.ndarray) -> int | None:
     """ Returns estimate of the correlation length of data.
 
     The correlation length is taken as the first point where the
@@ -90,7 +88,7 @@ def get_correlation_length(data: np.ndarray) -> Optional[int]:
     return correlation_length
 
 
-def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> Optional[float]:
+def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> float | None:
     """Returns estimate of standard error :math:`\\mathrm{error}`
     with confidence interval.
 
@@ -109,6 +107,8 @@ def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> Optional[f
     ----------
     data
         data series for which to estimate the error
+    confidence
+        confidence level of the interval
 
     Returns
     -------
@@ -122,7 +122,7 @@ def get_error_estimate(data: np.ndarray, confidence: float = 0.95) -> Optional[f
     return error_estimate
 
 
-def _estimate_correlation_length_from_acf(acf: np.ndarray) -> Optional[int]:
+def _estimate_correlation_length_from_acf(acf: np.ndarray) -> int | None:
     """Estimates correlation length from acf. Returns None if the auto-correlation
     function is uncoverged."""
     for i, a in enumerate(acf):

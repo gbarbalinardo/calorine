@@ -1297,7 +1297,7 @@ def test_augment_expand_neurons_charge_model():
 
 
 # ---------------------------------------------------------------------------
-# remove_species() — new behaviour tests
+# remove_species(), new behavior tests
 # ---------------------------------------------------------------------------
 
 

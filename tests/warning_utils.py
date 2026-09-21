@@ -9,13 +9,13 @@ Select the category of interest first and compare the resulting messages.
 """
 
 import warnings
-from typing import Iterable, List
+from collections.abc import Iterable
 
 
 def get_warning_messages(
     record: Iterable[warnings.WarningMessage],
     category: type = UserWarning,
-) -> List[str]:
+) -> list[str]:
     """Returns the messages of the recorded warnings of a given category, in the
     order in which they were raised.
 
