@@ -3,4 +3,4 @@
 Main module of the calorine package.
 """
 
-__version__ = '3.5'
+__version__ = '4.0'
