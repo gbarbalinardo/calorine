@@ -18,8 +18,6 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    ase_calculators
    structure_analysis
 
-.. _model_training_tutorial:
-
 .. toctree::
    :caption: Training NEP models
    :maxdepth: 2
@@ -28,9 +26,6 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    tnep_polarization_training
    tnep_susceptibility_training
    nep_model_modification
-
-.. _phonons_tutorial:
-.. _free_energy_tutorial:
 
 .. toctree::
    :caption: Working with NEP models
@@ -44,19 +39,9 @@ The tutorials below illustrate various functionalities and workflows enabled by 
    ir_spectra
    raman_spectra
 
-.. _nep_analysis_tutorial:
-
 .. toctree::
    :caption: Analyzing NEP models
    :maxdepth: 2
 
    nep_model_inspection
    descriptor_space_pca
-
-.. _misc:
-
-.. toctree::
-   :caption: Miscellaneous
-   :maxdepth: 2
-
-   faq

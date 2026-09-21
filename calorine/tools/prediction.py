@@ -3,7 +3,6 @@ import shutil
 import subprocess
 import tempfile
 import warnings
-from typing import List, Optional, Union
 
 import numpy as np
 from ase import Atoms
@@ -25,7 +24,7 @@ from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3
 _PREVIOUS_RUN_FILES = ('nep.in', 'nep.txt', 'train.xyz')
 
 
-def _find_previous_run_files(directory: str) -> List[str]:
+def _find_previous_run_files(directory: str) -> list[str]:
     """Return the names of the files in :attr:`directory` that indicate an
     earlier prediction run took place there.
 
@@ -45,6 +44,7 @@ def _find_previous_run_files(directory: str) -> List[str]:
 
     Example
     -------
+    >>> # xdoctest: +SKIP
     >>> _find_previous_run_files('some_directory_with_an_energy_train_out_file')
     ['energy_train.out']
     """
@@ -53,11 +53,11 @@ def _find_previous_run_files(directory: str) -> List[str]:
 
 
 def batch_predict_properties(
-    structures: List[Atoms],
-    model: Union[str, Model],
-    command: Optional[str] = None,
-    directory: Optional[str] = None,
-) -> List[Atoms]:
+    structures: list[Atoms],
+    model: str | Model,
+    command: str | None = None,
+    directory: str | None = None,
+) -> list[Atoms]:
     """Evaluates NEP model properties for a list of structures in a single pass,
     using the ``prediction`` mode of the ``nep`` executable (see `here
     <https://gpumd.org/nep/input_parameters/prediction.html>`__). This is

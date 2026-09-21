@@ -90,9 +90,9 @@ def get_refractive_index(df: DataFrame) -> DataFrame:
         )
 
     missing = [
-        'epsilon_real' + col[len('epsilon_imag'):]
+        'epsilon_real' + col.removeprefix('epsilon_imag')
         for col in imag_cols
-        if 'epsilon_real' + col[len('epsilon_imag'):] not in df.columns
+        if 'epsilon_real' + col.removeprefix('epsilon_imag') not in df.columns
     ]
     if missing:
         raise ValueError(
@@ -103,7 +103,7 @@ def get_refractive_index(df: DataFrame) -> DataFrame:
 
     df = df.copy()
     for col in imag_cols:
-        suffix = col[len('epsilon_imag'):]
+        suffix = col.removeprefix('epsilon_imag')
         n, kappa = _eps_to_nk(df['epsilon_real' + suffix].to_numpy(), df[col].to_numpy())
         df['refractive_index_real' + suffix] = n
         df['refractive_index_imag' + suffix] = kappa
@@ -167,13 +167,13 @@ def get_absorption_coefficient(df: DataFrame) -> DataFrame:
     kappas = {}
     for col in df.columns:
         if col.startswith('refractive_index_imag'):
-            kappas[col[len('refractive_index_imag'):]] = df[col].to_numpy()
+            kappas[col.removeprefix('refractive_index_imag')] = df[col].to_numpy()
 
     missing = []
     for col in df.columns:
         if not col.startswith('epsilon_imag'):
             continue
-        suffix = col[len('epsilon_imag'):]
+        suffix = col.removeprefix('epsilon_imag')
         if suffix in kappas:
             continue
         real_col = 'epsilon_real' + suffix
@@ -259,7 +259,7 @@ def get_dielectric_function_from_refractive_index(df: DataFrame) -> DataFrame:
     kappas = {}
     missing = []
     for col in real_cols:
-        suffix = col[len('refractive_index_real'):]
+        suffix = col.removeprefix('refractive_index_real')
         kappa_col = 'refractive_index_imag' + suffix
         alpha_col = 'absorption_coefficient' + suffix
         if kappa_col in df.columns:

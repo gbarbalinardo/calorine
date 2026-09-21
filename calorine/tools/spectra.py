@@ -388,7 +388,7 @@ def get_raman_spectrum(
         w, L_iso = _acf_to_psd(acf_iso, dt, t_sigma, window_size)
 
         # Anisotropic Raman: FT[<Tr[beta(0)*beta(t)]>].
-        # Tr[beta(0)*beta(t)] = sum_ij beta_ij(0)*beta_ij(t) — sum of per-element
+        # Tr[beta(0)*beta(t)] = sum_ij beta_ij(0)*beta_ij(t), the sum of per-element
         # ACFs with factor 2 for off-diagonal (since beta_ij = beta_ji).
         acf_aniso = (
             _compute_correlation_function(beta_xx, beta_xx)

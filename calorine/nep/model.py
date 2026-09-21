@@ -1,8 +1,9 @@
 import copy
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import product
-from typing import Any, Iterable
+from typing import Any
 from warnings import warn
 
 import numpy as np
@@ -859,7 +860,7 @@ class Model:
         Number of neural network weights.
     ann_parameters : dict[tuple[str, dict[str, np.darray]]]
         Neural network weights.
-    q_scaler : List[float]
+    q_scaler : list[float]
         Scaling parameters.
     radial_descriptor_weights : dict[tuple[str, str], np.ndarray]
         Radial descriptor weights by combination of species; the array for each combination
@@ -869,7 +870,7 @@ class Model:
         Angular descriptor weights by combination of species; the array for each combination
         has dimensions of
         :math:`(n_\mathrm{max}^\mathrm{A}+1) \times (n_\mathrm{basis}^\mathrm{A}+1)`.
-    sqrt_epsilon_infinity : Optional[float]
+    sqrt_epsilon_infinity : float | None
         Square root of epsilon infinity $\epsilon_\infty$ (only for NEP models with charges).
     charge_mode : int
         Charge algorithm variant for ``potential_with_charges`` models; 0 for
@@ -1079,6 +1080,7 @@ class Model:
         -------
         Add a species to a model and write the input files needed to continue training it::
 
+            >>> # xdoctest: +SKIP
             >>> from pathlib import Path
             >>> from calorine.nep import read_model, read_nepfile
             >>> model = read_model('nep.txt', restart_file='nep.restart')
@@ -1139,6 +1141,7 @@ class Model:
         -------
         Freeze everything that has already been trained and check the result::
 
+            >>> # xdoctest: +SKIP
             >>> model = read_model('nep4_PbTe.txt', restart_file='nep4_PbTe.restart')
             >>> frozen = model.set_restart_sigma(strategy='constant', value=0.0,
             ...                                  target='set')
@@ -1167,6 +1170,7 @@ class Model:
         -------
         Check how many parameters an architecture change created::
 
+            >>> # xdoctest: +SKIP
             >>> model = read_model('nep4_PbTe.txt', restart_file='nep4_PbTe.restart')
             >>> model.n_unset_parameters
             0
@@ -1206,6 +1210,7 @@ class Model:
         -------
         For a plain model only the totals are reported::
 
+            >>> # xdoctest: +SKIP
             >>> read_model('nep4_PbTe.txt').parameter_counts
             {'network_weights': {'total': 1921}, 'descriptor': {'total': 360}}
 
@@ -1404,10 +1409,10 @@ class Model:
         """Add one or more species to the model.
 
         Returns a new :class:`Model` with the requested species added. New ANN
-        sub-networks and descriptor weight pairs are initialised by drawing
+        sub-networks and descriptor weight pairs are initialized by drawing
         ``mu`` uniformly from [-1, 1] (matching the GPUMD fresh-model
-        initialisation); the corresponding restart sigma entries are left
-        unset (``NaN``) — call :meth:`set_restart_sigma` afterwards to
+        initialization); the corresponding restart sigma entries are left
+        unset (``NaN``). Call :meth:`set_restart_sigma` afterwards to
         initialize them (e.g. ``model.add_species(['X']).set_restart_sigma()``
         fills only the new entries by default). Charge-specific parameters
         (``w1_charge``) are kept at ``mu = 0`` to preserve stability, also
@@ -1429,7 +1434,7 @@ class Model:
             ``radial_cutoff``.
         seed
             Seed for the random number generator used to draw the initial ``mu``
-            values. Pass an integer for reproducible initialisation.
+            values. Pass an integer for reproducible initialization.
 
         Returns
         -------
@@ -1870,6 +1875,7 @@ class Model:
         -------
         Give the neurons that :meth:`augment` added a random starting point::
 
+            >>> # xdoctest: +SKIP
             >>> model = read_model('nep.txt', restart_file='nep.restart')
             >>> grown = model.augment(n_neuron=40)
             >>> grown.ann_parameters['Pb']['w0'][30:].any()      # new rows are zero
@@ -2465,7 +2471,7 @@ class Model:
         new = copy.deepcopy(self)
         keys = self.types
 
-        # Step 1: Neuron pruning — keep the most important neurons
+        # Step 1: Neuron pruning, keeping the most important neurons
         if new_n_neuron < self.n_neuron:
             importances = []
             for s in keys:
@@ -2686,7 +2692,7 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         data['n_parameters'] += n_ann_parameters
         if not is_polarizability_model:
             raise ValueError(
-                'Model is not labelled as a polarizability model, but the number of '
+                'Model is not labeled as a polarizability model, but the number of '
                 'parameters matches a polarizability model.\n'
                 'If this is a polarizability model trained with GPUMD <=v3.8, please '
                 'modify the header in the nep.txt file to enable parsing '

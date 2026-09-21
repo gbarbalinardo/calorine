@@ -851,7 +851,7 @@ def set_up_output_for_testing(reference_structures, model_type, charge_mode, tmp
                 if charge_mode > 0:
                     data['charge_target'] = np.random.random(size=(len(structure), 1))
                     if k == 0:
-                        # No BEC target data — GPUMD writes zeros in bec_*.out in this case
+                        # No BEC target data, so GPUMD writes zeros in bec_*.out
                         becs = np.zeros((len(structure), 9))
                     else:
                         becs = np.random.random(size=(len(structure), 9))

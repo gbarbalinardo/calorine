@@ -63,7 +63,7 @@ style_check:
   stage: test
   coverage: '/TOTAL.+ ([0-9]{1,3}%)/'
   script:
-    #- xdoctest calorine   # commented out until we have fixed the doctests
+    - xdoctest calorine
     - coverage run -m pytest --verbose --junitxml=report.xml tests/
     - coverage report -m
     - coverage html

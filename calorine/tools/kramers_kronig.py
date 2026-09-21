@@ -159,6 +159,6 @@ def apply_kramers_kronig(
     kk = _kramers_kronig_fft if method == 'fft' else _kramers_kronig_vectorized
     df = df.copy()
     for col in imag_cols:
-        suffix = col[len('epsilon_imag'):]
+        suffix = col.removeprefix('epsilon_imag')
         df['epsilon_real' + suffix] = kk(omega, df[col].to_numpy())
     return df

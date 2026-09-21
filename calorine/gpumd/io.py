@@ -1,7 +1,6 @@
 from warnings import warn
 from collections.abc import Iterable
 from pathlib import Path
-from typing import List, Tuple, Union
 
 import numpy as np
 from ase import Atoms
@@ -35,7 +34,7 @@ def read_kappa(filename: str) -> DataFrame:
     return df
 
 
-def _require_column_count(ncols: int, tags: List[str]) -> List[str]:
+def _require_column_count(ncols: int, tags: list[str]) -> list[str]:
     """Returns ``tags``, raising when the file does not hold one column per tag."""
     if ncols != len(tags):
         raise ValueError(
@@ -45,7 +44,7 @@ def _require_column_count(ncols: int, tags: List[str]) -> List[str]:
     return tags
 
 
-def _reject_reserved_column_tags(tags: List[str], filename: str) -> None:
+def _reject_reserved_column_tags(tags: list[str], filename: str) -> None:
     """Raises when the header of ``filename`` names a column twice, or names
     one that ``read_thermo`` derives itself."""
     duplicates = sorted({tag for tag in tags if tags.count(tag) > 1})
@@ -227,7 +226,7 @@ _SHC_CORRELATION_COLUMN_TAGS = {'time_ps': 'time', 'ki': 'ki', 'ko': 'ko'}
 _SHC_SPECTRAL_COLUMN_TAGS = {'omega_THz': 'omega', 'shc_i': 'shc_i', 'shc_o': 'shc_o'}
 
 
-def _read_shc_header(filename: str) -> Tuple[int, int, int, int, List[str], List[str]]:
+def _read_shc_header(filename: str) -> tuple[int, int, int, int, list[str], list[str]]:
     """Parses the leading ``#``-prefixed header block of ``shc.out`` and
     returns the number of correlation rows, of frequency rows, of output
     groups and of data rows, followed by the correlation and spectral column
@@ -259,7 +258,7 @@ def _read_shc_header(filename: str) -> Tuple[int, int, int, int, List[str], List
     )
 
 
-def read_shc(filename: str) -> Tuple[DataFrame, DataFrame]:
+def read_shc(filename: str) -> tuple[DataFrame, DataFrame]:
     """Parses a file in ``shc.out`` format from GPUMD (written by the
     ``compute_shc`` keyword) and returns the correlation and spectral blocks
     as two data frames.
@@ -507,7 +506,7 @@ def read_xyz(filename: str) -> Atoms:
     return structure
 
 
-def read_runfile(filename: str) -> List[Tuple[str, list]]:
+def read_runfile(filename: str) -> list[tuple[str, list]]:
     """
     Parses a GPUMD input file in ``run.in`` format and returns the
     content in the form a list of keyword-value pairs.
@@ -551,7 +550,7 @@ def read_runfile(filename: str) -> List[Tuple[str, list]]:
 
 
 def write_runfile(
-    file: Path, parameters: List[Tuple[str, Union[int, float, Tuple[str, float]]]]
+    file: Path, parameters: list[tuple[str, int | float | tuple[str, float]]]
 ):
     """Write a file in run.in format to define input parameters for MD simulation.
 
@@ -578,7 +577,7 @@ def write_runfile(
             f.write('\n')
 
 
-def write_xyz(filename: str, structure: Atoms, groupings: List[List[List[int]]] = None):
+def write_xyz(filename: str, structure: Atoms, groupings: list[list[list[int]]] = None):
     """
     Writes a structure into GPUMD input format (`model.xyz`).
 

@@ -9,7 +9,7 @@
 Credits
 *******
 
-:program:`calorine` is primarily developed at the `Department of Physics <https://www.chalmers.se/en/departments/physics/Pages/default.aspx>`_ of `Chalmers University of Technology <https://www.chalmers.se/>`_ in Gothenburg, Sweden with funding from the Knut och Alice Wallenbergs Foundation, the Swedish Research Council, and the Swedish Foundation for Strategic Research, as well as computational support from the National Academic Infrastructure for Supercomputing in Sweden.
+:program:`calorine` is primarily developed at the `Department of Physics and Astronomy <https://www.chalmers.se/en/departments/physics-and-astronomy/>`_ of `Chalmers University of Technology <https://www.chalmers.se/>`_ in Gothenburg, Sweden with funding from the Knut och Alice Wallenbergs Foundation, the Swedish Research Council, and the Swedish Foundation for Strategic Research, as well as computational support from the National Academic Infrastructure for Supercomputing in Sweden.
          
 When using :program:`calorine` in your research, including packages that you build on top of it, please cite the following papers.
 
@@ -29,5 +29,9 @@ To support the development of free-and-open-source-software, please make sure to
 * `Matplotlib <https://matplotlib.org/>`_
 * `NumPy <https://www.numpy.org/>`_
 * `pandas <https://pandas.pydata.org/>`_
+* `phonopy <https://phonopy.github.io/phonopy/>`_
+* `PyTorch <https://pytorch.org/>`_
 * `scikit-learn <https://scikit-learn.org/>`_
+* `SciPy <https://scipy.org/>`_
 * `spglib <https://spglib.readthedocs.io/>`_
+* `tqdm <https://tqdm.github.io/>`_

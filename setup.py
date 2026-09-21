@@ -4,10 +4,10 @@
 import sys
 from glob import glob
 
-import setuptools
 from pybind11.setup_helpers import Pybind11Extension
 from setuptools import setup
 from setuptools.command.build_ext import build_ext
+from setuptools.errors import CompileError
 
 nepy_cpp_module = Pybind11Extension(
     '_nepy',
@@ -16,8 +16,6 @@ nepy_cpp_module = Pybind11Extension(
     language='c++')
 
 
-# As of Python 3.6, CCompiler has a `has_flag` method.
-# cf http://bugs.python.org/issue26689
 def has_flag(compiler, flagname):
     """
     Returns a boolean indicating whether a flag name is supported on
@@ -28,7 +26,7 @@ def has_flag(compiler, flagname):
         f.write('int main (int argc, char **argv) { return 0; }')
         try:
             compiler.compile([f.name], extra_postargs=[flagname])
-        except setuptools.distutils.errors.CompileError:
+        except CompileError:
             return False
     return True
 

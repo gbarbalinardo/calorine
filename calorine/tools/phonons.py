@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -16,8 +16,8 @@ except ModuleNotFoundError:  # pragma: no cover
 def get_force_constants(structure: Atoms,
                         calculator: SinglePointCalculator,
                         supercell_matrix: np.ndarray,
-                        kwargs_phonopy: Dict[str, Any] = {},
-                        kwargs_generate_displacements: Dict[str, Any] = {}) -> Phonopy:
+                        kwargs_phonopy: dict[str, Any] = {},
+                        kwargs_generate_displacements: dict[str, Any] = {}) -> Phonopy:
     """
     Calculates the force constants for a given structure using
     `phonopy <https://phonopy.github.io/phonopy/>`_, which needs to be cited if this function

@@ -3,7 +3,6 @@ import os
 import warnings
 from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from ase import Atoms
@@ -17,7 +16,7 @@ from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 def _get_atomic_properties(
     structure: Atoms,
-) -> Tuple[List[float], List[str], List[float]]:
+) -> tuple[list[float], list[str], list[float]]:
     """Fetches cell, symbols and positions for a structure. Since NEP_CPU requires a cell, if the
     structure has no cell a default cubic cell with a side of 100 Å will be used.
 
@@ -28,13 +27,13 @@ def _get_atomic_properties(
 
     Returns
     -------
-    List[float]
+    list[float]
         Cell vectors
-    List[str]
+    list[str]
         Atomic species
-    List[float]
+    list[float]
         Atom positions
-    List[float]
+    list[float]
         Atom masses
     """
     if structure.cell.rank == 0:
@@ -55,10 +54,10 @@ def _get_atomic_properties(
 def _setup_nepy(
     model_filename: str,
     natoms: int,
-    cell: List[float],
-    symbols: List[str],
-    positions: List[float],
-    masses: List[float],
+    cell: list[float],
+    symbols: list[str],
+    positions: list[float],
+    masses: list[float],
     debug: bool,
 ) -> _nepy.NEPY:
     """Sets up an instance of the NEPY pybind11 interface to NEP_CPU.
@@ -151,7 +150,7 @@ def get_descriptors(
 
 
 def get_latent_space(
-    structure: Atoms, model_filename: Union[str, None] = None, debug: bool = False
+    structure: Atoms, model_filename: str | None = None, debug: bool = False
 ) -> np.ndarray:
     """Calculates the latent space representation of a structure, i.e, the activiations in
     the hidden layer. A NEP model defined by a `nep.txt` file needs to be provided.
@@ -185,8 +184,8 @@ def get_latent_space(
 
 
 def get_potential_forces_and_virials(
-    structure: Atoms, model_filename: Optional[str] = None, debug: bool = False
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    structure: Atoms, model_filename: str | None = None, debug: bool = False
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculates the per-atom potential, forces and virials for a given structure.
     A NEP model defined by a `nep.txt` file needs to be provided.
 
@@ -233,7 +232,7 @@ def get_potential_forces_and_virials(
 
 def get_polarizability(
     structure: Atoms,
-    model_filename: Optional[str] = None,
+    model_filename: str | None = None,
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the polarizability tensor for a given structure. A NEP model defined
@@ -279,7 +278,7 @@ def get_polarizability(
 
 def get_dipole(
     structure: Atoms,
-    model_filename: Optional[str] = None,
+    model_filename: str | None = None,
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the dipole for a given structure. A NEP model defined by a
@@ -319,12 +318,12 @@ def get_dipole(
 
 def get_dipole_gradient(
     structure: Atoms,
-    model_filename: Optional[str] = None,
+    model_filename: str | None = None,
     backend: str = 'c++',
     method: str = 'central difference',
     displacement: float = 0.01,
     charge: float = 1.0,
-    nep_command: Optional[str] = None,
+    nep_command: str | None = None,
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the dipole gradient for a given structure using finite differences.
@@ -590,7 +589,7 @@ def _dipole_gradient_nep(
     method: str = 'central difference',
     displacement: float = 0.01,
     charge: float = 1.0,
-    nep_command: Optional[str] = None,
+    nep_command: str | None = None,
 ) -> np.ndarray:
     """Calculates the dipole gradient with finite differences, using the NEP executable.
 
@@ -734,7 +733,7 @@ def _set_dummy_energy_forces(structure: Atoms) -> Atoms:
 
 
 def _predict_dipole_batch(
-    structures: List[Atoms], model_filename: str, nep_command: Optional[str] = None
+    structures: list[Atoms], model_filename: str, nep_command: str | None = None
 ) -> np.ndarray:
     """Predicts dipoles for a set of structures using the NEP executable
     Note that the units are in (dipole units)/atom.
@@ -800,7 +799,7 @@ def _predict_dipole_batch(
         return dipoles[:, :3]
 
 
-def _check_components_polarizability_gradient(component: Union[str, List[str]]) -> List[int]:
+def _check_components_polarizability_gradient(component: str | list[str]) -> list[int]:
     """
     Verifies that the selected components are ok.
     """
@@ -830,9 +829,9 @@ def _check_components_polarizability_gradient(component: Union[str, List[str]]) 
 
 def get_polarizability_gradient(
     structure: Atoms,
-    model_filename: Optional[str] = None,
+    model_filename: str | None = None,
     displacement: float = 0.01,
-    component: Union[str, List[str]] = 'full',
+    component: str | list[str] = 'full',
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the dipole gradient for a given structure using finite differences.
@@ -902,7 +901,7 @@ def _polarizability_gradient_cpp(
     structure: Atoms,
     model_filename: str,
     displacement: float,
-    components: List[int],
+    components: list[int],
     debug: bool = False,
 ) -> np.ndarray:
     """Calculates the polarizability gradient with finite differences, using NEP_CPU.
@@ -942,10 +941,10 @@ def _polarizability_gradient_cpp(
 
 
 def determine_energy_offsets(
-    structures: List[Atoms],
-    reference: Union[str, Model, None] = None,
-    command: Optional[str] = None,
-) -> Dict[str, float]:
+    structures: list[Atoms],
+    reference: str | Model | None = None,
+    command: str | None = None,
+) -> dict[str, float]:
     """Determines a per-species energy offset (reference energy shift) ``mu_i`` for a set
     of structures, by fitting ``E_target - E_reference = sum_i n_i * mu_i`` via ordinary
     least squares, where ``n_i`` is the number of atoms of species ``i`` in a structure.
@@ -998,7 +997,7 @@ def determine_energy_offsets(
     return dict(zip(species, coeffs))
 
 
-def apply_energy_offsets(structures: List[Atoms], offsets: Dict[str, float]) -> List[Atoms]:
+def apply_energy_offsets(structures: list[Atoms], offsets: dict[str, float]) -> list[Atoms]:
     """Applies a per-species energy offset, as determined by
     :func:`determine_energy_offsets <calorine.nep.determine_energy_offsets>`, to the
     target energies of a set of structures.

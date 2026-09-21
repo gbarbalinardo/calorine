@@ -9,7 +9,6 @@ that :func:`_read_gpumd_header_blocks` returns.
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
 
 import numpy as np
 from pandas import DataFrame
@@ -33,8 +32,8 @@ class _HeaderBlock:
 
     lines: dict
     n_rows: int = 0
-    num_atoms: Optional[int] = None
-    dt_output_fs: Optional[float] = None
+    num_atoms: int | None = None
+    dt_output_fs: float | None = None
 
 
 @dataclass
@@ -43,8 +42,8 @@ class _GpumdHeader:
     rows that follow it. A file written without one has ``tags`` of ``None``
     and no blocks, and its rows are still counted."""
 
-    tags: Optional[List[str]] = None
-    blocks: List[_HeaderBlock] = field(default_factory=list)
+    tags: list[str] | None = None
+    blocks: list[_HeaderBlock] = field(default_factory=list)
     n_rows: int = 0
 
 
@@ -74,7 +73,7 @@ def _header_block(lines: dict, n_rows: int, filename: str) -> _HeaderBlock:
     return block
 
 
-def _read_gpumd_header_blocks(filename: str) -> Tuple[List[_HeaderBlock], int]:
+def _read_gpumd_header_blocks(filename: str) -> tuple[list[_HeaderBlock], int]:
     """Returns one block per header of ``filename``, in order, together with
     the number of data rows the file holds. The block list is empty for a
     file with no GPUMD header, while the row count is reported either way.
@@ -105,7 +104,7 @@ def _read_gpumd_header_blocks(filename: str) -> Tuple[List[_HeaderBlock], int]:
     return ([_header_block(lines, rows, filename) for lines, rows in blocks], n_rows)
 
 
-def _require_single_block(blocks: List[_HeaderBlock], filename: str, keyword: str):
+def _require_single_block(blocks: list[_HeaderBlock], filename: str, keyword: str):
     """Raises when ``filename`` holds more than one header block, the
     output of ``keyword`` being one correlation function per ``run``.
     """
@@ -129,7 +128,7 @@ def _require_header_key(lines: dict, key: str, filename: str):
     return lines[key]
 
 
-def _translate_header_columns(tokens: List[str], tag_map: dict) -> List[str]:
+def _translate_header_columns(tokens: list[str], tag_map: dict) -> list[str]:
     """Translates each column token via ``tag_map``, splitting off a
     trailing ``_<group index>`` before the lookup and reattaching it after,
     and carrying an absent token through unchanged.
@@ -193,7 +192,7 @@ def _read_gpumd_table(filename: str, header: _GpumdHeader,
     return DataFrame(data=data, columns=tags)
 
 
-def _resolve_normalization(normalize: bool, value, blocks: List[_HeaderBlock],
+def _resolve_normalization(normalize: bool, value, blocks: list[_HeaderBlock],
                            n_rows: int, filename: str, name: str):
     """Returns the divisor of each row, or ``None`` for none. An explicit
     ``value`` turns normalization on, an unstated ``normalize`` is ``None``
@@ -220,7 +219,7 @@ def _resolve_normalization(normalize: bool, value, blocks: List[_HeaderBlock],
         [np.full(block.n_rows, block.num_atoms, dtype=float) for block in blocks])
 
 
-def _block_spans(blocks: List[_HeaderBlock]):
+def _block_spans(blocks: list[_HeaderBlock]):
     """Yields each block with the row it starts at and the time in
     femtoseconds elapsed before it.
     """
@@ -232,7 +231,7 @@ def _block_spans(blocks: List[_HeaderBlock]):
         elapsed += block.n_rows * block.dt_output_fs
 
 
-def _insert_time_column(df: DataFrame, blocks: List[_HeaderBlock]) -> DataFrame:
+def _insert_time_column(df: DataFrame, blocks: list[_HeaderBlock]) -> DataFrame:
     """Inserts a ``time`` (ps) column, in place, synthesized from the
     ``dt_output`` of each block, the first row of a block sitting one
     ``dt_output`` after the last row of the block before it.
@@ -245,7 +244,7 @@ def _insert_time_column(df: DataFrame, blocks: List[_HeaderBlock]) -> DataFrame:
     return df
 
 
-def _offset_time_column(df: DataFrame, blocks: List[_HeaderBlock]) -> DataFrame:
+def _offset_time_column(df: DataFrame, blocks: list[_HeaderBlock]) -> DataFrame:
     """Lays the ``time`` column GPUMD restarts at every ``run`` end to end,
     in place.
     """

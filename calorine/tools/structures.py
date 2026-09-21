@@ -1,4 +1,3 @@
-from typing import List
 import numpy as np
 from ase import Atoms
 from ase.filters import FrechetCellFilter
@@ -166,10 +165,10 @@ def get_primitive_structure(
 
 def get_wyckoff_sites(
         structure: Atoms,
-        map_occupations: List[List[str]] = None,
+        map_occupations: list[list[str]] = None,
         symprec: float = 1e-5,
         include_representative_atom_index: bool = False,
-) -> List[str]:
+) -> list[str]:
     """Returns the Wyckoff symbols of the input structure.
     The Wyckoff labels can be conveniently attached as an array to the
     structure object as demonstrated in the examples section below.
@@ -220,7 +219,7 @@ def get_wyckoff_sites(
 
         >>> from ase.io import write
         >>> structure.new_array('wyckoff_sites', wyckoff_sites, str)
-        >>> write('structure.xyz', structure)
+        >>> write('structure.xyz', structure)  # xdoctest: +SKIP
 
     The function can also be applied to supercells::
 
