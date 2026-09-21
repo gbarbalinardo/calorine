@@ -280,3 +280,23 @@ def test_nonzero_return_code_raises(monkeypatch, nep4_PbTe, PbTe_structures):
 def test_nep_command_default(monkeypatch):
     monkeypatch.delenv('CALORINE_NEP_COMMAND', raising=False)
     assert calorine_getenv('NEP_COMMAND') == 'nep'
+
+
+def test_unknown_model_type_raises(monkeypatch, nep4_PbTe, PbTe_structures):
+    """An unrecognized model_type is rejected before any file writing or subprocess call.
+
+    A real nep.txt file can never produce this: Model.training_parameters itself already
+    validates model_type against the values it knows about. This is reproduced by
+    monkeypatching training_parameters to report a value calorine does not (yet) dispatch
+    on, the way this defensive check is meant to guard against. The value is 3, which is
+    what a fourth entry in _MODEL_TYPE_TO_INT would carry, so the guard has to reject a
+    model type the mapping accepts.
+    """
+    model_obj = read_model(nep4_PbTe)
+    original_training_parameters = model_obj.training_parameters
+    monkeypatch.setattr(
+        type(model_obj), 'training_parameters',
+        property(lambda self: {**original_training_parameters, 'model_type': 3}),
+    )
+    with pytest.raises(ValueError, match='does not support model_type 3'):
+        batch_predict_properties(PbTe_structures, model_obj)

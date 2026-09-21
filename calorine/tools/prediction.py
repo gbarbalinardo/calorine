@@ -112,6 +112,11 @@ def batch_predict_properties(
     parameters = dict(model_obj.training_parameters)
     parameters['prediction'] = 1
     model_type_int = parameters['model_type']
+    # This is the set the dispatch below handles, which is why it is written here rather
+    # than read from `_MODEL_TYPE_TO_INT`: a model type added to that mapping has to reach
+    # this guard as a rejection until an arm is written for it.
+    if model_type_int not in (0, 1, 2):
+        raise ValueError(f'batch_predict_properties does not support model_type {model_type_int}')
     charge_mode = parameters.get('charge_mode', 0)
 
     # If no directory is given, run in a temporary one that is cleaned up
@@ -188,7 +193,7 @@ def batch_predict_properties(
                 results['born_effective_charges'] = predicted.arrays['bec_predicted']
         elif model_type_int == 1:
             results['dipole'] = np.array(predicted.info['dipole_predicted']) * natoms
-        elif model_type_int == 2:
+        else:
             # Also already converted to ASE-Voigt order by read_structures().
             p = np.array(predicted.info['polarizability_predicted']) * natoms
             results['polarizability'] = reduced6_to_full_3x3(p, order=ASE_VOIGT6_ORDER)

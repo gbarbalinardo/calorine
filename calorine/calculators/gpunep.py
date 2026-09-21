@@ -180,12 +180,19 @@ class GPUNEP(FileIOCalculator):
             self.single_point_parameters = qnep_parameters + self.base_single_point_parameters
 
         # Determine run command
-        # Determine whether to save stdout or not
-        if directory is None and '>' not in command:
-            # No need to save stdout if we run in temporary directory
-            command += ' > /dev/null'
-        elif '>' not in command:
-            command += ' > stdout'
+        # Determine whether to save stdout or not.
+        # A stderr redirection carries a `>` as well, so it is removed before the command is
+        # checked for a stdout redirection.
+        # The stdout redirection is inserted ahead of a stderr one, since `2>&1` duplicates
+        # whichever file descriptor 1 points at when the shell reads it.
+        # Appending would leave `2>&1 > stdout`, which sends stdout to the file and stderr to
+        # the terminal.
+        stdout_target = '/dev/null' if directory is None else 'stdout'
+        if '>' not in command.replace('2>', ''):
+            head, separator, tail = command.partition('2>')
+            command = f'{head.rstrip()} > {stdout_target}'
+            if separator:
+                command += f' {separator}{tail}'
         # GPUMD reports input and CUDA errors on stderr (see PRINT_INPUT_ERROR in
         # src/utilities/error.cuh), while stdout only carries the banner. Keeping stderr in its own
         # file is what lets a failure be reported with the reason GPUMD gave for it.

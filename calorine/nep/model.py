@@ -510,17 +510,9 @@ def _leaf_get(container, key):
     return container[key] if isinstance(container, dict) else getattr(container, key)
 
 
-def _leaf_set(container, key, value):
-    """Write a parameter leaf to *container*, which is either a dict or the model itself."""
-    if isinstance(container, dict):
-        container[key] = value
-    else:
-        setattr(container, key, value)
-
-
 def _model_parameter_leaves(model, component=None, species=None):
     """Yield ``(container, key, species, name)`` for every parameter of *model*, so that the
-    leaf can be read via :func:`_leaf_get` and written via :func:`_leaf_set`.
+    leaf can be read via :func:`_leaf_get`.
 
     This is the counterpart of :func:`_restart_leaves` for the parameters of the model
     itself. *species* is the species that owns the leaf, or ``None`` for the global scalars
@@ -578,6 +570,9 @@ def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng,
     """Update ``sigma_container[sigma_key]`` in place at the positions selected
     by *target* (``'unset'`` -> NaN entries, ``'set'`` -> non-NaN entries,
     ``'all'`` -> everything), using *mu* and *strategy* to compute new values.
+
+    :meth:`Model.set_restart_sigma` validates *strategy* before delegating, so the last arm of
+    the dispatch takes every value that reaches here other than the four named ahead of it.
     """
     sigma = sigma_container[sigma_key]
     if np.isscalar(sigma) or isinstance(sigma, (float, int)):
@@ -604,10 +599,8 @@ def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng,
             new_val = current * kw['factor']
         elif strategy == 'uniform':
             new_val = float(rng.uniform(kw['low'], kw['high']))
-        elif strategy == 'normal':
-            new_val = float(abs(rng.normal(kw['mean'], kw['std'])))
         else:
-            raise ValueError(f'Unknown strategy {strategy!r}')
+            new_val = float(abs(rng.normal(kw['mean'], kw['std'])))
         sigma_container[sigma_key] = float(new_val)
         return
 
@@ -636,10 +629,8 @@ def _apply_sigma_strategy(mu, sigma_container, sigma_key, strategy, target, rng,
         sigma_arr[mask] = sigma_arr[mask] * kw['factor']
     elif strategy == 'uniform':
         sigma_arr[mask] = rng.uniform(kw['low'], kw['high'], size=int(np.sum(mask)))
-    elif strategy == 'normal':
-        sigma_arr[mask] = np.abs(rng.normal(kw['mean'], kw['std'], size=int(np.sum(mask))))
     else:
-        raise ValueError(f'Unknown strategy {strategy!r}')
+        sigma_arr[mask] = np.abs(rng.normal(kw['mean'], kw['std'], size=int(np.sum(mask))))
 
 
 def _draw_values(strategy, rng, size=None, **kw):
@@ -648,16 +639,17 @@ def _draw_values(strategy, rng, size=None, **kw):
 
     Unlike the sigma strategies of :func:`_apply_sigma_strategy`, the drawn values are not
     forced to be positive, since a parameter value may have either sign.
+
+    :meth:`Model.initialize_parameters` validates *strategy* before delegating, so the last arm
+    of the dispatch takes every value that reaches here other than the two named ahead of it.
     """
     if strategy == 'constant':
         return float(kw['value']) if size is None else np.full(size, float(kw['value']))
     if strategy == 'uniform':
         return (float(rng.uniform(kw['low'], kw['high'])) if size is None
                 else rng.uniform(kw['low'], kw['high'], size=size))
-    if strategy == 'normal':
-        return (float(rng.normal(kw['mean'], kw['std'])) if size is None
-                else rng.normal(kw['mean'], kw['std'], size=size))
-    raise ValueError(f'Unknown strategy {strategy!r}')
+    return (float(rng.normal(kw['mean'], kw['std'])) if size is None
+            else rng.normal(kw['mean'], kw['std'], size=size))
 
 
 def _restart_leaf_for(restart_parameters, species, name, key):
@@ -748,9 +740,8 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
 
     for suffix in suffixes:
         b1_key = f'b1{suffix}'
-        if b1_key in model.ann_parameters:
-            ann_mu[b1_key] = float(model.ann_parameters[b1_key])
-            ann_sigma[b1_key] = float('nan')
+        ann_mu[b1_key] = float(model.ann_parameters[b1_key])
+        ann_sigma[b1_key] = float('nan')
     if model.sqrt_epsilon_infinity is not None:
         ann_mu['sqrt_epsilon_infinity'] = float(model.sqrt_epsilon_infinity)
         ann_sigma['sqrt_epsilon_infinity'] = float('nan')
@@ -1935,7 +1926,9 @@ class Model:
                 if not apply_here:
                     continue
                 new_value = float(_draw_values(strategy, rng, **kw))
-                _leaf_set(container, key, new_value)
+                # sqrt_epsilon_infinity is the one leaf whose container is the model, and
+                # it is skipped above, so every container reaching this write is a dict.
+                container[key] = new_value
                 mu_container[restart_key] = new_value
                 continue
 

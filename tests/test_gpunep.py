@@ -240,35 +240,32 @@ def test_init(fname, species):
 
 
 @pytest.mark.parametrize(
-    'fname, directory, label, command',
+    'directory, command, expected_command',
     [
         (
-            nep4_fname,
             'tmp',
-            'custom_label',
             'export CUDA_VISIBLE_DEVICES=1 && custom_command',
+            'export CUDA_VISIBLE_DEVICES=1 && custom_command > stdout 2> stderr',
         ),
-        (nep4_fname, 'tmp', 'custom_label', 'custom_command'),
-        (nep4_fname, 'tmp', 'custom_label', 'custom_command > out'),
-        (nep4_fname, 'tmp', 'custom_label', 'custom_command 2> custom_stderr'),
+        ('tmp', 'custom_command', 'custom_command > stdout 2> stderr'),
+        ('tmp', 'custom_command > out', 'custom_command > out 2> stderr'),
+        ('tmp', 'custom_command > out 2> err', 'custom_command > out 2> err'),
+        ('tmp', 'custom_command 2> err', 'custom_command > stdout 2> err'),
+        ('tmp', 'custom_command 2>&1', 'custom_command > stdout 2>&1'),
+        (None, 'custom_command 2> err', 'custom_command > /dev/null 2> err'),
     ],
 )
-def test_init_with_custom_settings(fname, directory, label, command):
+def test_init_with_custom_settings(directory, command, expected_command):
     """Test initialization with custom settings."""
     calc = GPUNEP(
-        fname,
+        nep4_fname,
         directory=directory,
-        label=label,
+        label='custom_label',
         command=command,
     )
-    if '2>' in command:
-        assert calc.command == command
-    elif '>' in command:
-        assert calc.command == command + ' 2> stderr'
-    else:
-        assert calc.command == command + ' > stdout 2> stderr'
-    assert calc.model_filename == fname
-    assert not calc._use_temporary_directory
+    assert calc.command == expected_command
+    assert calc.model_filename == nep4_fname
+    assert calc._use_temporary_directory == (directory is None)
 
 
 def test_init_with_command_from_environment_variable(monkeypatch):
@@ -338,6 +335,7 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_compute_sdc_produces_readable_sdc_out(
     PbTe, calculator, sdc_parameters
 ):
@@ -367,6 +365,7 @@ def test_run_custom_md_compute_sdc_produces_readable_sdc_out(
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_compute_viscosity_produces_readable_viscosity_out(
     PbTe, calculator, viscosity_parameters
 ):
@@ -401,6 +400,7 @@ def test_run_custom_md_compute_viscosity_produces_readable_viscosity_out(
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_compute_msd_produces_readable_msd_out(
     PbTe, calculator, msd_parameters
 ):
@@ -430,6 +430,7 @@ def test_run_custom_md_compute_msd_produces_readable_msd_out(
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_dump_thermo_produces_readable_thermo_out(
     PbTe, calculator, custom_parameters
 ):
@@ -458,6 +459,7 @@ def test_run_custom_md_dump_thermo_produces_readable_thermo_out(
     [(4, True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_compute_shc_produces_readable_shc_out(
     PbTe, calculator, shc_parameters
 ):
@@ -486,6 +488,7 @@ def test_run_custom_md_compute_shc_produces_readable_shc_out(
     [('4_charge', True)],
     indirect=['calculator'],
 )
+@pytest.mark.gpumd
 def test_run_custom_md_compute_dpdt_produces_readable_dpdt_out(calculator, dpdt_parameters):
     """Runs a short real MD with compute_dpdt enabled (using the existing
     charge-capable qNEP model/structure pairing) and verifies the resulting
@@ -506,6 +509,7 @@ def test_run_custom_md_compute_dpdt_produces_readable_dpdt_out(calculator, dpdt_
     assert np.all(np.isfinite(df.to_numpy()))
 
 
+@pytest.mark.gpumd
 def test_run_custom_md_dump_dipole_produces_readable_dipole_out(H2O, dipole_parameters, tmpdir):
     """Runs a short real MD with dump_dipole enabled (a driving energy
     potential plus a secondary dipole-only potential) and verifies the
@@ -526,6 +530,7 @@ def test_run_custom_md_dump_dipole_produces_readable_dipole_out(H2O, dipole_para
     assert np.all(np.isfinite(df[['mu_x', 'mu_y', 'mu_z']].to_numpy()))
 
 
+@pytest.mark.gpumd
 def test_run_custom_md_dump_polarizability_produces_readable_polarizability_out(
     H2O, polarizability_parameters, tmpdir
 ):
@@ -632,6 +637,7 @@ def test_run_custom_md_with_discarded_result(PbTe, calculator, custom_parameters
     assert 'Refusing to run in temporary directory' in str(e)
 
 
+@pytest.mark.gpumd
 @pytest.mark.parametrize(
     'calculator',
     [(4, False)],
@@ -639,8 +645,7 @@ def test_run_custom_md_with_discarded_result(PbTe, calculator, custom_parameters
 )
 def test_run_custom_md_with_bad_input(PbTe, calculator, custom_parameters):
     """
-    Tests that running without returning last atoms
-    is prevented (because all results would be gone).
+    Tests that GPUMD rejects a run file holding an unknown keyword.
     """
     PbTe.calc = calculator
     custom_parameters[0] = ('bad', 'input')
@@ -1165,3 +1170,10 @@ def test_get_born_effective_charges_invalid_potential(calculator, PbTe):
         'This model does not support the calculation of Born effective charges.'
         in str(e)
     )
+
+
+def test_read_stderr_returns_none_when_file_is_absent(tmp_path):
+    """_read_stderr() returns None rather than raising when no stderr file exists yet,
+    e.g. before any run has happened."""
+    calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
+    assert calculator._read_stderr() is None
