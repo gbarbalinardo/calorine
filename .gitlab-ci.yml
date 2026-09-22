@@ -212,8 +212,11 @@ pages:
     # --------------------------
     # STABLE VERSION
     - git checkout -- doc/conf.py
-    - tag=$(git tag | tail -1)
+    - tag=$(git tag --sort=-v:refname | head -n1)
     - echo "tag= $tag"
+    # The template is on master only, so the switcher list is rendered before the
+    # checkout and moved into place after the release documentation is built.
+    - sed -e "s/_RELEASE_TAG_/$tag/" -e "s/_GIT_HASH_/$CI_COMMIT_SHORT_SHA/" doc/switcher.json.template > switcher.json
     - git checkout $tag
     # reinstall to make sure we are referring to the correct version
     - rm -fr $INSTDIR_LINUX
@@ -222,6 +225,7 @@ pages:
     - cp -dr htmlcov/ public/coverage/
     # build user guide
     - sphinx-build -W doc/ public/
+    - mv switcher.json public/_static/switcher.json
     # --------------------------
     # clean up
     - ls -l public/
