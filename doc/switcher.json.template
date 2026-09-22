@@ -1,0 +1,12 @@
+[
+    {
+        "name": "release (_RELEASE_TAG_)",
+        "version": "stable",
+        "url": "https://calorine.materialsmodeling.org/"
+    },
+    {
+        "name": "development (_GIT_HASH_)",
+        "version": "dev",
+        "url": "https://calorine.materialsmodeling.org/dev/"
+    }
+]
