@@ -20,7 +20,10 @@ Combining high accuracy and low cost in atomistic simulations and application to
 heat transport, Phys. Rev. B. 104, 104309 (2021).
 ------------------------------------------------------------------------------*/
 
+#include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <vector>
 
 #if defined(_OPENMP)
@@ -29,6 +32,25 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 
 namespace
 {
+
+// The builders count every neighbor but write only the first MN, the buffer size per atom.
+void check_neighbor_count(
+  const int N,
+  const int MN,
+  const std::vector<int>& g_NN_radial,
+  const std::vector<int>& g_NN_angular)
+{
+  int needed = 0;
+  for (int n1 = 0; n1 < N; ++n1) {
+    needed = std::max(needed, std::max(g_NN_radial[n1], g_NN_angular[n1]));
+  }
+  if (needed > MN) {
+    throw std::runtime_error(
+      "An atom has " + std::to_string(needed) +
+      " neighbors within the cutoff, which exceeds the " + std::to_string(MN) +
+      " neighbors per atom that the neighbor list holds. Reduce the cutoff.");
+  }
+}
 
 double get_area_one_direction(const double* a, const double* b)
 {
@@ -86,9 +108,10 @@ bool get_expanded_box(const double rc, const double* box, int* num_cells, double
   double thickness_x = volume / get_area(0, box);
   double thickness_y = volume / get_area(1, box);
   double thickness_z = volume / get_area(2, box);
-  num_cells[0] = int(ceil(2.0 * rc / thickness_x));
-  num_cells[1] = int(ceil(2.0 * rc / thickness_y));
-  num_cells[2] = int(ceil(2.0 * rc / thickness_z));
+  // The ratio underflows to zero for a cutoff near the smallest positive double.
+  num_cells[0] = std::max(1, int(ceil(2.0 * rc / thickness_x)));
+  num_cells[1] = std::max(1, int(ceil(2.0 * rc / thickness_y)));
+  num_cells[2] = std::max(1, int(ceil(2.0 * rc / thickness_z)));
 
   bool is_small_box = false;
   if (thickness_x <= 2.5 * rc) {
@@ -141,7 +164,7 @@ void findCell(
   const double* box,
   const double* thickness,
   const double* r,
-  double cutoffInverse,
+  const double* binsPerLength,
   const int* numCells,
   int* cell)
 {
@@ -150,7 +173,7 @@ void findCell(
   s[1] = box[12] * r[0] + box[13] * r[1] + box[14] * r[2];
   s[2] = box[15] * r[0] + box[16] * r[1] + box[17] * r[2];
   for (int d = 0; d < 3; ++d) {
-    cell[d] = floor(s[d] * thickness[d] * cutoffInverse);
+    cell[d] = floor(s[d] * thickness[d] * binsPerLength[d]);
     if (cell[d] < 0)
       cell[d] += numCells[d];
     if (cell[d] >= numCells[d])
@@ -221,9 +244,60 @@ void find_neighbor_list_large_box(
   thickness[2] = volume / get_area(2, box.data());
 
   int numCells[4];
+  double binsPerLength[3] = {cutoffInverse, cutoffInverse, cutoffInverse};
 
+  // A cell far larger than the cutoff holds more bins of half the cutoff than memory allows.
+  // Wider bins keep the search over two bins on either side complete, as long as there are at
+  // least five bins along each direction.
+  const double max_cells = std::max(1.0e6, 8.0 * N);
+  double count[3];
+  double total_cells = 1.0;
   for (int d = 0; d < 3; ++d) {
-    numCells[d] = floor(thickness[d] * cutoffInverse);
+    count[d] = floor(thickness[d] * cutoffInverse);
+    total_cells *= count[d];
+  }
+  if (total_cells > max_cells) {
+    // A direction that a common reduction would take below five bins is held at five, and the
+    // other directions share what remains of max_cells.
+    // A count that is infinite, for a cutoff near the smallest positive double, gives a ratio
+    // that is not a number and is held at five as well.
+    bool held[3] = {false, false, false};
+    double reduction = 1.0;
+    while (true) {
+      double budget = max_cells;
+      double product = 1.0;
+      int free_directions = 0;
+      for (int d = 0; d < 3; ++d) {
+        if (held[d]) {
+          budget /= 5.0;
+        } else {
+          product *= count[d];
+          ++free_directions;
+        }
+      }
+      if (free_directions == 0) {
+        break;
+      }
+      // A reduction of at least one keeps every bin at least half the cutoff wide.
+      reduction = std::max(1.0, pow(product / budget, 1.0 / free_directions));
+      bool changed = false;
+      for (int d = 0; d < 3; ++d) {
+        if (!held[d] && !(count[d] / reduction >= 5.0)) {
+          held[d] = true;
+          changed = true;
+        }
+      }
+      if (!changed) {
+        break;
+      }
+    }
+    for (int d = 0; d < 3; ++d) {
+      count[d] = held[d] ? 5.0 : floor(count[d] / reduction);
+      binsPerLength[d] = count[d] / thickness[d];
+    }
+  }
+  for (int d = 0; d < 3; ++d) {
+    numCells[d] = static_cast<int>(count[d]);
   }
 
   numCells[3] = numCells[0] * numCells[1] * numCells[2];
@@ -234,7 +308,7 @@ void find_neighbor_list_large_box(
 
   for (int n = 0; n < N; ++n) {
     const double r[3] = {g_x[n], g_y[n], g_z[n]};
-    findCell(ebox, thickness, r, cutoffInverse, numCells, cell);
+    findCell(ebox, thickness, r, binsPerLength, numCells, cell);
     ++cellCount[cell[3]];
   }
 
@@ -248,7 +322,7 @@ void find_neighbor_list_large_box(
 
   for (int n = 0; n < N; ++n) {
     const double r[3] = {g_x[n], g_y[n], g_z[n]};
-    findCell(ebox, thickness, r, cutoffInverse, numCells, cell);
+    findCell(ebox, thickness, r, binsPerLength, numCells, cell);
     cellContents[cellCountSum[cell[3]] + cellCount[cell[3]]] = n;
     ++cellCount[cell[3]];
   }
@@ -257,7 +331,7 @@ void find_neighbor_list_large_box(
     int count_radial = 0;
     int count_angular = 0;
     const double r1[3] = {g_x[n1], g_y[n1], g_z[n1]};
-    findCell(ebox, thickness, r1, cutoffInverse, numCells, cell);
+    findCell(ebox, thickness, r1, binsPerLength, numCells, cell);
     for (int k = -2; k <= 2; ++k) {
       for (int j = -2; j <= 2; ++j) {
         for (int i = -2; i <= 2; ++i) {
@@ -284,17 +358,21 @@ void find_neighbor_list_large_box(
               apply_mic_small_box(ebox, x12, y12, z12);
               const double distance_square = x12 * x12 + y12 * y12 + z12 * z12;
               if (distance_square < rc_radial * rc_radial) {
-                g_NL_radial[count_radial * N + n1] = n2;
-                g_x12_radial[count_radial * N + n1] = x12;
-                g_y12_radial[count_radial * N + n1] = y12;
-                g_z12_radial[count_radial * N + n1] = z12;
+                if (count_radial < MN) {
+                  g_NL_radial[count_radial * N + n1] = n2;
+                  g_x12_radial[count_radial * N + n1] = x12;
+                  g_y12_radial[count_radial * N + n1] = y12;
+                  g_z12_radial[count_radial * N + n1] = z12;
+                }
                 count_radial++;
               }
               if (distance_square < rc_angular * rc_angular) {
-                g_NL_angular[count_angular * N + n1] = n2;
-                g_x12_angular[count_angular * N + n1] = x12;
-                g_y12_angular[count_angular * N + n1] = y12;
-                g_z12_angular[count_angular * N + n1] = z12;
+                if (count_angular < MN) {
+                  g_NL_angular[count_angular * N + n1] = n2;
+                  g_x12_angular[count_angular * N + n1] = x12;
+                  g_y12_angular[count_angular * N + n1] = y12;
+                  g_z12_angular[count_angular * N + n1] = z12;
+                }
                 count_angular++;
               }
             }
@@ -305,6 +383,8 @@ void find_neighbor_list_large_box(
     g_NN_radial[n1] = count_radial;
     g_NN_angular[n1] = count_angular;
   }
+
+  check_neighbor_count(N, MN, g_NN_radial, g_NN_angular);
 }
 
 } // namespace
@@ -374,17 +454,21 @@ void find_neighbor_list_small_box(
 
             double distance_square = x12 * x12 + y12 * y12 + z12 * z12;
             if (distance_square < rc_radial * rc_radial) {
-              g_NL_radial[count_radial * N + n1] = n2;
-              g_x12_radial[count_radial * N + n1] = x12;
-              g_y12_radial[count_radial * N + n1] = y12;
-              g_z12_radial[count_radial * N + n1] = z12;
+              if (count_radial < MN) {
+                g_NL_radial[count_radial * N + n1] = n2;
+                g_x12_radial[count_radial * N + n1] = x12;
+                g_y12_radial[count_radial * N + n1] = y12;
+                g_z12_radial[count_radial * N + n1] = z12;
+              }
               count_radial++;
             }
             if (distance_square < rc_angular * rc_angular) {
-              g_NL_angular[count_angular * N + n1] = n2;
-              g_x12_angular[count_angular * N + n1] = x12;
-              g_y12_angular[count_angular * N + n1] = y12;
-              g_z12_angular[count_angular * N + n1] = z12;
+              if (count_angular < MN) {
+                g_NL_angular[count_angular * N + n1] = n2;
+                g_x12_angular[count_angular * N + n1] = x12;
+                g_y12_angular[count_angular * N + n1] = y12;
+                g_z12_angular[count_angular * N + n1] = z12;
+              }
               count_angular++;
             }
           }
@@ -394,4 +478,6 @@ void find_neighbor_list_small_box(
     g_NN_radial[n1] = count_radial;
     g_NN_angular[n1] = count_angular;
   }
+
+  check_neighbor_count(N, MN, g_NN_radial, g_NN_angular);
 }

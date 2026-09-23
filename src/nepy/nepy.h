@@ -27,6 +27,10 @@ public:
   std::vector<double> getLatentSpace();
   std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>
   getPotentialForcesAndVirials();
+  std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>
+  getPotentialForcesAndVirialsWithDFTD3(const std::string &functional,
+                                        double potential_cutoff,
+                                        double coordination_number_cutoff);
   std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>>
   getPotentialForcesVirialsAndCharges();
   std::vector<std::string> _getAtomSymbols(std::string model_filename);

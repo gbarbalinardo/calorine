@@ -453,6 +453,26 @@ NEPY::getPotentialForcesAndVirials() {
   return std::make_tuple(potential, force, virial);
 }
 
+std::tuple<std::vector<double>, std::vector<double>, std::vector<double>>
+NEPY::getPotentialForcesAndVirialsWithDFTD3(const std::string &functional,
+                                            double potential_cutoff,
+                                            double coordination_number_cutoff) {
+  /**
+   @brief Calculate potential, forces, and virials with the DFT-D3 dispersion correction.
+   @details Calculates potential energy, forces, and virials for a given structure and NEP
+   model, and adds the DFT-D3 dispersion correction with Becke-Johnson damping.
+   @param functional Exchange-correlation functional the correction is parameterized for.
+   @param potential_cutoff Cutoff for the dispersion potential in Angstrom.
+   @param coordination_number_cutoff Cutoff for the coordination numbers in Angstrom.
+  */
+  std::vector<double> potential(atom.N);
+  std::vector<double> force(atom.N * 3);
+  std::vector<double> virial(atom.N * 9);
+  nep.compute_with_dftd3(functional, potential_cutoff, coordination_number_cutoff, atom.type,
+                         atom.cell, atom.position, potential, force, virial);
+  return std::make_tuple(potential, force, virial);
+}
+
 std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>>
 NEPY::getPotentialForcesVirialsAndCharges() {
   /**
@@ -599,6 +619,11 @@ PYBIND11_MODULE(_nepy, m) {
       .def("get_potential_forces_and_virials",
            &NEPY::getPotentialForcesAndVirials,
            "Get potential, forces, and virials")
+      .def("get_potential_forces_and_virials_with_dftd3",
+           &NEPY::getPotentialForcesAndVirialsWithDFTD3,
+           "Get potential, forces, and virials with the DFT-D3 dispersion correction",
+           py::arg("functional"), py::arg("potential_cutoff"),
+           py::arg("coordination_number_cutoff"))
       .def("get_potential_forces_virials_and_charges",
            &NEPY::getPotentialForcesVirialsAndCharges,
            "Get potential, forces, virials, and charges");

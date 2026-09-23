@@ -1,6 +1,7 @@
 import contextlib
 import os
 from tempfile import TemporaryFile
+from typing import Any
 
 import numpy as np
 from ase import Atoms
@@ -12,6 +13,7 @@ from calorine.nep.model import _get_nep_contents
 from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
+from ._dftd3 import DFTD3_KEYS, parse_dftd3
 
 
 class CPUNEP(Calculator):
@@ -28,6 +30,21 @@ class CPUNEP(Calculator):
         Label for this calclator
     debug : bool, optional
         Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+    dftd3 : dict, optional
+        Settings for the DFT-D3 dispersion correction with Becke-Johnson damping, added to the
+        energy, forces and virials of a potential model.
+        The keys are ``functional``, ``potential_cutoff`` and ``coordination_number_cutoff``,
+        the cutoffs in Å, for example ``dict(functional='pbe', potential_cutoff=12,
+        coordination_number_cutoff=6)``.
+        The coordination number cutoff must not exceed the potential cutoff.
+        The energy is truncated at the potential cutoff without a switching function, as in
+        GPUMD.
+        Energy and forces change by a step as a pair crosses it, about 1e-4 eV per pair at
+        12 Å, and a molecular dynamics run does not conserve the energy exactly.
+        Place the potential cutoff between neighbor shells.
+        A cutoff on a shell includes or excludes the whole shell depending on rounding, which
+        makes the energy of a crystal depend on the supercell it is computed in.
+        Defaults to None.
 
     Raises
     ------
@@ -62,8 +79,13 @@ class CPUNEP(Calculator):
         atoms: Atoms | None = None,
         label: str | None = None,
         debug: bool = False,
+        dftd3: dict[str, Any] | None = None,
     ):
         self.debug = debug
+        self._dftd3 = parse_dftd3(dftd3)
+        if self._dftd3 is not None and self._dftd3[2] > self._dftd3[1]:
+            raise ValueError(f'The coordination number cutoff ({self._dftd3[2]} Å) must not '
+                             f'exceed the potential cutoff ({self._dftd3[1]} Å).')
 
         if not os.path.exists(model_filename):
             raise FileNotFoundError(f'{model_filename} does not exist.')
@@ -77,6 +99,10 @@ class CPUNEP(Calculator):
 
         # Set implemented properties -- not use class-level property
         # to avoid leaking state between calculator instances.
+        if self._dftd3 is not None and self.model_type != 'potential':
+            raise ValueError('The DFT-D3 dispersion correction is available for a potential '
+                             f'model, and this model is of type {self.model_type}.')
+
         self.implemented_properties = list(self.base_implemented_properties)
         if 'charge' in self.model_type:
             # Only available for charge models
@@ -103,13 +129,40 @@ class CPUNEP(Calculator):
             return s
 
         parameters = '\n'.join(
-            [f'{key}: {value}' for key, value in self.parameters.items()]
+            [f'{key}: {value}' for key, value in self.todict().items()]
         )
         parameters = indent(parameters, 4)
         using_debug = '\nIn debug mode' if self.debug else ''
 
         s = f'{self.__class__.__name__}\n{parameters}{using_debug}'
         return s
+
+    def todict(self, skip_default: bool = True) -> dict[str, Any]:
+        """Return the parameters of the calculator, including the DFT-D3 settings in use."""
+        parameters = Calculator.todict(self, skip_default=skip_default)
+        parameters.pop('dftd3', None)
+        if self._dftd3 is not None:
+            parameters['dftd3'] = self.dftd3
+        return parameters
+
+    def set(self, **kwargs):
+        """Set parameters as defined by the ASE calculator interface.
+
+        Raises ``ValueError`` for ``dftd3`` settings other than those in use, since they are
+        fixed when the calculator is created.
+        """
+        if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
+            raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
+        return Calculator.set(self, **kwargs)
+
+    @property
+    def dftd3(self) -> dict[str, Any] | None:
+        """Settings for the DFT-D3 dispersion correction, fixed when the calculator is created.
+        None if no correction is applied.
+        """
+        if self._dftd3 is None:
+            return None
+        return dict(zip(DFTD3_KEYS, self._dftd3))
 
     def _setup_nepy(self):
         """
@@ -301,6 +354,9 @@ class CPUNEP(Calculator):
             if 'charge' in self.model_type:
                 energies, forces, virials, charges, becs = \
                     self.nepy.get_potential_forces_virials_and_charges()
+            elif self._dftd3 is not None:
+                energies, forces, virials = \
+                    self.nepy.get_potential_forces_and_virials_with_dftd3(*self._dftd3)
             else:
                 energies, forces, virials = self.nepy.get_potential_forces_and_virials()
 
