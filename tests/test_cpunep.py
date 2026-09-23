@@ -1458,3 +1458,283 @@ def test_nepy_constructor_rejects_inconsistent_sizes(
     """The constructor must reject arguments that disagree on the atom count."""
     with pytest.raises(error):
         _nepy.NEPY(NEP4File, natoms, cell, symbols, positions, masses)
+
+
+@pytest.fixture
+def PbTe_bulk():
+    """Rocksalt PbTe with one atom displaced, dense enough for dispersion to matter."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=4)
+    structure[0].position += np.array([0.03, 0.02, 0])
+    return structure
+
+
+@pytest.fixture
+def dftd3():
+    """DFT-D3 settings for the PbTe test model.
+
+    The energy is discontinuous at the potential cutoff, which is therefore placed between
+    the neighbor shells at 7.48 and 8.00 Å.
+    """
+    return dict(functional='pbe', potential_cutoff=7.75, coordination_number_cutoff=6)
+
+
+def test_init_with_dftd3(dftd3):
+    """The settings are reported back, and the reported dict is a copy."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    assert calc.dftd3 == dftd3
+    calc.dftd3['functional'] = 'scan'
+    assert calc.dftd3 == dftd3
+
+
+def test_init_without_dftd3():
+    """The settings are None when no correction is requested."""
+    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').dftd3 is None
+
+
+def test_dftd3_cannot_be_assigned(dftd3):
+    """The settings are fixed when the calculator is created."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    with pytest.raises(AttributeError):
+        calc.dftd3 = dftd3
+
+
+@pytest.mark.parametrize(
+    'settings, expected_message',
+    [
+        ('pbe', 'dftd3 must be a dict, not str.'),
+        (dict(functional='pbe'), "missing: ['potential_cutoff', 'coordination_number_cutoff']"),
+        (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=6, cutoff=3),
+         "unknown: ['cutoff']"),
+        (dict(functional=10, potential_cutoff=10, coordination_number_cutoff=6),
+         'The functional must be a name without whitespace, not 10.'),
+        (dict(functional='pbe 10', potential_cutoff=10, coordination_number_cutoff=6),
+         "The functional must be a name without whitespace, not 'pbe 10'."),
+        (dict(functional='pbe', potential_cutoff=0, coordination_number_cutoff=6),
+         'potential_cutoff must be positive, not 0.'),
+        (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=-6),
+         'coordination_number_cutoff must be positive, not -6.'),
+        (dict(functional='pbe', potential_cutoff='10', coordination_number_cutoff=6),
+         "potential_cutoff must be a number, not '10'."),
+        (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=True),
+         'coordination_number_cutoff must be a number, not True.'),
+        (dict(functional='pbe', potential_cutoff=float('nan'), coordination_number_cutoff=6),
+         'potential_cutoff must be finite, not nan.'),
+        (dict(functional='pbe', potential_cutoff=float('inf'), coordination_number_cutoff=6),
+         'potential_cutoff must be finite, not inf.'),
+        (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=float('nan')),
+         'coordination_number_cutoff must be finite, not nan.'),
+        (dict(functional='pbe', potential_cutoff=6, coordination_number_cutoff=8),
+         'The coordination number cutoff (8 Å) must not exceed the potential cutoff (6 Å).'),
+    ],
+)
+def test_init_with_invalid_dftd3(settings, expected_message):
+    """Invalid settings are rejected when the calculator is created."""
+    with pytest.raises(ValueError) as e:
+        CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=settings)
+    assert expected_message in str(e.value)
+
+
+@pytest.mark.parametrize(
+    'model_filename',
+    [
+        'tests/nep_models/qnep_BTO.txt',
+        'tests/nep_models/nep4_dipole_water.txt',
+        'tests/nep_models/nep4_polarizability_water.txt',
+    ],
+)
+def test_init_with_dftd3_for_unsupported_model(model_filename, dftd3):
+    """The correction applies to the energy, so it is available for a potential model."""
+    with pytest.raises(ValueError) as e:
+        CPUNEP(model_filename, dftd3=dftd3)
+    assert 'dispersion correction is available for a potential model' in str(e.value)
+
+
+@pytest.mark.parametrize(
+    'potential_cutoff, coordination_number_cutoff, expected_energy',
+    [
+        (5.3, 4.2, -7.9064803716),
+        (7.75, 1.8, -9.5819208060),
+    ],
+)
+def test_get_potential_energy_with_dftd3(
+    PbTe_bulk, potential_cutoff, coordination_number_cutoff, expected_energy
+):
+    """The dispersion correction lowers the energy and depends on both cutoffs.
+
+    A coordination number cutoff of 1.8 Å excludes the nearest neighbors at 1.97 Å.
+    Both reference values agree with GPUMD to 5e-6 eV.
+    """
+    dftd3 = dict(functional='pbe',
+                 potential_cutoff=potential_cutoff,
+                 coordination_number_cutoff=coordination_number_cutoff)
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    energy = PbTe_bulk.get_potential_energy()
+    assert abs(energy - expected_energy) < 1e-6
+
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    assert energy < PbTe_bulk.get_potential_energy()
+
+
+def test_dftd3_forces_match_finite_differences(PbTe_bulk, dftd3):
+    """The forces with the correction are the negative gradient of the energy."""
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    forces = PbTe_bulk.get_forces()
+
+    displacement = 1e-4
+    finite_differences = np.zeros_like(forces)
+    for atom in range(len(PbTe_bulk)):
+        for direction in range(3):
+            for sign in (1, -1):
+                moved = PbTe_bulk.copy()
+                moved.positions[atom, direction] += sign * displacement
+                moved.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+                finite_differences[atom, direction] -= \
+                    sign * moved.get_potential_energy() / (2 * displacement)
+    assert np.allclose(forces, finite_differences, atol=1e-6)
+
+
+def test_dftd3_stress_matches_finite_differences(PbTe_bulk, dftd3):
+    """The stress with the correction is the strain derivative of the energy."""
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    stress = np.diag(PbTe_bulk.get_stress(voigt=False))
+
+    strain = 1e-5
+    volume = PbTe_bulk.get_volume()
+    finite_differences = np.zeros(3)
+    for direction in range(3):
+        energies = []
+        for sign in (1, -1):
+            deformation = np.eye(3)
+            deformation[direction, direction] += sign * strain
+            moved = PbTe_bulk.copy()
+            moved.set_cell(PbTe_bulk.cell @ deformation, scale_atoms=True)
+            moved.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+            energies.append(moved.get_potential_energy())
+        finite_differences[direction] = \
+            (energies[0] - energies[1]) / (2 * strain * volume)
+    assert np.allclose(stress, finite_differences, atol=1e-6)
+
+
+def test_dftd3_is_recorded_among_the_parameters(dftd3):
+    """An energy written from the calculator carries a record of the correction."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    assert calc.todict()['dftd3'] == dftd3
+    assert 'dftd3' in str(calc)
+    assert 'dftd3' not in CPUNEP('tests/nep_models/nep4_PbTe.txt').todict()
+
+
+def test_dftd3_record_is_taken_from_the_settings_in_use(dftd3):
+    """The record names the settings in use after the parameter dict is edited directly."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    calc.parameters['dftd3'] = dict(functional='scan', potential_cutoff=5,
+                                    coordination_number_cutoff=3)
+    assert calc.todict()['dftd3'] == dftd3
+    assert 'scan' not in str(calc)
+    assert CPUNEP(**calc.todict()).dftd3 == dftd3
+
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    calc.parameters['dftd3'] = dftd3
+    assert 'dftd3' not in calc.todict()
+
+
+def test_dftd3_set_to_the_settings_in_use(dftd3):
+    """Setting the settings already in use changes nothing and is accepted."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    assert calc.set(dftd3=dict(dftd3, potential_cutoff=float(dftd3['potential_cutoff']))) == {}
+    assert calc.dftd3 == dftd3
+    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').set(dftd3=None) == {}
+
+
+def test_dftd3_functional_is_reported_in_lower_case(dftd3):
+    """The extension reads the functional in lower case, and the settings report it so."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dict(dftd3, functional='PBE'))
+    assert calc.dftd3 == dftd3
+    assert calc.set(dftd3=dftd3) == {}
+
+
+def test_dftd3_cannot_be_set(dftd3):
+    """The settings cannot be changed through the parameter interface of ASE."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    with pytest.raises(ValueError) as e:
+        calc.set(dftd3=dict(functional='scan', potential_cutoff=5,
+                            coordination_number_cutoff=3))
+    assert 'fixed when the calculator is created' in str(e.value)
+    assert calc.dftd3 == dftd3
+
+
+def test_dftd3_with_a_cutoff_below_every_interatomic_distance(PbTe_bulk):
+    """A cutoff below every interatomic distance leaves the energy of the model unchanged."""
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                            dftd3=dict(functional='pbe',
+                                       potential_cutoff=1e-6,
+                                       coordination_number_cutoff=1e-6))
+    energy = PbTe_bulk.get_potential_energy()
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    assert energy == PbTe_bulk.get_potential_energy()
+
+
+def test_dftd3_with_the_smallest_positive_cutoff():
+    """The smallest positive cutoff leaves the energy of the model unchanged.
+
+    Twice the cutoff divided by the cell thickness underflows to zero.
+    """
+    structure = bulk('PbTe', 'rocksalt', a=6.4).repeat(2)
+    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                            dftd3=dict(functional='pbe',
+                                       potential_cutoff=5e-324,
+                                       coordination_number_cutoff=5e-324))
+    energy = structure.get_potential_energy()
+    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    assert energy == structure.get_potential_energy()
+
+
+def test_get_potential_energy_in_a_large_vacuum_cell():
+    """A cell far larger than the cutoff gives the energy of the same cluster in a smaller one.
+
+    A 2500 Å cell holds 3e8 bins of half the cutoff of 8 Å.
+    """
+    energies = []
+    for length in (100, 2500):
+        structure = bulk('PbTe', crystalstructure='rocksalt', a=6.4, cubic=True)
+        structure.set_cell([length] * 3)
+        structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+        energies.append(structure.get_potential_energy())
+    assert np.isclose(energies[0], energies[1], rtol=0, atol=1e-10)
+
+
+def test_dftd3_with_unsupported_functional(PbTe_bulk):
+    """An unsupported functional is reported instead of terminating the interpreter."""
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                            dftd3=dict(functional='nosuchfunctional',
+                                       potential_cutoff=10,
+                                       coordination_number_cutoff=6))
+    with pytest.raises(ValueError) as e:
+        PbTe_bulk.get_potential_energy()
+    assert 'nosuchfunctional functional is not supported' in str(e.value)
+
+
+def test_dftd3_with_too_many_neighbors(PbTe_bulk):
+    """A cutoff that needs more neighbors than the neighbor list holds is reported.
+
+    The buffers hold a fixed number of neighbors per atom, so a larger count would run
+    past them.
+    """
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                            dftd3=dict(functional='pbe',
+                                       potential_cutoff=13,
+                                       coordination_number_cutoff=6))
+    with pytest.raises(RuntimeError) as e:
+        PbTe_bulk.get_potential_energy()
+    assert 'exceeds the 1000 neighbors per atom' in str(e.value)
+
+
+def test_dftd3_with_too_many_neighbors_in_a_large_cell():
+    """The neighbor count is checked as well for a cell large enough to be divided into bins."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=4, cubic=True).repeat(11)
+    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                            dftd3=dict(functional='pbe',
+                                       potential_cutoff=13,
+                                       coordination_number_cutoff=6))
+    with pytest.raises(RuntimeError) as e:
+        structure.get_potential_energy()
+    assert 'An atom has 1188 neighbors' in str(e.value)
