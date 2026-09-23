@@ -1,5 +1,3 @@
-@import url("css/theme.css");
-
 html[data-theme="light"] {
     --pst-color-primary: #5d7980;     /* dark grey */
     --pst-color-secondary: #e86B35;   /* dark version of calorine orange */
@@ -21,7 +19,7 @@ html[data-theme="dark"] {
 
 /* Add FA external link icon after all external links */
 a.reference.external::after {
-  font-family: "Font Awesome 6 Free";
+  font-family: var(--fa-family-classic, "Font Awesome 7 Free");
   font-weight: 900;
   content: "\f35d";
   margin-left: 0.3em;
