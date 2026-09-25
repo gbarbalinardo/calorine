@@ -136,7 +136,7 @@ def test_read_thermo_pass(thermo_test_input):
 
 def test_read_thermo_fail():
     """Checks that ValueError is raised if the number of columns is incorrect"""
-    for n in range(1, 20):
+    for n in range(1, 21):
         s = ' '.join(map(str, range(n))) + '\n'
         tmpfile = tempfile.NamedTemporaryFile()
         with open(tmpfile.name, 'w') as f:
@@ -477,6 +477,74 @@ def test_read_thermo_header_missing_dt_output(tmpdir):
     with pytest.raises(ValueError) as e:
         read_thermo(str(p))
     assert 'dt_output' in str(e)
+
+
+@pytest.mark.parametrize('second_columns', [
+    'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz extra',
+    'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy extra',
+])
+def test_read_thermo_blocks_with_different_columns(tmpdir, second_columns):
+    """Blocks that disagree on the columns are rejected naming the file, the
+    block and both column lists, whether or not their widths differ."""
+    first = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        for columns in (first, second_columns):
+            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {columns}\n')
+            f.write(' '.join(['1.0'] * len(columns.split())) + '\n')
+    with pytest.raises(ValueError) as e:
+        read_thermo(str(p))
+    message = str(e.value)
+    assert str(p) in message
+    assert 'block 2' in message
+    assert first in message
+    assert second_columns in message
+
+
+def test_read_thermo_second_block_missing_columns(tmpdir):
+    """A block without a columns line is rejected as the first block is."""
+    columns = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {columns}\n')
+        f.write(' '.join(['1.0'] * 18) + '\n')
+        f.write('# num_atoms 4\n# dt_output 1 fs\n')
+        f.write(' '.join(['1.0'] * 18) + '\n')
+    with pytest.raises(ValueError) as e:
+        read_thermo(str(p))
+    assert 'missing the required `columns` line' in str(e.value)
+
+
+def test_read_thermo_classical_run_followed_by_a_path_integral_run(tmpdir):
+    """GPUMD names the first two columns differently for a path-integral run,
+    and read_thermo gives both spellings the same names, so the blocks agree."""
+    rest = 'PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        for first in ('T KE', 'T_target KE_quantum'):
+            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {first} {rest}\n')
+            f.write(' '.join(['8.0'] * 18) + '\n')
+    thermo = read_thermo(str(p), normalize=True)
+    assert len(thermo) == 2
+    assert np.allclose(thermo.time, [1e-3, 2e-3])
+    assert np.allclose(thermo.kinetic_energy, [2.0, 2.0])
+
+
+def test_read_thermo_keeps_a_column_name_with_a_numeric_suffix(tmpdir):
+    """thermo.out has no per-group columns, so a name such as PE_1 is carried
+    through as written."""
+    p = tmpdir.join('thermo.out')
+    header = (
+        '# num_atoms 4\n'
+        '# dt_output 1.0000000000e+00 fs\n'
+        '# columns T KE PE sxx syy szz syz sxz sxy'
+        ' ax ay az bx by bz cx cy cz PE_1\n'
+    )
+    with open(p, 'w') as f:
+        f.write(header)
+        f.write(' '.join(str(v) for v in range(19)) + '\n')
+    thermo = read_thermo(str(p))
+    assert thermo.PE_1.iloc[0] == 18
 
 
 def test_read_thermo_header_only_no_rows(tmpdir):
