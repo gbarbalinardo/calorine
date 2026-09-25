@@ -684,21 +684,30 @@ def test_read_shc_wrong_column_count(tmpdir):
 
 
 # --- several run blocks ---
-@pytest.mark.parametrize('name,keyword,columns,width', [
-    ('msd.out', 'compute_msd', 'time_ps msdx msdy msdz sdcx sdcy sdcz', 7),
-    ('sdc.out', 'compute_sdc', 'time_ps vacx vacy vacz sdcx sdcy sdcz', 7),
+@pytest.mark.parametrize('name,keyword,first,second', [
+    ('msd.out', 'compute_msd', 'time_ps msdx msdy msdz sdcx sdcy sdcz',
+     'time_ps msdx msdy msdz sdcx sdcy sdcz'),
+    ('sdc.out', 'compute_sdc', 'time_ps vacx vacy vacz sdcx sdcy sdcz',
+     'time_ps vacx vacy vacz sdcx sdcy sdcz'),
+    ('msd.out', 'compute_msd', 'time_ps msdx msdy msdz sdcx sdcy sdcz',
+     'time_ps msdx_0 msdy_0 msdz_0 sdcx_0 sdcy_0 sdcz_0'
+     ' msdx_1 msdy_1 msdz_1 sdcx_1 sdcy_1 sdcz_1'),
+    ('sdc.out', 'compute_sdc', 'time_ps vacx vacy vacz sdcx sdcy sdcz',
+     'time_ps vacx vacy vacz sdcx sdcy'),
 ])
-def test_correlation_readers_reject_several_run_blocks(tmpdir, name, keyword, columns, width):
-    """One correlation function per `run` cannot be combined into one frame."""
+def test_correlation_readers_reject_several_run_blocks(tmpdir, name, keyword, first, second):
+    """One correlation function per `run` cannot be combined into one frame,
+    and blocks that also differ in their columns are rejected for the same
+    reason."""
     p = tmpdir.join(name)
-    block = (f'# format_version 1\n# dt_output 1.0e+00 ps\n# columns {columns}\n'
-             + ' '.join(str(v) for v in range(width)) + '\n')
     with open(p, 'w') as f:
-        f.write(block + block)
+        for columns in (first, second):
+            f.write(f'# format_version 1\n# dt_output 1.0e+00 ps\n# columns {columns}\n'
+                    + ' '.join(str(v) for v in range(len(columns.split()))) + '\n')
     reader = dict(msd=read_msd, sdc=read_sdc)[name.split('.')[0]]
     with pytest.raises(ValueError) as e:
         reader(str(p))
-    assert 'header blocks' in str(e.value)
+    assert '2 header blocks' in str(e.value)
     assert keyword in str(e.value)
 
 

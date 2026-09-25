@@ -106,7 +106,8 @@ def read_msd(filename: str) -> DataFrame:
             return ['time'] + fields
         return ['time'] + [f'{field}_{g}' for g in range(ngroups) for field in fields]
 
-    header = _read_gpumd_header(filename, _MSD_HEADER_BASE_COLUMN_TAGS)
+    header = _read_gpumd_header(filename, _MSD_HEADER_BASE_COLUMN_TAGS,
+                                group_suffixes=True)
     _require_single_block(header.blocks, filename, 'compute_msd')
     return _read_gpumd_table(filename, header, legacy_tags)
 
@@ -391,6 +392,7 @@ def read_thermo(filename: str, normalize: bool | None = None,
     The blocks are laid end to end, each contributing its own ``dt_output``
     and ``num_atoms``, so ``time`` runs across the whole file and each block
     is normalized by its own atom count.
+    The blocks have to name the same columns.
 
     Parameters
     ----------

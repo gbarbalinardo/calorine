@@ -32,6 +32,7 @@ class _HeaderBlock:
 
     lines: dict
     n_rows: int = 0
+    tags: list[str] | None = None
     num_atoms: int | None = None
     dt_output_fs: float | None = None
 
@@ -128,10 +129,12 @@ def _require_header_key(lines: dict, key: str, filename: str):
     return lines[key]
 
 
-def _translate_header_columns(tokens: list[str], tag_map: dict) -> list[str]:
-    """Translates each column token via ``tag_map``, splitting off a
-    trailing ``_<group index>`` before the lookup and reattaching it after,
-    and carrying an absent token through unchanged.
+def _translate_header_columns(tokens: list[str], tag_map: dict,
+                              group_suffixes: bool = False) -> list[str]:
+    """Translates each column token via ``tag_map``, carrying an absent token
+    through unchanged. With ``group_suffixes``, for output that GPUMD writes
+    per group, a trailing ``_<group index>`` is split off before the lookup
+    and reattached after it.
     """
     tags = []
     for token in tokens:
@@ -139,36 +142,44 @@ def _translate_header_columns(tokens: list[str], tag_map: dict) -> list[str]:
             tags.append(tag_map[token])
             continue
         base, separator, index = token.rpartition('_')
-        if separator and index.isdigit() and base in tag_map:
+        if group_suffixes and separator and index.isdigit() and base in tag_map:
             tags.append(f'{tag_map[base]}_{index}')
             continue
         tags.append(token)
     return tags
 
 
-def _read_gpumd_header(filename: str, tag_map: dict,
-                       required: Iterable[str] = ()) -> _GpumdHeader:
-    """Returns the header blocks of ``filename`` with the column names of the
-    first one translated. ``required`` names the lines every block has to
-    carry.
+def _read_gpumd_header(filename: str, tag_map: dict, required: Iterable[str] = (),
+                       group_suffixes: bool = False) -> _GpumdHeader:
+    """Returns the header blocks of ``filename`` with the column names of
+    each translated. ``required`` names the lines every block has to carry
+    besides ``columns``, and ``group_suffixes`` is passed on to
+    :func:`_translate_header_columns`.
     """
     blocks, n_rows = _read_gpumd_header_blocks(filename)
     if not blocks:
         return _GpumdHeader(n_rows=n_rows)
     for block in blocks:
-        for key in required:
+        for key in (*required, 'columns'):
             _require_header_key(block.lines, key, filename)
-    tags = _translate_header_columns(
-        _require_header_key(blocks[0].lines, 'columns', filename), tag_map)
-    return _GpumdHeader(tags=tags, blocks=blocks, n_rows=n_rows)
+        block.tags = _translate_header_columns(block.lines['columns'], tag_map, group_suffixes)
+    return _GpumdHeader(tags=blocks[0].tags, blocks=blocks, n_rows=n_rows)
 
 
 def _read_gpumd_table(filename: str, header: _GpumdHeader,
                       legacy_tags=None) -> DataFrame:
     """Reads the data rows of a GPUMD output file into a data frame whose
     columns come from the header, or from ``legacy_tags(ncols)`` for
-    header-less output.
+    header-less output. The blocks of the header have to name the same
+    columns.
     """
+    for number, block in enumerate(header.blocks[1:], start=2):
+        if block.tags != header.tags:
+            raise ValueError(
+                f'The header blocks of `{filename}` name different columns.'
+                f' Block 1 names {" ".join(header.blocks[0].lines["columns"])},'
+                f' and block {number} names {" ".join(block.lines["columns"])}.'
+            )
     if header.n_rows == 0:
         # `np.loadtxt` warns on a file that holds no data rows, which is what
         # a `run` interrupted before its first dump leaves behind.
