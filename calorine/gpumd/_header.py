@@ -163,21 +163,26 @@ def _read_gpumd_header(filename: str, tag_map: dict, required: Iterable[str] = (
         for key in (*required, 'columns'):
             _require_header_key(block.lines, key, filename)
         block.tags = _translate_header_columns(block.lines['columns'], tag_map, group_suffixes)
-    return _GpumdHeader(tags=blocks[0].tags, blocks=blocks, n_rows=n_rows)
+    # a run stopped before its first output leaves a block without rows behind
+    tags = next((block.tags for block in blocks if block.n_rows), blocks[0].tags)
+    return _GpumdHeader(tags=tags, blocks=blocks, n_rows=n_rows)
 
 
 def _read_gpumd_table(filename: str, header: _GpumdHeader,
                       legacy_tags=None) -> DataFrame:
     """Reads the data rows of a GPUMD output file into a data frame whose
     columns come from the header, or from ``legacy_tags(ncols)`` for
-    header-less output. The blocks of the header have to name the same
-    columns.
+    header-less output. The blocks of the header that are followed by rows
+    have to name the same columns.
     """
-    for number, block in enumerate(header.blocks[1:], start=2):
+    numbered_blocks = [(number, block) for number, block in enumerate(header.blocks, start=1)
+                       if block.n_rows]
+    for number, block in numbered_blocks[1:]:
         if block.tags != header.tags:
+            first_number, first_block = numbered_blocks[0]
             raise ValueError(
                 f'The header blocks of `{filename}` name different columns.'
-                f' Block 1 names {" ".join(header.blocks[0].lines["columns"])},'
+                f' Block {first_number} names {" ".join(first_block.lines["columns"])},'
                 f' and block {number} names {" ".join(block.lines["columns"])}.'
             )
     if header.n_rows == 0:

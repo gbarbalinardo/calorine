@@ -136,8 +136,8 @@ Point `CALORINE_GPUMD_COMMAND` and `CALORINE_NEP_COMMAND` at a GPUMD build to ru
 Those tests need a GPU as well.
 `pytest -m 'not gpumd'` deselects them, which is what the python version matrix in
 `.gitlab-ci.yml` runs.
-With neither binary available the suite reports 60 failed and 961 passed, while
-`pytest -m 'not gpumd'` deselects 61 and reports 960 passed (21 September 2026).
+With neither binary available the suite reports 60 failed and 1020 passed, while
+`pytest -m 'not gpumd'` deselects 61 and reports 1019 passed (3 October 2026).
 A new test that drives either executable has to carry the marker, since nothing checks for a
 missing one.
 
@@ -521,6 +521,10 @@ Column names come from the `columns` line through a per-reader map of the GPUMD 
 unrecognized name is carried through unchanged, so a column GPUMD adds later still arrives.
 The column-count layouts (9, 12, 15 or 18 for `thermo.out`) are only a fallback, for a file
 written without a header.
+A block without rows, left by a run stopped before its first output, takes no part in the
+comparison of the `columns` lines in `_read_gpumd_table`, and the header takes its column names
+from the first block followed by rows.
+It still counts as a block for `_require_single_block`.
 
 `read_xyz` wraps the ASE reader because ASE mishandles the velocities, which have to be converted
 from GPUMD units (Å/fs) to ASE units.
@@ -627,10 +631,19 @@ uses instead of assuming one of the existing helpers applies.
 
 ### Reading loss files
 
-`calorine.nep.read_loss` indexes rows by position, as `range(100, len(data) * 100 + 1, 100)`, and
-never reads the step column of the file, so a restart that resets that counter does not affect it.
-Combining two runs across a restart needs only the two calls, a shift of the second index by the
-last index of the first, and a concatenation.
+`calorine.nep.read_loss` takes the column names from the `# columns` header line of `loss.out`
+through `_read_gpumd_header`, translating the GPUMD names via `_LOSS_HEADER_COLUMN_TAGS` onto
+`total_loss`, `L1`, `L2` and `RMSE_<X>_train`/`RMSE_<X>_test`.
+Dipole and polarizability both map to `RMSE_P`, since a file without header cannot tell them
+apart.
+A file without header is read by its column count, 6, 10 or 14.
+The index is the generation column, and a run appended by a restart, which counts from zero again,
+is offset by the last generation of the run before it.
+Each run writes its own header, which marks where it starts.
+Without a header, a restart is recognized by a generation that does not exceed the one before it.
+Runs whose column names differ raise through `_read_gpumd_table`.
+A dipole run followed by a polarizability run is combined, both being `RMSE_P`.
+`format_version` is not checked.
 Check what an existing function actually does before writing a helper around a data quirk, since it
 may already be immune for a reason its docstring does not state.
 

@@ -10,21 +10,79 @@ from ase.io import read, write
 from ase.stress import voigt_6_to_full_3x3_stress
 from pandas import DataFrame
 
+from calorine.gpumd._header import _read_gpumd_header, _read_gpumd_table
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, BEC_FULL9_ORDER, \
     nep_reduced6_to_ase_voigt6
 
 
+# GPUMD names of the loss.out columns. A dipole and a polarizability model share
+# the RMSE_P names, since the column count of a file without header cannot tell
+# the two apart.
+_LOSS_HEADER_COLUMN_TAGS = {
+    'total': 'total_loss',
+    'rmse_energy_train': 'RMSE_E_train',
+    'rmse_force_train': 'RMSE_F_train',
+    'rmse_virial_train': 'RMSE_V_train',
+    'rmse_charge_train': 'RMSE_Q_train',
+    'rmse_bec_train': 'RMSE_Z_train',
+    'rmse_dipole_train': 'RMSE_P_train',
+    'rmse_polarizability_train': 'RMSE_P_train',
+    'rmse_ediff_train': 'RMSE_Ediff_train',
+    'rmse_energy_test': 'RMSE_E_test',
+    'rmse_force_test': 'RMSE_F_test',
+    'rmse_virial_test': 'RMSE_V_test',
+    'rmse_charge_test': 'RMSE_Q_test',
+    'rmse_bec_test': 'RMSE_Z_test',
+    'rmse_dipole_test': 'RMSE_P_test',
+    'rmse_polarizability_test': 'RMSE_P_test',
+    'rmse_ediff_test': 'RMSE_Ediff_test',
+}
+
+
+def _loss_tags_from_column_count(ncols: int) -> list[str]:
+    """Returns the column names of a loss.out file written without header."""
+    if ncols == 6:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_P_train'
+        tags += ' RMSE_P_test'
+    elif ncols == 10:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
+        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+    elif ncols == 14:
+        tags = 'total_loss L1 L2'
+        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train RMSE_Q_train RMSE_Z_train'
+        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test RMSE_Q_test RMSE_Z_test'
+    else:
+        raise ValueError(
+            f'Input file contains {ncols} data columns. Expected 6, 10 or 14 columns.'
+        )
+    return ['generation'] + tags.split()
+
+
 def read_loss(filename: str) -> DataFrame:
-    """Parses a file in `loss.out` format from GPUMD and returns the
-    content as a data frame. More information concerning file format,
-    content and units can be found `here
+    """Parses a file in `loss.out` format from GPUMD and returns the content as a data frame.
+    More information concerning file format, content and units can be found `here
     <https://gpumd.org/nep/output_files/loss_out.html>`__.
 
-    The data frame is indexed by the generation number, which is read from the
-    first column of the file. The spacing between rows is therefore the value of
-    the ``output_interval`` keyword in `nep.in`. A restart makes `nep` count from
-    zero again while appending to the same file; the index accumulates the runs
-    so that it keeps increasing.
+    The column names come from the ``# columns`` line of the header that GPUMD writes before
+    the rows of each run.
+    They are translated to ``total_loss``, ``L1``, ``L2``, and ``RMSE_<X>_train`` and
+    ``RMSE_<X>_test``.
+    Here ``<X>`` is ``E``, ``F``, ``V``, ``Q``, ``Z`` or ``Ediff`` for the energy, force,
+    virial, charge, Born effective charge and energy difference, and ``P`` for the dipole as
+    well as the polarizability.
+    A column name without translation is kept as written.
+    A file without header is read by its number of columns, which is 6 for a dipole or
+    polarizability model, 10 for a potential and 14 for a potential with charges.
+
+    The data frame is indexed by the generation number, which is read from the first column of
+    the file.
+    The spacing between rows is therefore the value of the ``output_interval`` keyword in
+    `nep.in`.
+    A restart makes `nep` count from zero again while appending its rows to the same file.
+    The index accumulates the runs so that it keeps increasing.
+    Runs with different columns raise a ``ValueError``.
 
     Parameters
     ----------
@@ -32,34 +90,22 @@ def read_loss(filename: str) -> DataFrame:
         input file name
 
     """
-    data = np.loadtxt(filename)
-    if isinstance(data[0], np.float64):
-        # If only a single row in loss.out, append a dimension
-        data = data.reshape(1, -1)
-    if len(data[0]) == 6:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_P_train'
-        tags += ' RMSE_P_test'
-    elif len(data[0]) == 10:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
-        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
-    elif len(data[0]) == 14:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train RMSE_Q_train RMSE_Z_train'
-        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test RMSE_Q_test RMSE_Z_test'
-    else:
-        raise ValueError(
-            f'Input file contains {len(data[0])} data columns. Expected 6, 10 or 14 columns.'
-        )
-    generations = data[:, 0].astype(int)
+    header = _read_gpumd_header(filename, _LOSS_HEADER_COLUMN_TAGS)
+    df = _read_gpumd_table(filename, header, _loss_tags_from_column_count)
+    generations = df.pop('generation').to_numpy().astype(int)
     # a restart counts from zero again while appending to the same file, so offset
     # each run by the generation the preceding one reached
     restarts = np.zeros(len(generations), dtype=bool)
-    restarts[1:] = generations[1:] <= generations[:-1]
+    if header.blocks:
+        # every run writes its own header, and a run without rows starts at the row
+        # of the run after it
+        starts = np.cumsum([block.n_rows for block in header.blocks], dtype=int)[:-1]
+        restarts[starts[starts < len(df)]] = True
+    else:
+        restarts[1:] = generations[1:] <= generations[:-1]
     offsets = np.where(restarts, np.concatenate(([0], generations[:-1])), 0)
     generations += np.cumsum(offsets)
-    df = DataFrame(data=data[:, 1:], columns=tags.split(), index=generations)
+    df.index = generations
     return df
 
 
