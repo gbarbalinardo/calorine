@@ -15,18 +15,25 @@ from ase.units import GPa
 from calorine.nep.model import _get_nep_contents
 from ..env import calorine_getenv
 from ..gpumd import read_thermo, write_xyz
+from ._dftd3 import DFTD3_KEYS, parse_dftd3
 
+
+# Where the standard output of GPUMD is kept when a directory is given.
+_STDOUT_FILE = 'stdout'
 
 # Files that a previous run in the same directory leaves behind: the input files
 # GPUNEP writes itself, the result files it reads back, and the redirected stdout.
 # Any file ending in `.out` is counted as well, since that covers the output of
 # every GPUMD keyword without having to enumerate them.
-_PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz', 'stdout')
+_PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz', _STDOUT_FILE)
 
 # Where the standard error of GPUMD is kept. It is deliberately not part of _PREVIOUS_RUN_FILES,
 # since the shell creates it on every run and an empty one says nothing about an earlier
 # calculation.
 _STDERR_FILE = 'stderr'
+
+# Below this a cutoff is shorter than any interatomic distance, and GPUMD does not return.
+_MINIMUM_CUTOFF = 1.0
 
 
 def _find_previous_run_files(directory: str) -> list[str]:
@@ -119,6 +126,19 @@ class GPUNEP(FileIOCalculator):
         Set to None in order to use all available GPUs. Note that GPUMD exit with an error
         when running with more than one GPU if your system is not large enough.
         Default: 0
+    dftd3 : dict
+        Settings for the DFT-D3 dispersion correction, which is applied to every run of this
+        calculator, meaning single-point calculations as well as :func:`run_custom_md`.
+        The keys are ``functional``, ``potential_cutoff`` and ``coordination_number_cutoff``,
+        the two cutoffs in units of Angstrom.
+        Example: ``dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6)``.
+        GPUMD carries the list of functionals, documented under the ``dftd3`` keyword at
+        https://gpumd.org, and implements the correction for a single GPU only.
+        The dispersion energy is truncated at the potential cutoff without a switching
+        function, so a cutoff that coincides with a neighbor shell of the structure makes the
+        energy and the pressure step as an atom crosses it. Choose a cutoff that falls between
+        shells.
+        Default: None
 
 
     Example
@@ -156,8 +176,17 @@ class GPUNEP(FileIOCalculator):
                  label: str = 'GPUNEP',
                  atoms: Atoms = None,
                  command: str = None,
-                 gpu_identifier_index: int | None = 0
+                 gpu_identifier_index: int | None = 0,
+                 dftd3: dict[str, Any] | None = None,
                  ):
+        self._dftd3 = parse_dftd3(dftd3)
+        if self._dftd3 is not None:
+            for key, cutoff in zip(DFTD3_KEYS[1:], self._dftd3[1:]):
+                if cutoff < _MINIMUM_CUTOFF:
+                    raise ValueError(f'{key} must be at least {_MINIMUM_CUTOFF} Angstrom, not '
+                                     f'{cutoff}. GPUMD divides the cell into bins of the cutoff '
+                                     'and does not return for a cutoff far below an interatomic '
+                                     'distance.')
         if command is None:
             command = calorine_getenv('GPUMD_COMMAND')
         if not os.path.exists(model_filename):
@@ -189,7 +218,7 @@ class GPUNEP(FileIOCalculator):
         # whichever file descriptor 1 points at when the shell reads it.
         # Appending would leave `2>&1 > stdout`, which sends stdout to the file and stderr to
         # the terminal.
-        stdout_target = '/dev/null' if directory is None else 'stdout'
+        stdout_target = '/dev/null' if directory is None else _STDOUT_FILE
         if '>' not in command.replace('2>', ''):
             head, separator, tail = command.partition('2>')
             command = f'{head.rstrip()} > {stdout_target}'
@@ -219,6 +248,33 @@ class GPUNEP(FileIOCalculator):
                                   label=label,
                                   atoms=atoms,
                                   profile=profile)
+        if self._dftd3 is not None:
+            # Recorded among the parameters, so that a printed calculator and anything written
+            # from todict() name the correction the energy carries. It is written after the
+            # base class has run, since Calculator.__init__ resets the parameters to the
+            # defaults.
+            self.parameters['dftd3'] = self.dftd3
+
+    def set(self, **kwargs):
+        """Set parameters as defined by the ASE calculator interface.
+
+        Raises ``ValueError`` for ``dftd3`` settings other than those in use, since they are
+        fixed when the calculator is created.
+        """
+        if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
+            raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
+        return FileIOCalculator.set(self, **kwargs)
+
+    @property
+    def dftd3(self) -> dict[str, Any] | None:
+        """Settings for the DFT-D3 dispersion correction, None if the calculator applies none.
+
+        The settings are fixed when the calculator is created, since the results already
+        obtained were computed with them.
+        """
+        if self._dftd3 is None:
+            return None
+        return dict(zip(DFTD3_KEYS, self._dftd3))
 
     def run_custom_md(
         self,
@@ -235,6 +291,8 @@ class GPUNEP(FileIOCalculator):
             Parameters to be specified in the run.in file.
             The potential keyword is set automatically, all other
             keywords need to be set via this argument.
+            A ``dftd3`` keyword raises here if the calculator carries a dispersion
+            correction of its own.
             Example::
 
                     [('dump_thermo', 100),
@@ -299,29 +357,42 @@ class GPUNEP(FileIOCalculator):
         :program:`ase` raises :class:`CalculationFailed` carrying only the exit code, which is not
         enough to tell an input error apart from a missing GPU or an unusable model. GPUMD explains
         itself on standard error, so that text is attached to the exception.
+
+        An unsupported ``dftd3`` functional and a cutoff GPUMD cannot parse are reported on
+        standard output instead, which is kept only when :attr:`directory` is given, so the
+        tail of that file is used when standard error is empty.
         """
         try:
             FileIOCalculator.execute(self)
         except CalculationFailed as exception:
-            message = self._read_stderr()
+            message = self._read_error_output()
             if message is None:
                 raise
             raise CalculationFailed(f'{exception}\nGPUMD reported:\n{message}') from exception
 
-    def _read_stderr(self):
-        """Return what GPUMD wrote to standard error during the last run.
+    def _read_error_output(self):
+        """Return what GPUMD wrote about the last run.
+
+        Standard error is returned if it is not empty.
+        Otherwise the last 20 lines of standard output are returned, since GPUMD reports an
+        unusable ``dftd3`` line there.
 
         Returns
         -------
-            The captured text with surrounding whitespace removed, or ``None`` if the file is
-            absent, unreadable, or empty.
+            The captured text with surrounding whitespace removed, or ``None`` where neither
+            file is present, readable or non-empty.
         """
-        try:
-            with open(os.path.join(self._directory, _STDERR_FILE)) as handle:
-                message = handle.read().strip()
-        except OSError:
-            return None
-        return message if message else None
+        for filename, lines_kept in ((_STDERR_FILE, None), (_STDOUT_FILE, 20)):
+            try:
+                with open(os.path.join(self._directory, filename)) as handle:
+                    message = handle.read().strip()
+            except OSError:
+                continue
+            if message:
+                if lines_kept is not None:
+                    message = '\n'.join(message.splitlines()[-lines_kept:])
+                return message
+        return None
 
     def write_input(self, atoms, properties=None, system_changes=None):
         """
@@ -344,6 +415,13 @@ class GPUNEP(FileIOCalculator):
             (see GPUMD documentation for a complete list).
             Values can be either floats, integers, or lists/tuples.
         """
+        if self._dftd3 is not None:
+            if 'dftd3' in [keyval[0] for keyval in parameters]:
+                raise ValueError('The calculator carries a dispersion correction, so the '
+                                 'parameters must not contain a dftd3 keyword.')
+            # A new list, since self.single_point_parameters is bound to the class attribute.
+            parameters = [('dftd3', self._dftd3)] + list(parameters)
+
         previous_run_files = _find_previous_run_files(self._directory)
         if previous_run_files:
             warnings.warn(f'{self._directory} already contains files from an earlier '

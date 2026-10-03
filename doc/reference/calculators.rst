@@ -22,4 +22,4 @@ GPU calculator
 --------------
 
 .. autoclass:: GPUNEP
-   :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command, get_born_effective_charges, get_potential_energy_and_stresses_from_file, get_forces_from_file, get_charges_and_becs_from_file
+   :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command, dftd3, get_born_effective_charges, get_potential_energy_and_stresses_from_file, get_forces_from_file, get_charges_and_becs_from_file
