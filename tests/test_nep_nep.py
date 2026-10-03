@@ -327,15 +327,61 @@ def test_dipole_prediction_through_nep_agrees_with_nep_cpu(
     assert np.allclose(nep_dipole[0], dipole, atol=1e-4)
 
 
-def test_dipole_prediction_through_nep_reports_the_error_of_nep(tmp_path, nep4_dipole):
-    """A failing run of the NEP executable raises an error that carries what it printed."""
-    command = tmp_path / 'nep'
-    command.write_text('#!/bin/sh\necho "Error text: n_max_radial should <= 12" >&2\nexit 1\n')
+def _write_command(directory, script):
+    command = directory / 'nep'
+    command.write_text('#!/bin/sh\n' + script)
     command.chmod(0o755)
+    return str(command)
+
+
+def test_dipole_prediction_through_nep_reports_the_error_of_nep(tmp_path, nep4_dipole):
+    """A failing run of the NEP executable raises an error that carries what it printed on
+    standard output and on standard error."""
+    command = _write_command(tmp_path, (
+        'echo "    n_max_radial: nep.in gives 4 (input), nep.txt gives 9."\n'
+        'echo "Error text: nep.in is inconsistent with nep.txt." >&2\n'
+        'exit 1\n'))
     structure = _set_dummy_energy_forces(read('tests/example_files/dipole/test.xyz'))
-    with pytest.raises(RuntimeError, match='n_max_radial should <= 12'):
+    with pytest.raises(RuntimeError) as error:
         _predict_dipole_batch(
-            structures=[structure], model_filename=nep4_dipole, nep_command=str(command))
+            structures=[structure], model_filename=nep4_dipole, nep_command=command)
+    assert 'n_max_radial: nep.in gives 4 (input), nep.txt gives 9.' in str(error.value)
+    assert 'nep.in is inconsistent with nep.txt.' in str(error.value)
+
+
+@pytest.mark.parametrize('script, reason', [
+    ('exit 3\n', 'exit status 3'),
+    ('kill -SEGV $$\n', 'signal SIGSEGV'),
+])
+def test_dipole_prediction_through_nep_reports_how_nep_ended(
+        tmp_path, nep4_dipole, script, reason):
+    """The error of a failing run of the NEP executable states its exit status or the signal
+    that ended it."""
+    command = _write_command(tmp_path, script)
+    structure = _set_dummy_energy_forces(read('tests/example_files/dipole/test.xyz'))
+    with pytest.raises(RuntimeError, match=reason):
+        _predict_dipole_batch(
+            structures=[structure], model_filename=nep4_dipole, nep_command=command)
+
+
+def test_dipole_prediction_through_nep_reports_a_missing_executable(nep4_dipole):
+    """A NEP executable that cannot be started raises an error naming the command."""
+    structure = _set_dummy_energy_forces(read('tests/example_files/dipole/test.xyz'))
+    with pytest.raises(RuntimeError, match='nonexistent_nep_command_xyz'):
+        _predict_dipole_batch(
+            structures=[structure], model_filename=nep4_dipole,
+            nep_command='nonexistent_nep_command_xyz')
+
+
+def test_dipole_prediction_through_nep_accepts_output_that_is_not_utf8(tmp_path, nep4_dipole):
+    """Output of the NEP executable that is not valid UTF-8 does not stop a successful run."""
+    command = _write_command(tmp_path, (
+        "printf '\\377\\n'\n"
+        "echo '1 2 3 0 0 0' > dipole_train.out\n"))
+    structure = _set_dummy_energy_forces(read('tests/example_files/dipole/test.xyz'))
+    dipoles = _predict_dipole_batch(
+        structures=[structure], model_filename=nep4_dipole, nep_command=command)
+    assert np.allclose(dipoles, [[1, 2, 3]])
 
 
 # --- get_dipole_gradient ---
