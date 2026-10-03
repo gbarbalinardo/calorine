@@ -1773,6 +1773,12 @@ def test_training_parameters_l_max_trailing_zeros():
     assert p['l_max'] == [m.l_max_3b, m.l_max_4b]  # trailing zero stripped
 
 
+def test_training_parameters_keeps_a_zero_four_body_term():
+    """A zero l_max_4b is written, since nep includes the four-body term unless told otherwise."""
+    m = _load_nep4().prune(l_max_4b=0)
+    assert m.training_parameters['l_max'] == [m.l_max_3b, 0]
+
+
 def test_training_parameters_after_augment():
     """training_parameters() reflects augmented architecture."""
     m = _load_nep4()
@@ -2004,8 +2010,9 @@ def test_write_nepfile_no_warning_when_values_agree(tmp_path):
         m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
 
 
-def test_write_nepfile_mode_is_a_synonym_of_model_type(tmp_path):
-    """`mode` is what the nep executable calls `model_type`, so it is model-determined too."""
+def test_write_nepfile_replaces_mode_by_model_type(tmp_path):
+    """A supplied `mode`, which the nep executable rejects, is written as `model_type` of the
+    model."""
     from calorine.nep import read_nepfile
 
     m = read_model('tests/nep_models/nep4_dipole_water.txt')

@@ -25,9 +25,9 @@ _MODEL_TYPE_TO_INT = {
 # The `nep.in` keywords that describe the model rather than the training run. These are the
 # keywords that the `nep` executable checks against the `nep.txt` header (see
 # `Parameters::compare_with_nep_txt` in `src/main_nep/parameters.cu` of GPUMD), plus `mode`,
-# which it accepts as a synonym of `model_type`. `Model.write_nepfile` supplies all of them
-# from the model and discards any value given for them, so that a value belonging to another
-# model cannot reach the file.
+# which `nep` rejects as an invalid keyword. `Model.write_nepfile` supplies all of them from the
+# model and discards any value given for them, so that a value belonging to another model cannot
+# reach the file. A supplied `mode` is replaced by `model_type`.
 _MODEL_PARAMETERS = (
     'version',
     'model_type',
@@ -1002,7 +1002,8 @@ class Model:
         """
         l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b,
                  self.has_q_112, self.has_q_123, self.has_q_233, self.has_q_134]
-        while len(l_max) > 1 and l_max[-1] == 0:
+        # `nep` includes the four-body term by default, so a zero there has to be written
+        while len(l_max) > 2 and l_max[-1] == 0:
             l_max = l_max[:-1]
 
         if isinstance(self.radial_cutoff, list):
@@ -1100,7 +1101,7 @@ class Model:
                 continue
             model_value = model_parameters.get(key)
             if key in ('model_type', 'mode'):
-                # the `nep` executable accepts `mode` as a synonym of `model_type`
+                # `nep` accepts the model type only under the keyword `model_type`
                 model_value = model_parameters['model_type']
             elif key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
                 # the bare keyword requests the default factor

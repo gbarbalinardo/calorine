@@ -463,8 +463,8 @@ keyword that stops being written, or starts being written for the wrong kind of 
 rather than in a training run.
 Insertion order is part of the contract too: `type` must precede `cutoff`, which `nep` sizes by the
 number of types.
-Three keywords are only partly model-determined.
-`mode` is a synonym of `model_type`.
+`nep` rejects `mode`, and a supplied `mode` is replaced by `model_type` from the model.
+Two keywords are only partly model-determined.
 A `flip_charge` value following the mode on a `charge_mode` line configures the training run, so it
 is kept while the mode itself comes from the model.
 `use_typewise_cutoff_zbl` may appear bare, which requests the default factor of 0.7.

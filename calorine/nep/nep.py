@@ -764,18 +764,7 @@ def _predict_dipole_batch(
         shutil.copy2(model_filename, join_path(directory, 'nep.txt'))
         model = read_model(model_filename)
 
-        parameters = dict(
-            prediction=1,
-            mode=1,
-            version=model.version,
-            n_max=[model.n_max_radial, model.n_max_angular],
-            type=[len(model.types), *model.types],
-            cutoff=[model.radial_cutoff, model.angular_cutoff],
-            basis_size=[model.n_basis_radial, model.n_basis_radial],
-            l_max=[model.l_max_3b, model.l_max_4b, model.l_max_5b],
-            neuron=model.n_neuron,
-        )
-
+        parameters = dict(model.training_parameters, prediction=1)
         write_nepfile(join_path(directory, 'nep.in'), parameters)
         file = join_path(directory, 'train.xyz')
         with warnings.catch_warnings():
@@ -789,8 +778,10 @@ def _predict_dipole_batch(
 
         # Execute nep
         nep_command = nep_command or calorine_getenv('NEP_COMMAND')
-        completed = run([nep_command], cwd=directory, capture_output=True)
-        completed.check_returncode()
+        completed = run([nep_command], cwd=directory, capture_output=True, text=True)
+        if completed.returncode != 0:
+            raise RuntimeError(
+                f'Failed to run `{nep_command}` in prediction mode:\n{completed.stderr}')
 
         # Read results
         dipoles = np.loadtxt(join_path(directory, 'dipole_train.out'))

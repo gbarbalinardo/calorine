@@ -141,8 +141,9 @@ Keywords such as ``generation``, ``batch``, ``population``, ``lambda_e`` and ``t
 Keywords that describe the model are taken from the model instead, and a warning names each value that was discarded, since such a value belongs to whichever model that file was written for.
 A keyword that does not apply to the model at all is removed rather than carried over, which is the case that makes a hand-merged file inconsistent most easily: a ``zbl`` line left behind for a model without ZBL repulsion, or a ``charge_mode`` line left behind for a model without charges.
 
-Three keywords are only partly determined by the model.
-``mode`` is a synonym of ``model_type``, so a supplied ``mode`` is compared against the model type.
+``nep`` rejects ``mode``, and a supplied ``mode`` is replaced by ``model_type`` from the model.
+
+Two keywords are only partly determined by the model.
 The ``flip_charge`` value that may follow the mode on the ``charge_mode`` line configures the training run, so it is kept while the mode itself comes from the model.
 ``use_typewise_cutoff_zbl`` may appear without a value, which requests the default factor of 0.7.
 
