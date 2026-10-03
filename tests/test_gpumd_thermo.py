@@ -501,6 +501,33 @@ def test_read_thermo_blocks_with_different_columns(tmpdir, second_columns):
     assert second_columns in message
 
 
+@pytest.mark.parametrize('rows_per_block', [(0, 1), (1, 0)])
+def test_read_thermo_ignores_the_columns_of_a_block_without_rows(tmpdir, rows_per_block):
+    """A run stopped before its first output leaves a header without rows
+    behind, and its columns take no part in the comparison of the blocks."""
+    columns = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        for block_columns, n_rows in zip((f'{columns} extra', columns), rows_per_block):
+            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {block_columns}\n')
+            f.write((' '.join(['1.0'] * len(block_columns.split())) + '\n') * n_rows)
+    thermo = read_thermo(str(p))
+    assert len(thermo) == 1
+    assert ('extra' in thermo.columns) == (rows_per_block == (1, 0))
+
+
+def test_read_thermo_blocks_with_different_columns_after_a_block_without_rows(tmpdir):
+    """The error names the first block followed by rows."""
+    columns = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        for block_columns, n_rows in ((columns, 0), (columns, 1), (f'{columns} extra', 1)):
+            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {block_columns}\n')
+            f.write((' '.join(['1.0'] * len(block_columns.split())) + '\n') * n_rows)
+    with pytest.raises(ValueError, match='Block 2 names .*, and block 3 names'):
+        read_thermo(str(p))
+
+
 def test_read_thermo_second_block_missing_columns(tmpdir):
     """A block without a columns line is rejected as the first block is."""
     columns = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'

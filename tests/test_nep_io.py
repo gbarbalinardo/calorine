@@ -322,6 +322,133 @@ def test_read_loss_malformed_file(tmpdir):
         read_loss(str(p))
 
 
+_LOSS_NEP_COLUMNS = (
+    'rmse_energy_train rmse_force_train rmse_virial_train'
+    ' rmse_energy_test rmse_force_test rmse_virial_test'
+)
+_LOSS_QNEP_COLUMNS = (
+    'rmse_energy_train rmse_force_train rmse_virial_train rmse_charge_train rmse_bec_train'
+    ' rmse_energy_test rmse_force_test rmse_virial_test rmse_charge_test rmse_bec_test'
+)
+_LOSS_EDIFF_COLUMNS = ' rmse_ediff_train rmse_ediff_test'
+_LOSS_NEP_TAGS = [
+    'total_loss', 'L1', 'L2',
+    'RMSE_E_train', 'RMSE_F_train', 'RMSE_V_train',
+    'RMSE_E_test', 'RMSE_F_test', 'RMSE_V_test',
+]
+_LOSS_QNEP_TAGS = [
+    'total_loss', 'L1', 'L2',
+    'RMSE_E_train', 'RMSE_F_train', 'RMSE_V_train', 'RMSE_Q_train', 'RMSE_Z_train',
+    'RMSE_E_test', 'RMSE_F_test', 'RMSE_V_test', 'RMSE_Q_test', 'RMSE_Z_test',
+]
+_LOSS_EDIFF_TAGS = ['RMSE_Ediff_train', 'RMSE_Ediff_test']
+_LOSS_TENSOR_TAGS = ['total_loss', 'L1', 'L2', 'RMSE_P_train', 'RMSE_P_test']
+
+
+def _write_loss_with_header(path, runs):
+    """Writes a loss.out file the way GPUMD does, one header per run. Each run
+    is a pair of the column names after `generation total L1 L2` and the
+    generations of its rows. The value in column j of a row is j + generation.
+    """
+    lines = []
+    for columns, generations in runs:
+        names = f'generation total L1 L2 {columns}'.split()
+        lines += ['# format_version 1', '# output_interval 100', f'# columns {" ".join(names)}']
+        lines += [' '.join([str(generation)] + [str(j + generation) for j in range(1, len(names))])
+                  for generation in generations]
+    path.write('\n'.join(lines) + '\n')
+
+
+@pytest.mark.parametrize('columns, expected_tags', [
+    (_LOSS_NEP_COLUMNS, _LOSS_NEP_TAGS),
+    (_LOSS_QNEP_COLUMNS, _LOSS_QNEP_TAGS),
+    ('rmse_dipole_train rmse_dipole_test', _LOSS_TENSOR_TAGS),
+    ('rmse_polarizability_train rmse_polarizability_test', _LOSS_TENSOR_TAGS),
+    (_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, _LOSS_NEP_TAGS + _LOSS_EDIFF_TAGS),
+    (_LOSS_QNEP_COLUMNS + _LOSS_EDIFF_COLUMNS, _LOSS_QNEP_TAGS + _LOSS_EDIFF_TAGS),
+])
+def test_read_loss_with_header(tmpdir, columns, expected_tags):
+    """Reads the column names of a loss.out file from its header"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(columns, [100, 200, 300])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == expected_tags
+    assert loss.index.dtype == int
+    assert list(loss.index) == [100, 200, 300]
+    assert loss.iloc[1].tolist() == [j + 200 for j in range(1, len(expected_tags) + 1)]
+
+
+def test_read_loss_with_header_carries_unknown_columns_through(tmpdir):
+    """Keeps a header column name that has no translation"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [('rmse_dipole_train rmse_dipole_test rmse_new_train', [100])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_TENSOR_TAGS + ['rmse_new_train']
+
+
+def test_read_loss_with_header_restart(tmpdir):
+    """Offsets the generations of a run appended by a restart"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, [100, 200, 300]),
+                                (_LOSS_NEP_COLUMNS, [100, 200])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_NEP_TAGS
+    assert list(loss.index) == [100, 200, 300, 400, 500]
+
+
+@pytest.mark.parametrize('first_run, second_run, expected_index', [
+    ([100], [1000, 2000], [100, 1100, 2100]),
+    ([100, 200], [200, 400], [100, 200, 400, 600]),
+])
+def test_read_loss_with_header_restart_at_any_generation(
+        tmpdir, first_run, second_run, expected_index):
+    """Offsets a run appended by a restart whatever generation its first row has"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, first_run), (_LOSS_NEP_COLUMNS, second_run)])
+    loss = read_loss(str(p))
+    assert list(loss.index) == expected_index
+
+
+def test_read_loss_restart_at_equal_generation(tmpdir):
+    """Offsets a run without header whose first generation equals the last one before it"""
+    p = tmpdir.join('loss.out')
+    rows = [f'{generation} 2 3 4 5 6 7 8 9 10' for generation in [100, 200, 200, 400]]
+    p.write('\n'.join(rows) + '\n')
+    loss = read_loss(str(p))
+    assert list(loss.index) == [100, 200, 400, 600]
+
+
+@pytest.mark.parametrize('runs', [
+    [(_LOSS_NEP_COLUMNS, [100, 200]), (_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, [])],
+    [(_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, []), (_LOSS_NEP_COLUMNS, [100, 200])],
+])
+def test_read_loss_with_header_ignores_runs_without_rows(tmpdir, runs):
+    """Reads a file holding a run with other columns that stopped before its first output"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, runs)
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_NEP_TAGS
+    assert list(loss.index) == [100, 200]
+
+
+def test_read_loss_with_header_restart_with_different_columns(tmpdir):
+    """Refuses to combine runs whose columns differ"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, [100, 200]),
+                                (_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, [100])])
+    with pytest.raises(ValueError, match='name different columns'):
+        read_loss(str(p))
+
+
+def test_read_loss_with_header_without_rows(tmpdir):
+    """Reads a loss.out file of a run stopped before its first output"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, [])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_NEP_TAGS
+    assert len(loss) == 0
+
+
 # --- write_structures ---
 def test_write_structures_single_structure(tmpdir, PbTe):
     """Writes a structure to a extxyz-file"""
