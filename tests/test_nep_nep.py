@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from ase import Atoms
+from ase.build import bulk
 from ase.io import read
 
 from calorine.nep.model import read_model
@@ -281,6 +282,60 @@ def test_dipole_consistent_CPU_GPU(nep4_dipole):
     assert np.allclose(
         [-7.44566751e-06,  4.20174688e-07,  3.78457163e-05], delta, atol=1e-12, rtol=1e-5
     )
+
+
+def _rattled_PbTe():
+    structure = bulk('PbTe', 'rocksalt', a=6.46).repeat(2)
+    structure.rattle(0.05, seed=1)
+    return structure
+
+
+def _PbTe_without_four_body_term(directory):
+    model = read_model('tests/nep_models/nep4_PbTe.txt',
+                       restart_file='tests/nep_models/nep4_PbTe.restart')
+    filename = str(directory / 'potential.txt')
+    model.prune(l_max_4b=0).write(filename)
+    return filename
+
+
+@pytest.mark.gpumd
+@pytest.mark.parametrize('get_model_filename, get_structure', [
+    # angular basis size 7, radial basis size 9
+    (lambda _: 'tests/nep_models/nep4_water.txt',
+     lambda: read('tests/example_files/dipole/test.xyz')),
+    # cutoffs per species
+    (lambda _: 'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt', _rattled_PbTe),
+    # l_max 4 0 0
+    (_PbTe_without_four_body_term, _rattled_PbTe),
+])
+def test_dipole_prediction_through_nep_agrees_with_nep_cpu(
+        tmp_path, get_model_filename, get_structure):
+    """A potential model retagged as a dipole model predicts through the NEP executable the
+    dipole that NEP_CPU gives."""
+    lines = open(get_model_filename(tmp_path)).read().split('\n')
+    lines[0] = lines[0].replace('nep4 ', 'nep4_dipole ', 1)
+    model = tmp_path / 'nep.txt'
+    model.write_text('\n'.join(lines))
+    structure = _set_dummy_energy_forces(get_structure())
+
+    dipole = get_dipole(structure, model_filename=str(model))
+    nep_dipole = _predict_dipole_batch(
+        structures=[structure], model_filename=str(model)) * len(structure)
+    # the NEP executable evaluates in single precision; measured 6.6e-5 for water, on
+    # components of up to 24, 2.7e-5 for PbTe with cutoffs per species, on components of up
+    # to 3.2, and 2.6e-5 for PbTe without four-body term, on components of up to 0.8
+    assert np.allclose(nep_dipole[0], dipole, atol=1e-4)
+
+
+def test_dipole_prediction_through_nep_reports_the_error_of_nep(tmp_path, nep4_dipole):
+    """A failing run of the NEP executable raises an error that carries what it printed."""
+    command = tmp_path / 'nep'
+    command.write_text('#!/bin/sh\necho "Error text: n_max_radial should <= 12" >&2\nexit 1\n')
+    command.chmod(0o755)
+    structure = _set_dummy_energy_forces(read('tests/example_files/dipole/test.xyz'))
+    with pytest.raises(RuntimeError, match='n_max_radial should <= 12'):
+        _predict_dipole_batch(
+            structures=[structure], model_filename=nep4_dipole, nep_command=str(command))
 
 
 # --- get_dipole_gradient ---
