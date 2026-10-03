@@ -64,6 +64,19 @@ def _nepfile_tokens(value: Any) -> list[str]:
     return [f'{value}']
 
 
+def _check_l_max_4b(l_max_4b: int | None) -> None:
+    """Raises a ValueError unless ``l_max_4b`` is ``None`` or the integer 0 or 2.
+
+    `nep` writes the four-body term to ``nep.txt`` as a flag of 0 or 2, and no ``nep.in``
+    agrees with a ``nep.txt`` holding any other value.
+    """
+    if l_max_4b is None:
+        return
+    if isinstance(l_max_4b, bool) or not isinstance(l_max_4b, (int, np.integer)) \
+            or l_max_4b not in (0, 2):
+        raise ValueError(f'l_max_4b must be 0 or 2; got {l_max_4b!r}.')
+
+
 def _same_nepfile_value(supplied: Any, model_value: Any) -> bool:
     """Returns whether two values of a ``nep.in`` keyword agree, comparing token by token and
     numerically where both tokens are numbers, so that e.g. ``6`` and ``6.0`` agree.
@@ -835,7 +848,7 @@ class Model:
     l_max_3b : int
         Maximum expansion order for three-body terms :math:`l_\mathrm{max}^\mathrm{3b}`.
     l_max_4b : int
-        Maximum expansion order for four-body terms :math:`l_\mathrm{max}^\mathrm{4b}`.
+        2 if the four-body terms are included and 0 otherwise.
     l_max_5b : int
         Maximum expansion order for five-body terms :math:`l_\mathrm{max}^\mathrm{5b}`.
     has_q_112 : int
@@ -2129,7 +2142,7 @@ class Model:
         n_neuron
             Target neuron count; must be >= current. ``None`` leaves unchanged.
         l_max_4b
-            Target 4-body l_max value; must be >= current. ``None`` leaves unchanged.
+            Target 4-body flag, 0 or 2; must be >= current. ``None`` leaves unchanged.
         l_max_5b
             Target 5-body l_max value; must be >= current. ``None`` leaves unchanged.
         has_q_112
@@ -2167,7 +2180,8 @@ class Model:
         ------
         ValueError
             If ``restart_parameters`` is not loaded, if ``n_neuron`` or an ``l_max_*``
-            target is smaller than the current value, if a ``has_q_*`` flag attempts to
+            target is smaller than the current value, if ``l_max_4b`` is neither 0 nor 2,
+            if a ``has_q_*`` flag attempts to
             disable an already-enabled term, or if ``charge_head=True`` on a model that
             is not of type ``potential`` or comes with a non-positive
             ``sqrt_epsilon_infinity``.
@@ -2182,6 +2196,7 @@ class Model:
                 f'n_neuron ({n_neuron}) must be >= current n_neuron ({self.n_neuron}); '
                 'use prune() to reduce.'
             )
+        _check_l_max_4b(l_max_4b)
         if l_max_4b is not None and l_max_4b < self.l_max_4b:
             raise ValueError(
                 f'l_max_4b ({l_max_4b}) must be >= current l_max_4b ({self.l_max_4b}); '
@@ -2386,12 +2401,13 @@ class Model:
         n_neuron
             Target neuron count; must be <= current. ``None`` leaves unchanged.
         l_max_4b
-            Target 4-body l_max; must be <= current. Setting to ``0`` removes the
-            4-body angular descriptor block. Reducing to a lower non-zero value is
+            Target 4-body flag, 0 or 2; must be <= current. Setting to ``0`` removes the
+            4-body angular descriptor block. ``None`` leaves unchanged.
+        l_max_5b
+            Target 5-body l_max; must be <= current. Setting to ``0`` removes the
+            5-body angular descriptor block. Reducing to a lower non-zero value is
             a header-only change (descriptor dimensions unchanged). ``None`` leaves
             unchanged.
-        l_max_5b
-            Same as ``l_max_4b`` but for five-body terms.
         has_q_112
             ``False`` disables and removes the q_112 descriptor block. ``None``
             leaves unchanged. ``True`` is not valid; use :meth:`augment` instead.
@@ -2416,7 +2432,8 @@ class Model:
         ------
         ValueError
             If ``restart_parameters`` is not loaded, if any target value would
-            expand the model (use :meth:`augment` instead), if a ``has_q_*``
+            expand the model (use :meth:`augment` instead), if ``l_max_4b`` is
+            neither 0 nor 2, if a ``has_q_*``
             flag is set to ``True``, or if ``charge_head=True`` on a model
             without charges.
         """
@@ -2434,6 +2451,7 @@ class Model:
             raise ValueError(
                 f'prune() only supports NEP4 models; got version {self.version}.'
             )
+        _check_l_max_4b(l_max_4b)
         if new_n_neuron > self.n_neuron:
             raise ValueError(
                 f'n_neuron ({new_n_neuron}) must be <= current n_neuron ({self.n_neuron}); '
@@ -2648,7 +2666,8 @@ def read_model(filename: str, restart_file: str = None) -> Model:
             f'Invalid model file; l_max line must have between 1 and 7 entries, got {len_l}'
         )
     data['l_max_3b'] = data['l_max'][0]
-    data['l_max_4b'] = data['l_max'][1] if len_l > 1 else 0
+    # the four-body field is a flag that GPUMD has written as 1 as well as 2
+    data['l_max_4b'] = 2 if len_l > 1 and data['l_max'][1] else 0
     data['l_max_5b'] = data['l_max'][2] if len_l > 2 else 0
     data['has_q_112'] = data['l_max'][3] if len_l > 3 else 0
     data['has_q_123'] = data['l_max'][4] if len_l > 4 else 0
