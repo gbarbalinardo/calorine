@@ -966,15 +966,12 @@ def test_augment_expand_descriptors_enable_5b():
         assert aug.ann_parameters[s]['w0'].shape[1] == new_n_desc
 
 
-def test_augment_increase_l_max_4b_no_new_descriptors():
-    """Increasing l_max_4b when already enabled only updates the header; no new descriptor dims."""
-    base = _load_nep4()  # l_max_4b=2
-    assert base.l_max_4b == 2
-    old_n_desc = base.n_descriptor_radial + base.n_descriptor_angular
-    aug = base.augment(l_max_4b=4)
-    assert aug.l_max_4b == 4
-    assert aug.n_descriptor_radial + aug.n_descriptor_angular == old_n_desc
-    assert aug.n_parameters == base.n_parameters
+@pytest.mark.parametrize('l_max_4b', [1, 3, 4, 2.0])
+def test_augment_rejects_l_max_4b_other_than_0_or_2(l_max_4b):
+    """nep writes the four-body term as a flag of 0 or 2, so no other value is accepted."""
+    m = _load_nep4().prune(l_max_4b=0)
+    with pytest.raises(ValueError, match='l_max_4b must be 0 or 2'):
+        m.augment(l_max_4b=l_max_4b)
 
 
 def test_augment_expand_descriptors_has_q_112():
@@ -2221,17 +2218,25 @@ def test_prune_disable_l_max_4b():
     )
 
 
-def test_prune_reduce_l_max_4b_no_column_change():
-    """Reducing l_max_4b to a non-zero value is a header-only change."""
+@pytest.mark.parametrize('l_max_4b', [1, 0.0, False])
+def test_prune_rejects_l_max_4b_other_than_0_or_2(l_max_4b):
+    """nep writes the four-body term as a flag of 0 or 2, so no other value is accepted."""
     m = _load_nep4()   # l_max_4b=2
-    old_n_desc = m.n_descriptor_radial + m.n_descriptor_angular
+    with pytest.raises(ValueError, match='l_max_4b must be 0 or 2'):
+        m.prune(l_max_4b=l_max_4b)
 
-    pruned = m.prune(l_max_4b=1)
 
-    assert pruned.l_max_4b == 1
-    # Descriptor dimensions unchanged since 4b is still enabled
-    assert pruned.n_descriptor_radial + pruned.n_descriptor_angular == old_n_desc
-    assert pruned.n_parameters == m.n_parameters
+@pytest.mark.parametrize('four_body_flag', [1, 4])
+def test_read_model_reads_a_nonzero_four_body_flag_as_2(tmp_path, four_body_flag):
+    """A nonzero four-body field includes the four-body term, which nep writes as 2."""
+    text = Path(NEP4_FILE).read_text()
+    assert 'l_max 4 2 0' in text
+    filename = tmp_path / 'nep.txt'
+    filename.write_text(text.replace('l_max 4 2 0', f'l_max 4 {four_body_flag} 0', 1))
+    m = read_model(str(filename))
+    assert m.l_max_4b == 2
+    m.write(str(tmp_path / 'written.txt'))
+    assert 'l_max 4 2 0' in (tmp_path / 'written.txt').read_text()
 
 
 def test_prune_disable_has_q_134():

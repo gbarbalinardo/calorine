@@ -67,6 +67,23 @@ def qnep_structure():
 
 
 @pytest.mark.gpumd
+def test_model_with_four_body_flag_1_matches_cpunep(tmp_path, PbTe_structures):
+    """A model whose nep.txt writes the four-body term as 1 predicts through the NEP
+    executable the energies that CPUNEP gives."""
+    filename = tmp_path / 'nep.txt'
+    text = open('tests/nep_models/nep4_PbTe.txt').read()
+    filename.write_text(text.replace('l_max 4 2 0', 'l_max 4 1 0', 1))
+    results = batch_predict_properties(PbTe_structures, read_model(str(filename)))
+    for structure, result in zip(PbTe_structures, results):
+        reference = structure.copy()
+        reference.calc = CPUNEP(str(filename))
+        assert np.allclose(
+            result.get_potential_energy(), reference.get_potential_energy(),
+            rtol=0, atol=ATOL_ENERGY,
+        )
+
+
+@pytest.mark.gpumd
 def test_potential_model_matches_cpunep(nep4_PbTe, PbTe_structures):
     """Energy, forces and stress from a potential model should agree with
     per-structure CPUNEP evaluation."""
