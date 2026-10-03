@@ -1524,7 +1524,7 @@ def test_dftd3_cannot_be_assigned(dftd3):
         (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=float('nan')),
          'coordination_number_cutoff must be finite, not nan.'),
         (dict(functional='pbe', potential_cutoff=6, coordination_number_cutoff=8),
-         'The coordination number cutoff (8 Å) must not exceed the potential cutoff (6 Å).'),
+         'The coordination number cutoff (8.0 Å) must not exceed the potential cutoff (6.0 Å).'),
     ],
 )
 def test_init_with_invalid_dftd3(settings, expected_message):

@@ -1,6 +1,7 @@
 import os
 import shutil
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -805,7 +806,7 @@ def test_fail_to_run_with_invalid_gpu_identifier(PbTe):
     assert 'no CUDA-capable device is detected' in str(e.value)
 
 
-def _write_fake_gpumd(path, stderr_text):
+def _write_fake_gpumd(path, stderr_text, stdout_text=''):
     """Write an executable stand-in for GPUMD that fails with :attr:`stderr_text`.
 
     Using a script rather than the real binary keeps these checks runnable without a GPU.
@@ -816,12 +817,15 @@ def _write_fake_gpumd(path, stderr_text):
         Where to write the script.
     stderr_text
         What the script should write to standard error before exiting with code 1.
+    stdout_text
+        What the script should write to standard output before exiting with code 1.
 
     Returns
     -------
         The path as a string, ready to be passed as the :attr:`command` of a calculator.
     """
-    path.write_text(f'#!/bin/sh\nprintf %s "{stderr_text}" >&2\nexit 1\n')
+    path.write_text(f'#!/bin/sh\nprintf %s "{stdout_text}"\n'
+                    f'printf %s "{stderr_text}" >&2\nexit 1\n')
     path.chmod(0o755)
     return str(path)
 
@@ -850,6 +854,38 @@ def test_failure_without_error_output_still_raises(PbTe, tmp_path):
     with pytest.raises(CalculationFailed) as e:
         PbTe.get_potential_energy()
     assert 'GPUMD reported:' not in str(e.value)
+
+
+def test_failure_reports_standard_output_when_standard_error_is_empty(PbTe, tmp_path):
+    """GPUMD reports an unusable dftd3 line on standard output, which is then reported."""
+    command = _write_fake_gpumd(tmp_path / 'fake_gpumd', '',
+                                stdout_text='Input Error:\n    Unsupported functional.')
+    PbTe.calc = GPUNEP(nep4_fname, command=command, directory=str(tmp_path / 'run'))
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    assert 'GPUMD reported:\nInput Error:\n    Unsupported functional.' in str(e.value)
+
+
+def test_failure_reports_only_the_last_lines_of_standard_output(PbTe, tmp_path):
+    """Only the tail of standard output is reported, since the banner of GPUMD precedes it."""
+    stdout_text = '\n'.join(f'line {index}' for index in range(30))
+    command = _write_fake_gpumd(tmp_path / 'fake_gpumd', '', stdout_text=stdout_text)
+    PbTe.calc = GPUNEP(nep4_fname, command=command, directory=str(tmp_path / 'run'))
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    message = str(e.value).split('GPUMD reported:\n')[1]
+    assert message.splitlines() == [f'line {index}' for index in range(10, 30)]
+
+
+def test_failure_reports_standard_error_ahead_of_standard_output(PbTe, tmp_path):
+    """Standard error is reported alone when it is not empty."""
+    command = _write_fake_gpumd(tmp_path / 'fake_gpumd', 'CUDA Error: no device.',
+                                stdout_text='GPUMD banner')
+    PbTe.calc = GPUNEP(nep4_fname, command=command, directory=str(tmp_path / 'run'))
+    with pytest.raises(CalculationFailed) as e:
+        PbTe.get_potential_energy()
+    assert 'CUDA Error: no device.' in str(e.value)
+    assert 'GPUMD banner' not in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -1172,8 +1208,195 @@ def test_get_born_effective_charges_invalid_potential(calculator, PbTe):
     )
 
 
-def test_read_stderr_returns_none_when_file_is_absent(tmp_path):
-    """_read_stderr() returns None rather than raising when no stderr file exists yet,
+@pytest.fixture
+def dftd3() -> dict:
+    """DFT-D3 settings compatible with the PbTe test model."""
+    return dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6)
+
+
+def _dftd3_lines(directory: str) -> list[list[str]]:
+    """Return the fields of every dftd3 line in the run.in file in directory."""
+    with open(os.path.join(directory, 'run.in'), 'r') as f:
+        return [line.split() for line in f if line.split()[:1] == ['dftd3']]
+
+
+def test_init_with_dftd3(dftd3, tmpdir):
+    """The settings are reported back, and the reported dict is a copy."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    assert calculator.dftd3 == dftd3
+    calculator.dftd3['functional'] = 'scan'
+    assert calculator.dftd3 == dftd3
+
+
+def test_init_without_dftd3(tmpdir):
+    """The settings are None when no correction is requested."""
+    assert GPUNEP(nep4_fname, directory=tmpdir).dftd3 is None
+
+
+def test_dftd3_cannot_be_assigned(dftd3, tmpdir):
+    """The settings are fixed when the calculator is created."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    with pytest.raises(AttributeError):
+        calculator.dftd3 = dftd3
+
+
+@pytest.mark.parametrize(
+    'settings, expected_message',
+    [
+        ('pbe', 'dftd3 must be a dict, not str.'),
+        (dict(functional='pbe', potential_cutoff=0.1, coordination_number_cutoff=0.1),
+         'potential_cutoff must be at least 1.0 Angstrom, not 0.1.'),
+    ],
+)
+def test_init_with_invalid_dftd3(settings, expected_message, tmpdir):
+    """Invalid settings are rejected when the calculator is created."""
+    with pytest.raises(ValueError) as e:
+        GPUNEP(nep4_fname, directory=tmpdir, dftd3=settings)
+    assert expected_message in str(e.value)
+
+
+def test_write_input_includes_dftd3(dftd3, single_point_parameters, PbTe, tmpdir):
+    """A single-point calculation carries the correction."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator.write_input(PbTe)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'pbe', '12.0', '6.0']]
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'),
+        single_point_parameters + [('dftd3', ('pbe', 12, 6))],
+        calculator.model_filename,
+    )
+
+
+def test_write_runfile_includes_dftd3(dftd3, custom_parameters, tmpdir):
+    """The correction is written once, whatever the other parameters are."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator._write_runfile(custom_parameters)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'pbe', '12.0', '6.0']]
+    assert runfile_matches_parameters(
+        os.path.join(calculator.directory, 'run.in'),
+        custom_parameters + [('dftd3', ('pbe', 12, 6))],
+        calculator.model_filename,
+    )
+
+
+def test_write_runfile_without_dftd3(custom_parameters, tmpdir):
+    """No dftd3 line is written when no correction is requested."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir)
+    calculator._write_runfile(custom_parameters)
+    assert _dftd3_lines(calculator.directory) == []
+
+
+def test_run_custom_md_includes_dftd3(dftd3, custom_parameters, PbTe, tmpdir):
+    """A custom MD run carries the correction."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator.set_atoms(PbTe)
+    calculator.run_custom_md(custom_parameters, only_prepare=True)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'pbe', '12.0', '6.0']]
+
+
+def test_dftd3_cutoff_is_written_as_a_decimal_number(dftd3, custom_parameters, tmpdir):
+    """A cutoff given as another real number reaches GPUMD as the value it stands for.
+
+    A Fraction writes as 25/2, which GPUMD reads as 25.
+    """
+    calculator = GPUNEP(nep4_fname, directory=tmpdir,
+                        dftd3=dict(functional='pbe',
+                                   potential_cutoff=Fraction(25, 2),
+                                   coordination_number_cutoff=6))
+    calculator._write_runfile(custom_parameters)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'pbe', '12.5', '6.0']]
+
+
+def test_dftd3_is_recorded_among_the_parameters(dftd3, tmpdir):
+    """An energy written from the calculator carries a record of the correction."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    assert calculator.todict()['dftd3'] == dftd3
+    assert 'dftd3' not in GPUNEP(nep4_fname, directory=tmpdir).todict()
+
+
+def test_dftd3_cannot_be_set(dftd3, tmpdir):
+    """The settings cannot be changed through the parameter interface of ASE."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    with pytest.raises(ValueError) as e:
+        calculator.set(dftd3=dict(functional='scan', potential_cutoff=5,
+                                  coordination_number_cutoff=3))
+    assert 'fixed when the calculator is created' in str(e.value)
+    assert calculator.dftd3 == dftd3
+
+
+def test_dftd3_in_use_can_be_set(dftd3, tmpdir):
+    """Setting the settings in use is accepted, so that the parameters can be set again."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator.set(**calculator.todict())
+    calculator.set(dftd3=dict(functional='PBE', potential_cutoff=12.0,
+                              coordination_number_cutoff=Fraction(6)))
+    assert calculator.dftd3 == dftd3
+
+
+def test_dftd3_cannot_be_set_without_a_correction(dftd3, tmpdir):
+    """A correction cannot be added to a calculator created without one."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir)
+    with pytest.raises(ValueError) as e:
+        calculator.set(dftd3=dftd3)
+    assert 'fixed when the calculator is created' in str(e.value)
+    assert calculator.dftd3 is None
+
+
+def test_dftd3_functional_is_written_in_lower_case(custom_parameters, tmpdir):
+    """The functional is written in lower case, the form in which GPUMD compares it."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir,
+                        dftd3=dict(functional='PBE', potential_cutoff=12,
+                                   coordination_number_cutoff=6))
+    calculator._write_runfile(custom_parameters)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'pbe', '12.0', '6.0']]
+
+
+def test_run_custom_md_rejects_duplicate_dftd3(dftd3, custom_parameters, PbTe, tmpdir):
+    """A dftd3 keyword in the parameters is rejected, since GPUMD accepts only one."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator.set_atoms(PbTe)
+    parameters = [('dftd3', ('scan', 10, 5))] + custom_parameters
+    with pytest.raises(ValueError) as e:
+        calculator.run_custom_md(parameters, only_prepare=True)
+    assert 'must not contain a dftd3 keyword' in str(e.value)
+
+
+@pytest.mark.gpumd
+@pytest.mark.parametrize(
+    'potential_cutoff, coordination_number_cutoff, expected_energy',
+    [
+        (5.3, 4.2, -7.9064842463),
+        (7.75, 1.8, -9.5819240808),
+    ],
+)
+def test_get_potential_energy_with_dftd3(
+    PbTe, potential_cutoff, coordination_number_cutoff, expected_energy
+):
+    """The dispersion correction lowers the energy and depends on both cutoffs.
+
+    The energies are recorded from GPUMD, so they pin the values that reach the run.in
+    file rather than the dispersion energy itself. The two cases differ in both cutoffs,
+    so the test fails if either fails to reach the file or if the two are written in the
+    wrong order.
+
+    Every cutoff here falls between neighbor shells of the structure. The dispersion sum is
+    truncated at the potential cutoff without a switching function, so a cutoff on a shell
+    pins a value at a discontinuity, which the single precision of GPUMD then decides. The
+    shell of 60 pairs at exactly 12 A moves the energy by 3.1 meV, against a tolerance of
+    1e-5 eV.
+    """
+    dftd3 = dict(functional='pbe',
+                 potential_cutoff=potential_cutoff,
+                 coordination_number_cutoff=coordination_number_cutoff)
+    PbTe.calc = GPUNEP(nep4_fname, dftd3=dftd3)
+    energy = PbTe.get_potential_energy()
+    assert abs(energy - expected_energy) < 1e-5
+    # The two-body C6 and C8 terms are attractive, so the correction is negative.
+    assert energy < -5.5740926266
+
+
+def test_read_error_output_returns_none_when_file_is_absent(tmp_path):
+    """_read_error_output() returns None rather than raising when no output file exists yet,
     e.g. before any run has happened."""
     calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
-    assert calculator._read_stderr() is None
+    assert calculator._read_error_output() is None

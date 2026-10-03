@@ -24,7 +24,7 @@ def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None
     Example
     -------
     >>> parse_dftd3(dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6))
-    ('pbe', 12, 6)
+    ('pbe', 12.0, 6.0)
     """
     if dftd3 is None:
         return None
@@ -51,5 +51,6 @@ def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None
             raise ValueError(f'{key} must be finite, not {cutoff}.')
         if cutoff <= 0:
             raise ValueError(f'{key} must be positive, not {cutoff}.')
-        cutoffs.append(cutoff)
+        # A Real such as a Fraction writes as 25/2 on the dftd3 line, which GPUMD reads as 25.
+        cutoffs.append(float(cutoff))
     return (functional.lower(), *cutoffs)
