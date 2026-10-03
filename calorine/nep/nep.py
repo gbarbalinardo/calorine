@@ -1,5 +1,7 @@
 import contextlib
 import os
+import signal
+import subprocess
 import warnings
 from collections import Counter
 from pathlib import Path
@@ -732,6 +734,38 @@ def _set_dummy_energy_forces(structure: Atoms) -> Atoms:
     return copy
 
 
+def _run_nep_prediction(command: str, directory: str) -> None:
+    """Runs the NEP executable in prediction mode in a directory that holds its input files.
+
+    Parameters
+    ----------
+    command
+        Command for running the NEP executable.
+    directory
+        Directory holding ``nep.in``, ``nep.txt`` and ``train.xyz``.
+
+    Raises
+    ------
+    RuntimeError
+        If the executable cannot be started or exits with an error, carrying what it printed.
+    """
+    try:
+        completed = subprocess.run([command], cwd=directory, capture_output=True)
+    except OSError as e:
+        raise RuntimeError(f'Failed to run `{command}` in prediction mode: {e}') from e
+    if completed.returncode != 0:
+        if completed.returncode < 0:
+            ending = f'killed by signal {signal.Signals(-completed.returncode).name}'
+        else:
+            ending = f'exit status {completed.returncode}'
+        # `nep` prints the keywords on which nep.in and nep.txt disagree on standard output
+        # and only the closing error message on standard error
+        output = ''.join(stream.decode(errors='replace')
+                         for stream in (completed.stdout, completed.stderr))
+        raise RuntimeError(
+            f'Failed to run `{command}` in prediction mode ({ending}):\n{output}')
+
+
 def _predict_dipole_batch(
     structures: list[Atoms], model_filename: str, nep_command: str | None = None
 ) -> np.ndarray:
@@ -755,7 +789,6 @@ def _predict_dipole_batch(
     """
     import shutil
     from os.path import join as join_path
-    from subprocess import run
     from tempfile import TemporaryDirectory
 
     from calorine.nep import read_model, write_nepfile, write_structures
@@ -776,12 +809,7 @@ def _predict_dipole_batch(
                 category=UserWarning)
             write_structures(file, structures)
 
-        # Execute nep
-        nep_command = nep_command or calorine_getenv('NEP_COMMAND')
-        completed = run([nep_command], cwd=directory, capture_output=True, text=True)
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f'Failed to run `{nep_command}` in prediction mode:\n{completed.stderr}')
+        _run_nep_prediction(nep_command or calorine_getenv('NEP_COMMAND'), directory)
 
         # Read results
         dipoles = np.loadtxt(join_path(directory, 'dipole_train.out'))

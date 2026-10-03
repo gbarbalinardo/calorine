@@ -1,6 +1,5 @@
 import os
 import shutil
-import subprocess
 import tempfile
 import warnings
 
@@ -12,7 +11,7 @@ from ase.units import GPa
 from calorine.env import calorine_getenv
 from calorine.nep.io import read_structures, write_nepfile, write_structures
 from calorine.nep.model import Model, read_model
-from calorine.nep.nep import set_default_cell
+from calorine.nep.nep import _run_nep_prediction, set_default_cell
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
 
 
@@ -159,15 +158,7 @@ def batch_predict_properties(
                 category=UserWarning)
             write_structures(os.path.join(directory, 'train.xyz'), prepared_structures)
 
-        run_command = command or calorine_getenv('NEP_COMMAND')
-        try:
-            completed = subprocess.run(
-                [run_command], cwd=directory, capture_output=True, text=True)
-        except OSError as e:
-            raise RuntimeError(f'Failed to run `{run_command}` in prediction mode: {e}') from e
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f'Failed to run `{run_command}` in prediction mode:\n{completed.stderr}')
+        _run_nep_prediction(command or calorine_getenv('NEP_COMMAND'), directory)
 
         predicted_structures, _ = read_structures(directory)
     finally:

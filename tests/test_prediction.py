@@ -265,16 +265,20 @@ def test_command_argument_overrides_environment_variable(
         )
 
 
-def test_nonzero_return_code_raises(monkeypatch, nep4_PbTe, PbTe_structures):
-    import subprocess
-
-    def fake_run(*args, **kwargs):
-        return subprocess.CompletedProcess(args=args, returncode=1, stdout='',
-                                           stderr='nep failed: boom')
-
-    monkeypatch.setattr('calorine.tools.prediction.subprocess.run', fake_run)
-    with pytest.raises(RuntimeError, match='boom'):
-        batch_predict_properties(PbTe_structures, nep4_PbTe)
+def test_nonzero_return_code_raises(tmp_path, nep4_PbTe, PbTe_structures):
+    """A failing run of the NEP executable raises an error that carries what it printed on
+    standard output and on standard error, including bytes that are not valid UTF-8."""
+    command = tmp_path / 'nep'
+    command.write_text(
+        '#!/bin/sh\n'
+        'echo "    n_max_radial: nep.in gives 4 (input), nep.txt gives 9."\n'
+        "printf 'nep failed: boom \\377\\n' >&2\n"
+        'exit 1\n')
+    command.chmod(0o755)
+    with pytest.raises(RuntimeError) as error:
+        batch_predict_properties(PbTe_structures, nep4_PbTe, command=str(command))
+    assert 'n_max_radial: nep.in gives 4 (input), nep.txt gives 9.' in str(error.value)
+    assert 'nep failed: boom' in str(error.value)
 
 
 def test_nep_command_default(monkeypatch):
