@@ -368,6 +368,11 @@ _THERMO_HEADER_COLUMN_TAGS = {
     'cz': 'cell_zz',
 }
 
+# The GPUMD labels of the columns that `normalize` divides by the atom count.
+# Each label is translated through _THERMO_HEADER_COLUMN_TAGS, and a column the file does not carry
+# is skipped.
+_THERMO_NORMALIZABLE_COLUMNS = ('KE', 'KE_quantum', 'PE')
+
 
 # The columns :func:`read_thermo` adds to those the file carries.
 _THERMO_DERIVED_COLUMNS = ('time', 'volume', 'pressure',
@@ -453,8 +458,11 @@ def read_thermo(filename: str, normalize: bool | None = None,
     divisor = _resolve_normalization(
         normalize, natoms, header.blocks, len(df), filename, 'natoms')
     if divisor is not None:
-        df.kinetic_energy /= divisor
-        df.potential_energy /= divisor
+        normalizable_columns = dict.fromkeys(
+            _THERMO_HEADER_COLUMN_TAGS.get(label, label) for label in _THERMO_NORMALIZABLE_COLUMNS)
+        for column in normalizable_columns:
+            if column in df:
+                df[column] /= divisor
 
     df = _insert_time_column(df, header.blocks)
 
