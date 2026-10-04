@@ -1,7 +1,7 @@
 from collections.abc import Iterable
 from os.path import exists
 from os.path import join as join_path
-from typing import Any, TextIO
+from typing import Any, NamedTuple, TextIO
 from warnings import warn
 
 import numpy as np
@@ -272,8 +272,11 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     # `virial=` and `pol=` extxyz parsers). Below, virial/stress/
     # polarizability columns are converted to ASE order immediately upon
     # parsing, so `structure.info`/`.arrays` always hold ASE-Voigt-ordered
-    # data, matching what `atoms.get_stress()` returns elsewhere in
-    # calorine. BEC's 9 columns are left as is (row-major, see
+    # data, in the order `atoms.get_stress()` returns.
+    # The stored stress is the virial divided by the volume, in GPa, as GPUMD
+    # writes it (`Fitness::output` in main_nep/fitness.cu, with virial = -V * stress
+    # in main_nep/structure.cu). It is therefore the negative of `atoms.get_stress()`,
+    # which is in eV/Å^3. BEC's 9 columns are left as is (row-major, see
     # BEC_FULL9_ORDER) -- BEC is not symmetric, so no Voigt form applies.
     if model_type == 0:
         charge_mode = nep_info.get('charge_mode', [0])[0]
@@ -441,22 +444,74 @@ _REDUCED6_MAPPING = {
 _BEC_MAPPING = {label: i for i, label in enumerate(BEC_FULL9_ORDER)}
 
 
+# Component labels without a selection, by the number of components.
+_DEFAULT_LABELS = {
+    3: ['x', 'y', 'z'],
+    6: list(ASE_VOIGT6_ORDER),
+    9: list(BEC_FULL9_ORDER),
+}
+
+
+class _ParityProperty(NamedTuple):
+    """How get_parity_data reads and selects one property."""
+    # True for a value per atom in `arrays`, False for a value per structure in `info`
+    per_atom: bool
+    # numbers of components along the last axis, empty for a scalar
+    component_counts: tuple[int, ...]
+    # index of each component label
+    component_indices: dict[str, int]
+    # selections other than a component, out of `norm` and `pressure`
+    special_selections: tuple[str, ...]
+    # whether the flattened data carry a `species` column
+    has_species: bool
+
+
+_PARITY_PROPERTIES = {
+    'energy': _ParityProperty(False, (), {}, (), False),
+    'virial': _ParityProperty(False, (6,), _REDUCED6_MAPPING, ('norm',), False),
+    'stress': _ParityProperty(False, (6,), _REDUCED6_MAPPING, ('norm', 'pressure'), False),
+    'polarizability': _ParityProperty(False, (6,), _REDUCED6_MAPPING, (), False),
+    'dipole': _ParityProperty(False, (3,), _REDUCED6_MAPPING, ('norm',), False),
+    'force': _ParityProperty(True, (3,), _REDUCED6_MAPPING, ('norm',), True),
+    'bec': _ParityProperty(True, (9,), _BEC_MAPPING, (), True),
+    'atomic_v': _ParityProperty(True, (3, 6), _REDUCED6_MAPPING, ('norm',), False),
+}
+
+
+def _select_component(
+    values: np.ndarray, select: str, property: str, rules: _ParityProperty
+) -> np.ndarray:
+    """Returns one selected quantity of `values`, whose components run along the last axis."""
+    n_components = values.shape[-1]
+    if select == 'norm':
+        if 'norm' not in rules.special_selections:
+            raise ValueError(f'Cannot handle selection=`norm` with property=`{property}`.')
+        if n_components == 3:
+            return np.linalg.norm(values, axis=-1)
+        return np.linalg.norm(voigt_6_to_full_3x3_stress(values), axis=(-2, -1))
+    if select == 'pressure':
+        # the stored stress is the negative of the ASE stress, positive under compression
+        return np.sum(values[..., :3], axis=-1) / 3
+    if select not in rules.component_indices:
+        raise ValueError(f'Selection `{select}` is not allowed.')
+    if rules.component_indices[select] >= n_components:
+        raise ValueError(f'Selection `{select}` is not compatible with property `{property}`.')
+    return values[..., rules.component_indices[select]]
+
+
 def get_parity_data(
     structures: list[Atoms],
     property: str,
     selection: list[str] = None,
     flatten: bool = True,
 ) -> DataFrame:
-    """Returns the predicted and target energies, forces, virials or stresses
-    from a list of structures in a format suitable for generating parity plots.
+    """Returns the predicted and target values of a property from a list of
+    structures in a format suitable for generating parity plots.
 
-    The structures should  have been read using :func:`read_structures
-    <calorine.nep.read_structures>`, such that the `info` object is
-    populated with keys of the form `<property>_<type>` where `<property>`
-    is, e.g., `energy` or `force` and `<type>` is one of `predicted` or `target`.
-
-    The resulting parity data is returned as a tuple of dicts, where each entry
-    corresponds to a list.
+    The structures should have been read using :func:`read_structures
+    <calorine.nep.read_structures>`, such that the `info` or `arrays` object
+    is populated with keys of the form `<property>_<type>`, where `<type>` is
+    one of `predicted` or `target`.
 
     Parameters
     ----------
@@ -465,123 +520,85 @@ def get_parity_data(
     property
         One of `energy`, `force`, `virial`, `stress`, `bec`, `dipole`,
         `polarizability`, or `atomic_v`.
+        `stress` is the virial divided by the volume, in GPa.
+        It is the negative of the stress returned by `atoms.get_stress()`.
     selection
-        A list containing which components to return, and/or the norm.
-        For `force`, `atomic_v` (dipole), `virial`, `stress`, `polarizability`,
+        List of the components to return, and/or the norm.
+        For `force`, `atomic_v`, `virial`, `stress`, `polarizability`,
         and `dipole`, possible values are `x`, `y`, `z`, `xx`, `yy`, `zz`,
-        `yz`, `xz`, `xy`, `norm`, `pressure` (the latter only for `stress`).
+        `yz`, `xz`, `xy`, `norm`, and `pressure` (the latter only for `stress`).
+        `x` and `xx` select the same component, and likewise for `y` and `z`.
+        `pressure` is positive under compression.
+        `norm` is the Euclidean norm of a vector and the Frobenius norm of a
+        rank-2 tensor, and is not available for `polarizability`.
         For `bec`, all nine of `xx`, `xy`, `xz`, `yx`, `yy`, `yz`, `zx`,
         `zy`, `zz` are available (BEC is not symmetric, so unlike the other
         properties it has no reduced/Voigt form).
     flatten
-        if True return flattened lists; this is useful for flattening
-        the components of force or virials into a simple list
+        If True, return one row per value.
+        If False, return one row per structure, where a per-atom property holds
+        an array with one row per atom and one column per component.
+
+    Returns
+    -------
+        Parity data with the columns `predicted` and `target`.
+        With `flatten=True`, a `component` column names the component of each
+        value for every property except `energy`.
+        For `force` and `bec`, a `species` column names the chemical symbol of
+        the atom.
     """
-    global_properties = ['energy', 'virial', 'stress', 'polarizability', 'dipole']
-    per_atom_properties = ['force', 'bec', 'atomic_v']
-    if property not in global_properties + per_atom_properties:
+    if property not in _PARITY_PROPERTIES:
         raise ValueError(
-            '`property` must be one of the following:'
-            + ', '.join(global_properties + per_atom_properties)
-        )
-    if property in ['energy'] and selection:
+            '`property` must be one of the following: ' + ', '.join(_PARITY_PROPERTIES))
+    rules = _PARITY_PROPERTIES[property]
+    if isinstance(selection, str):
+        raise TypeError('`selection` must be a list of strings.')
+    selection = [] if selection is None else list(selection)
+    if not rules.component_counts and selection:
         raise ValueError('Selection cannot be applied to scalars.')
-    if property != 'stress' and selection and 'pressure' in selection:
+    if 'pressure' in selection and 'pressure' not in rules.special_selections:
         raise ValueError(f'Cannot calculate pressure for `{property}`.')
 
     data = {'predicted': [], 'target': []}
-    if property in ['force', 'bec'] and flatten:
-        size = 3 if property == 'force' else 9
+    if flatten and rules.has_species:
         data['species'] = []
+    if flatten and rules.component_counts:
+        data['component'] = []
     for structure in structures:
-        if 'species' in data:
-            data['species'].extend(np.repeat(structure.symbols, size).tolist())
         for stype in ['predicted', 'target']:
             property_with_stype = f'{property}_{stype}'
-            if property in global_properties:
+            if not rules.per_atom:
                 if property_with_stype not in structure.info.keys():
                     raise KeyError(f'{property_with_stype} not'
                                    ' available in info field of structure')
-                extracted_property = np.array(structure.info[property_with_stype])
+                values = np.array(structure.info[property_with_stype])
             else:
                 if property_with_stype not in structure.arrays:
                     raise KeyError(f'{property_with_stype} not available in arrays of structure')
-                extracted_property = np.array(structure.arrays[property_with_stype])
-
-            if selection is None or len(selection) == 0:
-                data[stype].append(extracted_property)
-                continue
-
-            if property in ['force', 'bec', 'atomic_v']:
-                extracted_property = extracted_property.T
-            selected_values = []
-            for select in selection:
-                if select == 'norm':
-                    if property == 'force':
-                        selected_values.append(np.linalg.norm(extracted_property, axis=0))
-                    elif property == 'atomic_v':
-                        if extracted_property.shape[0] == 3:
-                            # per-atom dipole-like vector
-                            selected_values.append(
-                                np.linalg.norm(extracted_property, axis=0))
-                        elif extracted_property.shape[0] == 6:
-                            # per-atom polarizability-like tensor in reduced Voigt notation
-                            full_tensor = voigt_6_to_full_3x3_stress(extracted_property.T)
-                            selected_values.append(
-                                np.linalg.norm(full_tensor, axis=(1, 2)))
-                        else:
-                            raise ValueError(
-                                'Cannot handle selection=`norm` with property=`atomic_v`'
-                                f' of size {extracted_property.shape[0]}.'
-                            )
-                    elif property in ['virial', 'stress']:
-                        full_tensor = voigt_6_to_full_3x3_stress(extracted_property)
-                        selected_values.append(np.linalg.norm(full_tensor))
-                    elif property in ['dipole']:
-                        selected_values.append(np.linalg.norm(extracted_property))
-                    else:
-                        raise ValueError(
-                            f'Cannot handle selection=`norm` with property=`{property}`.')
-                    continue
-
-                if select == 'pressure' and property == 'stress':
-                    total_stress = extracted_property
-                    selected_values.append(-np.sum(total_stress[:3]) / 3)
-                    continue
-
-                mapping = _BEC_MAPPING if property == 'bec' else _REDUCED6_MAPPING
-                if select not in mapping:
-                    raise ValueError(f'Selection `{select}` is not allowed.')
-                index = mapping[select]
-                if index >= extracted_property.shape[0]:
-                    raise ValueError(
-                        f'Selection `{select}` is not compatible with property `{property}`.'
-                    )
-                selected_values.append(extracted_property[index])
-
-            data[stype].append(selected_values)
+                values = np.array(structure.arrays[property_with_stype])
+            if rules.component_counts:
+                n_dimensions = 2 if rules.per_atom else 1
+                if (values.ndim != n_dimensions
+                        or values.shape[-1] not in rules.component_counts):
+                    shapes = ' or '.join(
+                        f'(n_atoms, {n})' if rules.per_atom else f'({n},)'
+                        for n in rules.component_counts)
+                    raise ValueError(f'`{property_with_stype}` has shape {values.shape},'
+                                     f' while `{property}` needs {shapes}.')
+            if selection:
+                values = np.stack(
+                    [_select_component(values, select, property, rules) for select in selection],
+                    axis=-1)
+            data[stype].append(values)
+        if 'component' in data:
+            labels = selection or _DEFAULT_LABELS[values.shape[-1]]
+            data['component'].extend(labels * (values.size // len(labels)))
+        if 'species' in data:
+            data['species'].extend(np.repeat(structure.symbols, values.shape[-1]).tolist())
     if flatten:
-        for stype in ['target', 'predicted']:
-            value = data[stype]
-            if len(value) == 0:
-                continue
-            if len(np.shape(value[0])) > 0:
-                data[stype] = np.concatenate(value).ravel().tolist()
-        if property in ['force', 'atomic_v']:
-            default_labels = ['x', 'y', 'z']
-            labels = selection if selection else default_labels
-            n = len(data['target']) // len(labels)
-            data['component'] = list(labels) * n
-        elif property in ['virial', 'stress', 'polarizability']:
-            default_labels = list(ASE_VOIGT6_ORDER)
-            labels = selection if selection else default_labels
-            n = len(data['target']) // len(labels)
-            data['component'] = list(labels) * n
-        elif property in ['bec']:
-            default_labels = list(BEC_FULL9_ORDER)
-            labels = selection if selection else default_labels
-            n = len(data['target']) // len(labels)
-            data['component'] = list(labels) * n
+        for stype in ['predicted', 'target']:
+            if data[stype]:
+                data[stype] = np.concatenate([np.ravel(values) for values in data[stype]])
     df = DataFrame(data)
     # In case of flatten, cast to float64 for compatibility
     # with e.g. seaborn.
