@@ -351,7 +351,9 @@ def test_dipole_prediction_through_nep_reports_the_error_of_nep(tmp_path, nep4_d
 
 @pytest.mark.parametrize('script, reason', [
     ('exit 3\n', 'exit status 3'),
-    ('kill -SEGV $$\n', 'signal SIGSEGV'),
+    ('kill -TERM $$\n', 'signal SIGTERM'),
+    # a real-time signal without a name in `signal.Signals`
+    ('kill -40 $$\n', 'signal 40'),
 ])
 def test_dipole_prediction_through_nep_reports_how_nep_ended(
         tmp_path, nep4_dipole, script, reason):
