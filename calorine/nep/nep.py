@@ -11,7 +11,6 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 import _nepy
-from calorine.env import calorine_getenv
 from calorine.nep.model import Model, _get_nep_contents, _get_nep_version, _require_nep4
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
@@ -633,7 +632,6 @@ def _dipole_gradient_nep(
 
     N = len(structure)
     if method == 'forward difference':
-        structure = _set_dummy_energy_forces(structure)
         structures = [structure]  # will hold 3N+1 structures
         # Correct for the constant dipole, by adding charge * center of mass
         corrections = np.zeros((3 * N + 1, 3))
@@ -644,15 +642,13 @@ def _dipole_gradient_nep(
                 positions = copy.get_positions()
                 positions[atom, cartesian] += displacement
                 copy.set_positions(positions)
-                copy = _set_dummy_energy_forces(copy)
                 structures.append(copy)
                 corrections[1 + atom * 3 + cartesian] = (
                     charge * copy.get_center_of_mass()
                 )
 
-        dipoles = (
-            _predict_dipole_batch(structures, model_filename, nep_command) * N
-        )  # dipole/atom, shape (3N+1, 3)
+        dipoles = _predict_dipole_batch(
+            structures, model_filename, nep_command)  # shape (3N+1, 3)
         dipoles += corrections
 
         d = dipoles[0, :]
@@ -674,7 +670,6 @@ def _dipole_gradient_nep(
                 positions_forward = copy_forward.get_positions()
                 positions_forward[atom, cartesian] += displacement
                 copy_forward.set_positions(positions_forward)
-                copy_forward = _set_dummy_energy_forces(copy_forward)
                 structures_forward.append(copy_forward)
                 corrections_forward[atom * 3 + cartesian] = (
                     charge * copy_forward.get_center_of_mass()
@@ -685,16 +680,14 @@ def _dipole_gradient_nep(
                 positions_backward = copy_backward.get_positions()
                 positions_backward[atom, cartesian] -= displacement
                 copy_backward.set_positions(positions_backward)
-                copy_backward = _set_dummy_energy_forces(copy_backward)
                 structures_backward.append(copy_backward)
                 corrections_backward[atom * 3 + cartesian] = (
                     charge * copy_backward.get_center_of_mass()
                 )
 
         structures = structures_forward + structures_backward
-        dipoles = (
-            _predict_dipole_batch(structures, model_filename, nep_command) * N
-        )  # dipole/atom, shape (6N, 3)
+        dipoles = _predict_dipole_batch(
+            structures, model_filename, nep_command)  # shape (6N, 3)
         d_forward = dipoles[: 3 * N, :]
         d_backward = dipoles[3 * N :, :]
 
@@ -708,30 +701,6 @@ def _dipole_gradient_nep(
     else:
         raise ValueError(f'Invalid method {method} for calculating gradient')
     return gradient
-
-
-def _set_dummy_energy_forces(structure: Atoms) -> Atoms:
-    """Sets the energies and forces of structure to zero.
-
-    Parameters
-    ----------
-    structure
-        Input structure
-
-
-    Returns
-    ------- Copy of structure, with SinglePointCalculator with zero energy and force.
-    """
-    from ase.calculators.singlepoint import SinglePointCalculator
-
-    copy = structure.copy()
-    N = len(copy)
-    energy = 0
-
-    forces = np.zeros((N, 3))
-    dummy = SinglePointCalculator(copy, **{'energy': energy, 'forces': forces})
-    copy.calc = dummy
-    return copy
 
 
 def _run_nep_prediction(command: str, directory: str) -> None:
@@ -775,12 +744,11 @@ def _run_nep_prediction(command: str, directory: str) -> None:
 def _predict_dipole_batch(
     structures: list[Atoms], model_filename: str, nep_command: str | None = None
 ) -> np.ndarray:
-    """Predicts dipoles for a set of structures using the NEP executable
-    Note that the units are in (dipole units)/atom.
+    """Predicts the dipoles of a set of structures using the NEP executable.
 
     Parameters
     ----------
-    structure
+    structures
         Input structures
     model_filename
         Path to NEP model in ``nep.txt`` format.
@@ -789,39 +757,15 @@ def _predict_dipole_batch(
         Default: ``nep``, or the value of the ``CALORINE_NEP_COMMAND``
         environment variable if set.
 
-
     Returns
-    ------- Predicted dipoles, with shape (len(structures), 3).
+    -------
+        Predicted dipoles, with shape ``(len(structures), 3)``.
     """
-    import shutil
-    from os.path import join as join_path
-    from tempfile import TemporaryDirectory
+    # calorine.tools.prediction imports this module, so the import is made at call time
+    from calorine.tools.prediction import batch_predict_properties
 
-    from calorine.nep import read_model, write_nepfile, write_structures
-
-    with TemporaryDirectory() as directory:
-        shutil.copy2(model_filename, join_path(directory, 'nep.txt'))
-        model = read_model(model_filename)
-
-        parameters = dict(model.training_parameters, prediction=1)
-        write_nepfile(join_path(directory, 'nep.in'), parameters)
-        file = join_path(directory, 'train.xyz')
-        with warnings.catch_warnings():
-            # this function only ever predicts dipoles; the input stress of the
-            # structures is irrelevant and usually absent, so the resulting
-            # warning is expected
-            warnings.filterwarnings(
-                'ignore', message='Failed to retrieve stresses for structure',
-                category=UserWarning)
-            write_structures(file, structures)
-
-        _run_nep_prediction(nep_command or calorine_getenv('NEP_COMMAND'), directory)
-
-        # Read results
-        dipoles = np.loadtxt(join_path(directory, 'dipole_train.out'))
-        if len(dipoles.shape) == 1:
-            dipoles = dipoles.reshape(1, -1)
-        return dipoles[:, :3]
+    predicted = batch_predict_properties(structures, model_filename, command=nep_command)
+    return np.array([structure.get_dipole_moment() for structure in predicted])
 
 
 def _check_components_polarizability_gradient(component: str | list[str]) -> list[int]:

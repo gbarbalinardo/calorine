@@ -67,13 +67,16 @@ def qnep_structure():
 
 
 @pytest.mark.gpumd
-def test_model_with_four_body_flag_1_matches_cpunep(tmp_path, PbTe_structures):
+@pytest.mark.parametrize('pass_model_object', [True, False])
+def test_model_with_four_body_flag_1_matches_cpunep(
+        tmp_path, PbTe_structures, pass_model_object):
     """A model whose nep.txt writes the four-body term as 1 predicts through the NEP
-    executable the energies that CPUNEP gives."""
+    executable the energies that CPUNEP gives, passed as a model or as a file name."""
     filename = tmp_path / 'nep.txt'
     text = open('tests/nep_models/nep4_PbTe.txt').read()
     filename.write_text(text.replace('l_max 4 2 0', 'l_max 4 1 0', 1))
-    results = batch_predict_properties(PbTe_structures, read_model(str(filename)))
+    model = read_model(str(filename)) if pass_model_object else str(filename)
+    results = batch_predict_properties(PbTe_structures, model)
     for structure, result in zip(PbTe_structures, results):
         reference = structure.copy()
         reference.calc = CPUNEP(str(filename))
@@ -264,6 +267,16 @@ def test_directory_argument_does_not_warn_for_unrelated_files(
     with warnings.catch_warnings():
         warnings.simplefilter('error', UserWarning)
         batch_predict_properties(PbTe_structures, nep4_PbTe, directory=str(tmp_path))
+
+
+def test_model_file_in_the_run_directory_is_refused(tmp_path, PbTe_structures):
+    """A model file that is the nep.txt of the run directory is refused and left as is."""
+    filename = tmp_path / 'nep.txt'
+    filename.write_text(open('tests/nep_models/nep4_PbTe.txt').read())
+    original = filename.read_text()
+    with pytest.raises(ValueError, match='run directory'):
+        batch_predict_properties(PbTe_structures, str(filename), directory=str(tmp_path))
+    assert filename.read_text() == original
 
 
 def test_command_from_environment_variable(monkeypatch, nep4_PbTe, PbTe_structures):

@@ -1636,15 +1636,13 @@ class Model:
                 f.write(f'{b1:15.7e}\n')
 
             # descriptor weights
-            mat = []
-            for s1 in self.types:
-                for s2 in self.types:
-                    mat = np.hstack(
-                        [mat, self.radial_descriptor_weights[(s1, s2)].flatten()]
-                    )
-                    mat = np.hstack(
-                        [mat, self.angular_descriptor_weights[(s1, s2)].flatten()]
-                    )
+            mat = np.concatenate([
+                weights[(s1, s2)].flatten()
+                for s1 in self.types
+                for s2 in self.types
+                for weights in (self.radial_descriptor_weights,
+                                self.angular_descriptor_weights)
+            ])
             n_types = len(self.types)
             n = int(len(mat) / (n_types * n_types))
             mat = mat.reshape((n_types * n_types, n)).T

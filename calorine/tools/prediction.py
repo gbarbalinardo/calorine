@@ -83,6 +83,8 @@ def batch_predict_properties(
         afterward, which is useful for debugging or for further analysis of
         the raw ``nep`` output files (e.g. via :func:`read_structures
         <calorine.nep.read_structures>`).
+        The run writes its own ``nep.txt`` there, so a model file named
+        ``nep.txt`` in that directory is refused.
 
     Returns
     -------
@@ -104,6 +106,11 @@ def batch_predict_properties(
     else:
         if not os.path.exists(model):
             raise FileNotFoundError(f'{model} does not exist.')
+        if directory is not None:
+            run_model_file = os.path.join(directory, 'nep.txt')
+            if os.path.exists(run_model_file) and os.path.samefile(model, run_model_file):
+                raise ValueError(f'{model} is the nep.txt of the run directory {directory},'
+                                 ' which the run overwrites; pass another directory.')
         model_obj = read_model(model)
 
     # `training_parameters` carries every nep.in keyword that describes the model, including
@@ -133,10 +140,7 @@ def batch_predict_properties(
                           'those rather than from the run about to take place.')
 
     try:
-        if isinstance(model, Model):
-            model_obj.write(os.path.join(directory, 'nep.txt'))
-        else:
-            shutil.copy2(model, os.path.join(directory, 'nep.txt'))
+        model_obj.write(os.path.join(directory, 'nep.txt'))
         write_nepfile(os.path.join(directory, 'nep.in'), parameters)
 
         prepared_structures = []
