@@ -560,8 +560,8 @@ def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selectio
         structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
-        assert len(df['target'][i]) == len(selection)
-        assert len(df['target'][i]) == len(df['predicted'][i])
+        assert np.shape(df['target'][i])[-1] == len(selection)
+        assert np.shape(df['target'][i]) == np.shape(df['predicted'][i])
         for j, select in enumerate(selection):
             if property in ('force', 'atomic_v'):
                 expected_target = structure.arrays[f'{property}_target'][
@@ -575,8 +575,8 @@ def test_get_parity_data_diagonal_components(TenPbTeWithInfo, property, selectio
                 expected_predicted = structure.info[f'{property}_predicted'][
                     sel2idx(select)
                 ]
-            assert np.all(df['target'][i][j] == expected_target)
-            assert np.all(df['predicted'][i][j] == expected_predicted)
+            assert np.all(df['target'][i][..., j] == expected_target)
+            assert np.all(df['predicted'][i][..., j] == expected_predicted)
 
 
 @pytest.mark.parametrize(
@@ -637,13 +637,13 @@ def test_get_parity_data_bec_components(TenPbTeWithInfo, selection):
         structures=TenPbTeWithInfo, property='bec', selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
-        assert len(df['target'][i]) == len(selection)
+        assert np.shape(df['target'][i])[-1] == len(selection)
         for j, select in enumerate(selection):
             index = BEC_FULL9_ORDER.index(select)
             expected_target = structure.arrays['bec_target'][:, index]
             expected_predicted = structure.arrays['bec_predicted'][:, index]
-            assert np.all(df['target'][i][j] == expected_target)
-            assert np.all(df['predicted'][i][j] == expected_predicted)
+            assert np.all(df['target'][i][..., j] == expected_target)
+            assert np.all(df['predicted'][i][..., j] == expected_predicted)
 
 
 @pytest.mark.parametrize(
@@ -665,8 +665,8 @@ def test_get_parity_data_polarizability_components(
             expected_predicted = structure.info[f'{property}_predicted'][
                 sel2idx(select)
             ]
-        assert np.all(df['target'][i][j] == expected_target)
-        assert np.all(df['predicted'][i][j] == expected_predicted)
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
 
 
 @pytest.mark.parametrize(
@@ -686,8 +686,8 @@ def test_get_parity_data_dipole_components(TenPbTeWithInfo, property, selection)
             expected_predicted = structure.info[f'{property}_predicted'][
                 sel2idx(select)
             ]
-        assert np.all(df['target'][i][j] == expected_target)
-        assert np.all(df['predicted'][i][j] == expected_predicted)
+            assert np.all(df['target'][i][j] == expected_target)
+            assert np.all(df['predicted'][i][j] == expected_predicted)
 
 
 @pytest.mark.parametrize(
@@ -704,8 +704,8 @@ def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
         structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False
     )
     for i, structure in enumerate(TenPbTeWithInfo):
-        assert len(df['target'][i]) == len(selection)
-        assert len(df['target'][i]) == len(df['predicted'][i])
+        assert np.shape(df['target'][i])[-1] == len(selection)
+        assert np.shape(df['target'][i]) == np.shape(df['predicted'][i])
         for j, _ in enumerate(selection):
             if property == 'force':
                 expected_target = np.linalg.norm(
@@ -734,8 +734,8 @@ def test_get_parity_data_norm(TenPbTeWithInfo, property, selection):
             elif property in ('dipole'):
                 expected_target = np.linalg.norm(structure.info[f'{property}_target'])
                 expected_predicted = np.linalg.norm(structure.info[f'{property}_predicted'])
-            assert np.all(df['target'][i][j] == expected_target)
-            assert np.all(df['predicted'][i][j] == expected_predicted)
+            assert np.allclose(df['target'][i][..., j], expected_target)
+            assert np.allclose(df['predicted'][i][..., j], expected_predicted)
 
 
 @pytest.mark.parametrize(
@@ -748,7 +748,7 @@ def test_get_parity_data_norm_failure(TenPbTeWithInfo, property, selection):
     with pytest.raises(ValueError) as e:
         _ = get_parity_data(
             structures=TenPbTeWithInfo, property=property, selection=selection, flatten=False)
-    assert f'Cannot handle selection=`norm` with property=`{property}`.' in str(e)
+    assert f'Cannot handle selection=`norm` with property=`{property}`' in str(e)
 
 
 def test_get_parity_data_norm_atomic_v_dipole(PbTe):
@@ -762,8 +762,8 @@ def test_get_parity_data_norm_atomic_v_dipole(PbTe):
     df = get_parity_data(
         structures=[atoms], property='atomic_v', selection=['norm'], flatten=False
     )
-    assert np.allclose(df['target'][0][0], np.linalg.norm(v_target, axis=1))
-    assert np.allclose(df['predicted'][0][0], np.linalg.norm(v_predicted, axis=1))
+    assert np.allclose(df['target'][0][:, 0], np.linalg.norm(v_target, axis=1))
+    assert np.allclose(df['predicted'][0][:, 0], np.linalg.norm(v_predicted, axis=1))
 
 
 def test_get_parity_data_norm_atomic_v_polarizability(PbTe):
@@ -781,8 +781,8 @@ def test_get_parity_data_norm_atomic_v_polarizability(PbTe):
     correct = np.linalg.norm(voigt_6_to_full_3x3_stress(v), axis=(1, 2))
     naive = np.linalg.norm(v, axis=1)
     assert not np.allclose(correct, naive)
-    assert np.allclose(df['target'][0][0], correct)
-    assert np.allclose(df['predicted'][0][0], correct)
+    assert np.allclose(df['target'][0][:, 0], correct)
+    assert np.allclose(df['predicted'][0][:, 0], correct)
 
 
 def test_get_parity_data_norm_atomic_v_invalid_size(PbTe):
@@ -795,7 +795,7 @@ def test_get_parity_data_norm_atomic_v_invalid_size(PbTe):
     with pytest.raises(ValueError) as e:
         get_parity_data(structures=[atoms], property='atomic_v', selection=['norm'],
                         flatten=False)
-    assert 'Cannot handle selection=`norm` with property=`atomic_v` of size 4.' in str(e)
+    assert '`atomic_v_predicted` has shape (2, 4)' in str(e)
 
 
 @pytest.mark.parametrize('property, selection', [('stress', ['pressure'])])
@@ -808,12 +808,29 @@ def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
         assert len(df['target'][i]) == len(selection)
         assert len(df['target'][i]) == len(df['predicted'][i])
         for j, _ in enumerate(selection):
-            expected_target = -np.sum(structure.info[f'{property}_target'][:3]) / 3
-            expected_predicted = (
-                -np.sum(structure.info[f'{property}_predicted'][:3]) / 3
-            )
+            expected_target = np.sum(structure.info[f'{property}_target'][:3]) / 3
+            expected_predicted = np.sum(structure.info[f'{property}_predicted'][:3]) / 3
             assert np.all(df['target'][i][j] == expected_target)
             assert np.all(df['predicted'][i][j] == expected_predicted)
+
+
+def test_get_parity_data_pressure_of_compressed_cell():
+    """The pressure of a compressed cell is positive and equals the ASE pressure,
+    with the stress stored as read_structures stores it, the negative of the ASE
+    stress in GPa."""
+    from ase.calculators.emt import EMT
+    from ase.units import GPa
+    structure = bulk('Cu', 'fcc', a=3.4, cubic=True)
+    structure.calc = EMT()
+    ase_pressure = -np.trace(structure.get_stress(voigt=False)) / 3 / GPa
+    assert ase_pressure > 0
+    stress = -structure.get_stress() / GPa
+    structure.calc = None
+    structure.info['stress_target'] = stress
+    structure.info['stress_predicted'] = stress
+    df = get_parity_data([structure], 'stress', selection=['pressure'])
+    assert np.isclose(df['target'][0], ase_pressure)
+    assert np.isclose(df['predicted'][0], ase_pressure)
 
 
 @pytest.mark.parametrize(
@@ -823,6 +840,8 @@ def test_get_parity_data_pressure(TenPbTeWithInfo, property, selection):
         ('force', ['pressure'], 'Cannot calculate pressure for `force`.'),
         ('force', ['xy'], 'Selection `xy` is not compatible with property `force`.'),
         ('virial', ['zy'], 'Selection `zy` is not allowed.'),
+        ('force', ['yz'], 'Selection `yz` is not compatible with property `force`.'),
+        ('bec', ['norm'], 'Cannot handle selection=`norm` with property=`bec`.'),
     ],
 )
 def test_get_parity_data_invalid_selection(
@@ -841,7 +860,7 @@ def test_get_parity_data_invalid_selection(
     [
         (
             'bounciness',
-            '`property` must be one of the following',
+            '`property` must be one of the following: energy',
         ),
     ],
 )
@@ -932,6 +951,149 @@ def test_get_parity_data_flatten_with_selection(property, selection, TenPbTeWith
     assert list(df['component']) == list(selection) * n_structures
     assert df['target'].dtype == 'float64'
     assert df['predicted'].dtype == 'float64'
+
+
+@pytest.mark.parametrize(
+    'property, selection',
+    [
+        ('force', ['x']),
+        ('force', ['x', 'y', 'z']),
+        ('force', ['z', 'norm']),
+        ('bec', ['xy', 'yx']),
+    ],
+)
+def test_get_parity_data_flatten_per_atom_selection(property, selection):
+    """flatten=True with a selection of a per-atom property must interleave the
+    components atom by atom, as the species and component columns do, also for
+    structures with different numbers of atoms."""
+    structures = [
+        bulk('NaCl', 'rocksalt', a=5.64, cubic=True),
+        bulk('MgO', 'rocksalt', a=4.21, cubic=True).repeat(2),
+    ]
+    size = 3 if property == 'force' else 9
+    mapping = {'x': 0, 'y': 1, 'z': 2, 'xy': 1, 'yx': 3}
+    expected = {'target': [], 'predicted': [], 'species': [], 'component': []}
+    for structure in structures:
+        # component c of atom i holds 100 * i + c in the target
+        # and the negative of that in the prediction
+        values = {'target': 100.0 * np.arange(len(structure))[:, None] + np.arange(size)}
+        values['predicted'] = -values['target']
+        for stype in ['target', 'predicted']:
+            structure.arrays[f'{property}_{stype}'] = values[stype]
+        for i, symbol in enumerate(structure.symbols):
+            for select in selection:
+                for stype in ['target', 'predicted']:
+                    if select == 'norm':
+                        expected[stype].append(np.linalg.norm(values[stype][i]))
+                    else:
+                        expected[stype].append(values[stype][i, mapping[select]])
+                expected['species'].append(symbol)
+                expected['component'].append(select)
+
+    df = get_parity_data(structures, property, selection=selection, flatten=True)
+    assert np.allclose(df['target'], expected['target'])
+    assert np.allclose(df['predicted'], expected['predicted'])
+    assert list(df['species']) == expected['species']
+    assert list(df['component']) == expected['component']
+
+
+@pytest.mark.parametrize(
+    'property, n_components, labels',
+    [
+        ('force', 3, ['x', 'y', 'z']),
+        ('atomic_v', 3, ['x', 'y', 'z']),
+        ('atomic_v', 6, ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']),
+        ('bec', 9, ['xx', 'xy', 'xz', 'yx', 'yy', 'yz', 'zx', 'zy', 'zz']),
+        ('dipole', 3, ['x', 'y', 'z']),
+        ('virial', 6, ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']),
+        ('polarizability', 6, ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']),
+    ],
+)
+def test_get_parity_data_flatten_default_labels(property, n_components, labels):
+    """flatten=True without a selection labels each value with the component it holds."""
+    structures = [
+        bulk('NaCl', 'rocksalt', a=5.64, cubic=True),
+        bulk('MgO', 'rocksalt', a=4.21, cubic=True).repeat(2),
+    ]
+    for structure in structures:
+        # component c holds 100 * i + c, with i the atom index for a per-atom property
+        if property in ['force', 'atomic_v', 'bec']:
+            values = 100.0 * np.arange(len(structure))[:, None] + np.arange(n_components)
+            container = structure.arrays
+        else:
+            values = np.arange(n_components, dtype=float)
+            container = structure.info
+        container[f'{property}_target'] = values
+        container[f'{property}_predicted'] = -values
+
+    df = get_parity_data(structures, property, flatten=True)
+    assert len(df) > 0
+    assert np.array_equal(df['predicted'], -df['target'])
+    assert list(df['component']) == [labels[int(value) % 100] for value in df['target']]
+    if property in ['force', 'bec']:
+        expected_species = [symbol for structure in structures
+                            for symbol in structure.symbols for _ in range(n_components)]
+        assert list(df['species']) == expected_species
+
+
+def test_get_parity_data_selection_as_string(TenPbTeWithInfo):
+    """A selection given as a string instead of a list raises a TypeError."""
+    with pytest.raises(TypeError, match='`selection` must be a list'):
+        get_parity_data(TenPbTeWithInfo, 'virial', selection='xy')
+
+
+@pytest.mark.parametrize('property', ['force', 'bec', 'atomic_v'])
+def test_get_parity_data_per_atom_selection_without_flatten(TenPbTeWithInfo, property):
+    """flatten=False with a selection of a per-atom property returns one row per atom
+    and one column per selected component, as without a selection."""
+    for structure in TenPbTeWithInfo:
+        structure.arrays[f'{property}_predicted'] = -structure.arrays[f'{property}_target']
+    selection = ['xx', 'yy'] if property in ['bec', 'atomic_v'] else ['z', 'x']
+    indices = {'force': [2, 0], 'bec': [0, 4], 'atomic_v': [0, 1]}[property]
+    df = get_parity_data(TenPbTeWithInfo, property, selection=selection, flatten=False)
+    df_all = get_parity_data(TenPbTeWithInfo, property, flatten=False)
+    for i, structure in enumerate(TenPbTeWithInfo):
+        for stype in ['target', 'predicted']:
+            stored = structure.arrays[f'{property}_{stype}']
+            assert np.array_equal(df[stype][i], stored[:, indices])
+            assert np.array_equal(df_all[stype][i], stored)
+
+
+@pytest.mark.parametrize(
+    'property, values, expected',
+    [
+        ('force', np.zeros((2, 4)), '(n_atoms, 3)'),
+        ('atomic_v', np.zeros((2, 4)), '(n_atoms, 3) or (n_atoms, 6)'),
+        ('bec', np.zeros((2, 3, 3)), '(n_atoms, 9)'),
+        ('stress', np.zeros((3, 3)), '(6,)'),
+        ('dipole', np.array(1.0), '(3,)'),
+    ],
+)
+def test_get_parity_data_unexpected_shape(PbTe, property, values, expected):
+    """An array of a shape the property does not have raises a ValueError naming both."""
+    container = PbTe.arrays if property in ['force', 'atomic_v', 'bec'] else PbTe.info
+    container[f'{property}_target'] = values
+    container[f'{property}_predicted'] = values
+    for selection in [None, ['norm']]:
+        with pytest.raises(ValueError, match=f'`{property}_predicted` has shape') as e:
+            get_parity_data([PbTe], property, selection=selection)
+        assert expected in str(e.value)
+
+
+@pytest.mark.parametrize('selection', [[], np.array(['z', 'x']), ('z', 'x')])
+def test_get_parity_data_selection_types(TenPbTeWithInfo, selection):
+    """An empty selection returns all components, and an array or a tuple of labels
+    acts as the list of the same labels."""
+    expected_selection = list(selection) or None
+    for property in ['force', 'stress']:
+        for flatten in [True, False]:
+            df = get_parity_data(TenPbTeWithInfo, property, selection=selection,
+                                 flatten=flatten)
+            expected = get_parity_data(TenPbTeWithInfo, property,
+                                       selection=expected_selection, flatten=flatten)
+            assert list(df.columns) == list(expected.columns)
+            for column in df.columns:
+                assert all(np.array_equal(a, b) for a, b in zip(df[column], expected[column]))
 
 
 def write_mock_nep_files(fname, data):
