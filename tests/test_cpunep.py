@@ -1,4 +1,7 @@
 import contextlib
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -1713,28 +1716,103 @@ def test_dftd3_with_unsupported_functional(PbTe_bulk):
     assert 'nosuchfunctional functional is not supported' in str(e.value)
 
 
-def test_dftd3_with_too_many_neighbors(PbTe_bulk):
-    """A cutoff that needs more neighbors than the neighbor list holds is reported.
+@pytest.mark.parametrize('cubic, repeat', [(False, 1), (True, 9)])
+def test_get_potential_energy_with_too_many_neighbors(cubic, repeat):
+    """A model cutoff that needs more neighbors than the neighbor list holds is reported.
 
+    Rocksalt with a = 2.5 Å has 1044 neighbors within the cutoff of 8 Å.
     The buffers hold a fixed number of neighbors per atom, so a larger count would run
     past them.
+    The repeated cubic cell is large enough to be divided into bins.
+    """
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=2.5, cubic=cubic).repeat(repeat)
+    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    with pytest.raises(RuntimeError) as e:
+        structure.get_potential_energy()
+    assert 'An atom has 1044 neighbors' in str(e.value)
+    assert 'exceeds the 1000 neighbors per atom' in str(e.value)
+
+
+def test_dftd3_with_more_neighbors_than_the_model_list_holds(PbTe_bulk):
+    """The correction has a neighbor list of its own, sized by its cutoff.
+
+    A potential cutoff of 13 Å takes in 1188 neighbors per atom, more than the 1000 that the
+    neighbor list of the model holds.
+    The reference values agree with GPUMD to 6e-6 eV and 3e-6 eV/Å.
     """
     PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
                             dftd3=dict(functional='pbe',
                                        potential_cutoff=13,
                                        coordination_number_cutoff=6))
-    with pytest.raises(RuntimeError) as e:
-        PbTe_bulk.get_potential_energy()
-    assert 'exceeds the 1000 neighbors per atom' in str(e.value)
+    assert abs(PbTe_bulk.get_potential_energy() - (-8.9977506751)) < 1e-6
+    expected_forces = [[-0.2690146602, -0.1791889412, 0.0],
+                       [0.2690146602, 0.1791889412, 0.0]]
+    assert np.allclose(PbTe_bulk.get_forces(), expected_forces, rtol=0, atol=1e-8)
 
 
-def test_dftd3_with_too_many_neighbors_in_a_large_cell():
-    """The neighbor count is checked as well for a cell large enough to be divided into bins."""
-    structure = bulk('PbTe', crystalstructure='rocksalt', a=4, cubic=True).repeat(11)
-    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
-                            dftd3=dict(functional='pbe',
-                                       potential_cutoff=13,
-                                       coordination_number_cutoff=6))
-    with pytest.raises(RuntimeError) as e:
-        structure.get_potential_energy()
-    assert 'An atom has 1188 neighbors' in str(e.value)
+def test_dftd3_with_more_neighbors_than_the_model_list_holds_in_a_large_cell():
+    """A cell large enough to be divided into bins has the energy per atom of the primitive cell.
+
+    The cutoffs take in 1188 neighbors per atom.
+    """
+    dftd3 = dict(functional='pbe', potential_cutoff=13, coordination_number_cutoff=6)
+    energies_per_atom = []
+    for structure in (bulk('PbTe', crystalstructure='rocksalt', a=4),
+                      bulk('PbTe', crystalstructure='rocksalt', a=4, cubic=True).repeat(9)):
+        structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+        energies_per_atom.append(structure.get_potential_energy() / len(structure))
+    assert np.isclose(energies_per_atom[0], energies_per_atom[1], rtol=0, atol=1e-9)
+
+
+def test_dftd3_neighbor_list_grows_with_the_number_of_neighbors(PbTe_bulk):
+    """A calculator whose structure gains neighbors gives the energy of a new calculator."""
+    dftd3 = dict(functional='pbe', potential_cutoff=13, coordination_number_cutoff=6)
+    structure = PbTe_bulk.copy()
+    structure.set_cell(1.6 * structure.cell, scale_atoms=True)
+    structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    structure.get_potential_energy()
+
+    structure.set_cell(PbTe_bulk.cell, scale_atoms=True)
+    energy = structure.get_potential_energy()
+    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    assert energy == PbTe_bulk.get_potential_energy()
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='reads the address space from /proc')
+def test_dftd3_after_a_neighbor_list_that_does_not_fit_in_memory():
+    """A calculator whose neighbor list failed to grow still evaluates a structure that fits.
+
+    The process runs with 256 MB of address space to spare, so the neighbor list of the
+    compressed cell, 3.2e6 neighbors per atom and 360 MB, cannot be allocated.
+    """
+    script = textwrap.dedent("""
+        import resource
+        from ase.build import bulk
+        from calorine.calculators import CPUNEP
+
+        structure = bulk('PbTe', crystalstructure='rocksalt', a=6.46)
+        cell = structure.cell.copy()
+        structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
+                                dftd3=dict(functional='pbe',
+                                           potential_cutoff=150,
+                                           coordination_number_cutoff=6))
+        energy = structure.get_potential_energy()
+
+        with open('/proc/self/status') as status:
+            line = next(line for line in status if line.startswith('VmSize'))
+        address_space = int(line.split()[1]) * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (address_space + 2**28, resource.RLIM_INFINITY))
+
+        structure.set_cell(0.5 * cell, scale_atoms=True)
+        try:
+            structure.get_potential_energy()
+        except MemoryError:
+            pass
+        else:
+            raise AssertionError('the neighbor list of the compressed cell was allocated')
+
+        structure.set_cell(cell, scale_atoms=True)
+        assert structure.get_potential_energy() == energy
+    """)
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

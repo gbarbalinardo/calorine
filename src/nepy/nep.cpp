@@ -1224,7 +1224,7 @@ void find_dftd3_coordination_number(
     double R_cov_1 = dftd3para::Bohr * dftd3para::covalent_radius[z1];
     double cn_temp = 0.0;
     for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_angular[index];
       int z2 = dftd3.atomic_number[g_type[n2]];
       double R_cov_2 = dftd3para::Bohr * dftd3para::covalent_radius[z2];
@@ -1255,7 +1255,7 @@ void add_dftd3_force(
     double dc6_sum = 0.0;
     double dc8_sum = 0.0;
     for (int i1 = 0; i1 < g_NN_radial[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_radial[index];
       int z2 = dftd3.atomic_number[g_type[n2]];
       int z_small = z1, z_large = z2;
@@ -1359,7 +1359,7 @@ void add_dftd3_force_extra(
     double dc6_sum = dftd3.dc6_sum[n1];
     double dc8_sum = dftd3.dc8_sum[n1];
     for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_angular[index];
       int z2 = dftd3.atomic_number[g_type[n2]];
       double R_cov_2 = dftd3para::Bohr * dftd3para::covalent_radius[z2];
@@ -2668,6 +2668,43 @@ void NEP::compute(
   }
 }
 
+void NEP::add_dftd3(
+  const std::string& xc,
+  const double rc_potential,
+  const double rc_coordination_number,
+  const std::vector<int>& type,
+  const std::vector<double>& box,
+  const std::vector<double>& position,
+  std::vector<double>& potential,
+  std::vector<double>& force,
+  std::vector<double>& virial)
+{
+  const std::size_t N = type.size();
+  set_dftd3_para_all(xc, rc_potential, rc_coordination_number);
+
+  find_growing_neighbor_list_small_box(
+    dftd3.rc_radial, dftd3.rc_angular, N, dftd3.MN, box, position, num_cells, ebox,
+    dftd3.NN_radial, dftd3.NL_radial, dftd3.NN_angular, dftd3.NL_angular, dftd3.r12);
+  // The neighbor list stores the radial x12, y12, z12 and then the angular x12, y12, z12, each
+  // N * MN long.
+  const std::size_t size_x12 = N * dftd3.MN;
+  const double* x12_radial = dftd3.r12.data();
+  const double* y12_radial = x12_radial + size_x12;
+  const double* z12_radial = y12_radial + size_x12;
+  const double* x12_angular = z12_radial + size_x12;
+  const double* y12_angular = x12_angular + size_x12;
+  const double* z12_angular = y12_angular + size_x12;
+  find_dftd3_coordination_number(
+    dftd3, N, dftd3.NN_angular.data(), dftd3.NL_angular.data(), type.data(), x12_angular,
+    y12_angular, z12_angular);
+  add_dftd3_force(
+    dftd3, N, dftd3.NN_radial.data(), dftd3.NL_radial.data(), type.data(), x12_radial, y12_radial,
+    z12_radial, potential.data(), force.data(), virial.data());
+  add_dftd3_force_extra(
+    dftd3, N, dftd3.NN_angular.data(), dftd3.NL_angular.data(), type.data(), x12_angular,
+    y12_angular, z12_angular, force.data(), virial.data());
+}
+
 void NEP::compute_with_dftd3(
   const std::string& xc,
   const double rc_potential,
@@ -2680,23 +2717,8 @@ void NEP::compute_with_dftd3(
   std::vector<double>& virial)
 {
   compute(type, box, position, potential, force, virial);
-  const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-  set_dftd3_para_all(xc, rc_potential, rc_coordination_number);
-
-  find_neighbor_list_small_box(
-    dftd3.rc_radial, dftd3.rc_angular, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
-    NN_angular, NL_angular, r12);
-  find_dftd3_coordination_number(
-    dftd3, N, NN_angular.data(), NL_angular.data(), type.data(), r12.data() + size_x12 * 3,
-    r12.data() + size_x12 * 4, r12.data() + size_x12 * 5);
-  add_dftd3_force(
-    dftd3, N, NN_radial.data(), NL_radial.data(), type.data(), r12.data() + size_x12 * 0,
-    r12.data() + size_x12 * 1, r12.data() + size_x12 * 2, potential.data(), force.data(),
-    virial.data());
-  add_dftd3_force_extra(
-    dftd3, N, NN_angular.data(), NL_angular.data(), type.data(), r12.data() + size_x12 * 3,
-    r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, force.data(), virial.data());
+  add_dftd3(
+    xc, rc_potential, rc_coordination_number, type, box, position, potential, force, virial);
 }
 
 void NEP::compute_dftd3(
@@ -2716,7 +2738,6 @@ void NEP::compute_dftd3(
   }
 
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
     std::cout << "Type and position sizes are inconsistent.\n";
@@ -2747,21 +2768,8 @@ void NEP::compute_dftd3(
     virial[n] = 0.0;
   }
 
-  set_dftd3_para_all(xc, rc_potential, rc_coordination_number);
-
-  find_neighbor_list_small_box(
-    dftd3.rc_radial, dftd3.rc_angular, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
-    NN_angular, NL_angular, r12);
-  find_dftd3_coordination_number(
-    dftd3, N, NN_angular.data(), NL_angular.data(), type.data(), r12.data() + size_x12 * 3,
-    r12.data() + size_x12 * 4, r12.data() + size_x12 * 5);
-  add_dftd3_force(
-    dftd3, N, NN_radial.data(), NL_radial.data(), type.data(), r12.data() + size_x12 * 0,
-    r12.data() + size_x12 * 1, r12.data() + size_x12 * 2, potential.data(), force.data(),
-    virial.data());
-  add_dftd3_force_extra(
-    dftd3, N, NN_angular.data(), NL_angular.data(), type.data(), r12.data() + size_x12 * 3,
-    r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, force.data(), virial.data());
+  add_dftd3(
+    xc, rc_potential, rc_coordination_number, type, box, position, potential, force, virial);
 }
 
 void NEP::find_descriptor(
