@@ -238,15 +238,8 @@ public:
   void construct_table(double* parameters);
 #endif
 
-  bool set_dftd3_para_one(
-    const std::string& functional_input,
-    const std::string& functional_library,
-    const double s6,
-    const double a1,
-    const double s8,
-    const double a2);
   void set_dftd3_para_all(
-    const std::string& functional_input,
+    const std::string& functional,
     const double rc_potential,
     const double rc_coordination_number);
   // Adds the DFT-D3 energy, force and virial to potential, force and virial.
@@ -261,3 +254,15 @@ public:
     std::vector<double>& force,
     std::vector<double>& virial);
 };
+
+// Parameters of the DFT-D3 correction with Becke-Johnson damping, with a2 in Angstrom.
+struct DFTD3Parameters {
+  double s6;
+  double a1;
+  double s8;
+  double a2;
+};
+
+// Look up the parameters of an exchange-correlation functional, named in any case.
+// Throws std::invalid_argument for a functional without parameters.
+DFTD3Parameters find_dftd3_parameters(const std::string& functional);

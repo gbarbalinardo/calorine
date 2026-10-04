@@ -592,8 +592,21 @@ void NEPY::setSymbols(std::vector<std::string> atom_symbols) {
   _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
 }
 
+void checkDFTD3Functional(const std::string &functional) {
+  /**
+   @brief Check that the DFT-D3 correction has parameters for a functional.
+   @details Runs the parameter lookup of a calculation, which throws std::invalid_argument,
+   raised in Python as ValueError, for an unsupported functional.
+   @param functional Exchange-correlation functional, in any case.
+  */
+  find_dftd3_parameters(functional);
+}
+
 PYBIND11_MODULE(_nepy, m) {
   m.doc() = "Pybind11 interface for NEP";
+  m.def("check_dftd3_functional", &checkDFTD3Functional,
+        "Raise ValueError unless the DFT-D3 correction has parameters for the functional",
+        py::arg("functional"));
   py::class_<NEPY>(m, "NEPY")
       .def(py::init<const std::string &, int, std::vector<double>,
                     std::vector<std::string>, std::vector<double>,
