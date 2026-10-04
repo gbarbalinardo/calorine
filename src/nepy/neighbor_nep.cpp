@@ -34,22 +34,14 @@ namespace
 {
 
 // The builders count every neighbor but write only the first MN, the buffer size per atom.
-void check_neighbor_count(
-  const int N,
-  const int MN,
-  const std::vector<int>& g_NN_radial,
-  const std::vector<int>& g_NN_angular)
+int get_max_neighbor_count(
+  const int N, const std::vector<int>& g_NN_radial, const std::vector<int>& g_NN_angular)
 {
   int needed = 0;
   for (int n1 = 0; n1 < N; ++n1) {
     needed = std::max(needed, std::max(g_NN_radial[n1], g_NN_angular[n1]));
   }
-  if (needed > MN) {
-    throw std::runtime_error(
-      "An atom has " + std::to_string(needed) +
-      " neighbors within the cutoff, which exceeds the " + std::to_string(MN) +
-      " neighbors per atom that the neighbor list holds. Reduce the cutoff.");
-  }
+  return needed;
 }
 
 double get_area_one_direction(const double* a, const double* b)
@@ -207,7 +199,7 @@ void applyPbc(const int N, const double* box, double* x, double* y, double* z)
   }
 }
 
-void find_neighbor_list_large_box(
+int find_neighbor_list_large_box(
   const double rc_radial,
   const double rc_angular,
   const int N,
@@ -222,7 +214,7 @@ void find_neighbor_list_large_box(
   std::vector<int>& g_NL_angular,
   std::vector<double>& r12)
 {
-  const int size_x12 = N * MN;
+  const std::size_t size_x12 = static_cast<std::size_t>(N) * MN;
   std::vector<double> position_copy(position);
   double* g_x = position_copy.data();
   double* g_y = position_copy.data() + N;
@@ -359,19 +351,21 @@ void find_neighbor_list_large_box(
               const double distance_square = x12 * x12 + y12 * y12 + z12 * z12;
               if (distance_square < rc_radial * rc_radial) {
                 if (count_radial < MN) {
-                  g_NL_radial[count_radial * N + n1] = n2;
-                  g_x12_radial[count_radial * N + n1] = x12;
-                  g_y12_radial[count_radial * N + n1] = y12;
-                  g_z12_radial[count_radial * N + n1] = z12;
+                  const std::size_t index = static_cast<std::size_t>(count_radial) * N + n1;
+                  g_NL_radial[index] = n2;
+                  g_x12_radial[index] = x12;
+                  g_y12_radial[index] = y12;
+                  g_z12_radial[index] = z12;
                 }
                 count_radial++;
               }
               if (distance_square < rc_angular * rc_angular) {
                 if (count_angular < MN) {
-                  g_NL_angular[count_angular * N + n1] = n2;
-                  g_x12_angular[count_angular * N + n1] = x12;
-                  g_y12_angular[count_angular * N + n1] = y12;
-                  g_z12_angular[count_angular * N + n1] = z12;
+                  const std::size_t index = static_cast<std::size_t>(count_angular) * N + n1;
+                  g_NL_angular[index] = n2;
+                  g_x12_angular[index] = x12;
+                  g_y12_angular[index] = y12;
+                  g_z12_angular[index] = z12;
                 }
                 count_angular++;
               }
@@ -384,12 +378,11 @@ void find_neighbor_list_large_box(
     g_NN_angular[n1] = count_angular;
   }
 
-  check_neighbor_count(N, MN, g_NN_radial, g_NN_angular);
+  return get_max_neighbor_count(N, g_NN_radial, g_NN_angular);
 }
 
-} // namespace
-
-void find_neighbor_list_small_box(
+// Returns the largest number of neighbors of any atom.
+int find_neighbor_list(
   const double rc_radial,
   const double rc_angular,
   const int N,
@@ -407,13 +400,12 @@ void find_neighbor_list_small_box(
   bool is_small_box = get_expanded_box(rc_radial, box.data(), num_cells, ebox);
 
   if (!is_small_box) {
-    find_neighbor_list_large_box(
+    return find_neighbor_list_large_box(
       rc_radial, rc_angular, N, MN, box, position, num_cells, ebox, g_NN_radial, g_NL_radial,
       g_NN_angular, g_NL_angular, r12);
-    return;
   }
 
-  const int size_x12 = N * MN;
+  const std::size_t size_x12 = static_cast<std::size_t>(N) * MN;
   const double* g_x = position.data();
   const double* g_y = position.data() + N;
   const double* g_z = position.data() + N * 2;
@@ -455,19 +447,21 @@ void find_neighbor_list_small_box(
             double distance_square = x12 * x12 + y12 * y12 + z12 * z12;
             if (distance_square < rc_radial * rc_radial) {
               if (count_radial < MN) {
-                g_NL_radial[count_radial * N + n1] = n2;
-                g_x12_radial[count_radial * N + n1] = x12;
-                g_y12_radial[count_radial * N + n1] = y12;
-                g_z12_radial[count_radial * N + n1] = z12;
+                const std::size_t index = static_cast<std::size_t>(count_radial) * N + n1;
+                g_NL_radial[index] = n2;
+                g_x12_radial[index] = x12;
+                g_y12_radial[index] = y12;
+                g_z12_radial[index] = z12;
               }
               count_radial++;
             }
             if (distance_square < rc_angular * rc_angular) {
               if (count_angular < MN) {
-                g_NL_angular[count_angular * N + n1] = n2;
-                g_x12_angular[count_angular * N + n1] = x12;
-                g_y12_angular[count_angular * N + n1] = y12;
-                g_z12_angular[count_angular * N + n1] = z12;
+                const std::size_t index = static_cast<std::size_t>(count_angular) * N + n1;
+                g_NL_angular[index] = n2;
+                g_x12_angular[index] = x12;
+                g_y12_angular[index] = y12;
+                g_z12_angular[index] = z12;
               }
               count_angular++;
             }
@@ -479,5 +473,67 @@ void find_neighbor_list_small_box(
     g_NN_angular[n1] = count_angular;
   }
 
-  check_neighbor_count(N, MN, g_NN_radial, g_NN_angular);
+  return get_max_neighbor_count(N, g_NN_radial, g_NN_angular);
+}
+
+} // namespace
+
+void find_neighbor_list_small_box(
+  const double rc_radial,
+  const double rc_angular,
+  const int N,
+  const int MN,
+  const std::vector<double>& box,
+  const std::vector<double>& position,
+  int* num_cells,
+  double* ebox,
+  std::vector<int>& g_NN_radial,
+  std::vector<int>& g_NL_radial,
+  std::vector<int>& g_NN_angular,
+  std::vector<int>& g_NL_angular,
+  std::vector<double>& r12)
+{
+  const int needed = find_neighbor_list(
+    rc_radial, rc_angular, N, MN, box, position, num_cells, ebox, g_NN_radial, g_NL_radial,
+    g_NN_angular, g_NL_angular, r12);
+  if (needed > MN) {
+    throw std::runtime_error(
+      "An atom has " + std::to_string(needed) +
+      " neighbors within the cutoff, which exceeds the " + std::to_string(MN) +
+      " neighbors per atom that the neighbor list holds. Reduce the cutoff.");
+  }
+}
+
+void find_growing_neighbor_list_small_box(
+  const double rc_radial,
+  const double rc_angular,
+  const int N,
+  int& MN,
+  const std::vector<double>& box,
+  const std::vector<double>& position,
+  int* num_cells,
+  double* ebox,
+  std::vector<int>& g_NN_radial,
+  std::vector<int>& g_NL_radial,
+  std::vector<int>& g_NN_angular,
+  std::vector<int>& g_NL_angular,
+  std::vector<double>& r12)
+{
+  int capacity = MN;
+  while (true) {
+    g_NN_radial.resize(N);
+    g_NL_radial.resize(static_cast<std::size_t>(N) * capacity);
+    g_NN_angular.resize(N);
+    g_NL_angular.resize(static_cast<std::size_t>(N) * capacity);
+    r12.resize(static_cast<std::size_t>(N) * capacity * 6);
+    // MN changes only once the buffers hold it, so a failed allocation leaves it as it was.
+    MN = capacity;
+    const int needed = find_neighbor_list(
+      rc_radial, rc_angular, N, MN, box, position, num_cells, ebox, g_NN_radial, g_NL_radial,
+      g_NN_angular, g_NL_angular, r12);
+    if (needed <= MN) {
+      return;
+    }
+    capacity = needed;
+  }
 }

@@ -98,6 +98,11 @@ public:
     std::vector<double> cn;
     std::vector<double> dc6_sum;
     std::vector<double> dc8_sum;
+    // The correction has a neighbor list of its own, sized by its cutoff, with MN neighbors per
+    // atom.
+    int MN = 0;
+    std::vector<int> NN_radial, NL_radial, NN_angular, NL_angular;
+    std::vector<double> r12;
   };
 
   NEP();
@@ -244,4 +249,15 @@ public:
     const std::string& functional_input,
     const double rc_potential,
     const double rc_coordination_number);
+  // Adds the DFT-D3 energy, force and virial to potential, force and virial.
+  void add_dftd3(
+    const std::string& xc,
+    const double rc_potential,
+    const double rc_coordination_number,
+    const std::vector<int>& type,
+    const std::vector<double>& box,
+    const std::vector<double>& position,
+    std::vector<double>& potential,
+    std::vector<double>& force,
+    std::vector<double>& virial);
 };

@@ -37,3 +37,21 @@ void find_neighbor_list_small_box(
   std::vector<int>& g_NN_angular,
   std::vector<int>& g_NL_angular,
   std::vector<double>& r12);
+
+// Builds the lists like find_neighbor_list_small_box, with as many neighbors per atom as the
+// structure has. MN is the number of neighbors per atom that the buffers hold, which is raised
+// where needed and never lowered, and the buffers are resized to N * MN.
+void find_growing_neighbor_list_small_box(
+  const double rc_radial,
+  const double rc_angular,
+  const int N,
+  int& MN,
+  const std::vector<double>& box,
+  const std::vector<double>& position,
+  int* num_cells,
+  double* ebox,
+  std::vector<int>& g_NN_radial,
+  std::vector<int>& g_NL_radial,
+  std::vector<int>& g_NN_angular,
+  std::vector<int>& g_NL_angular,
+  std::vector<double>& r12);
