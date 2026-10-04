@@ -747,7 +747,8 @@ def _run_nep_prediction(command: str, directory: str) -> None:
     Raises
     ------
     RuntimeError
-        If the executable cannot be started or exits with an error, carrying what it printed.
+        If the executable cannot be started or ends with an error, carrying what it printed
+        and its exit status or the signal that ended it.
     """
     try:
         completed = subprocess.run([command], cwd=directory, capture_output=True)
@@ -755,7 +756,12 @@ def _run_nep_prediction(command: str, directory: str) -> None:
         raise RuntimeError(f'Failed to run `{command}` in prediction mode: {e}') from e
     if completed.returncode != 0:
         if completed.returncode < 0:
-            ending = f'killed by signal {signal.Signals(-completed.returncode).name}'
+            try:
+                name = signal.Signals(-completed.returncode).name
+            except ValueError:
+                # `signal.Signals` names only some of the real-time signals
+                name = f'{-completed.returncode}'
+            ending = f'killed by signal {name}'
         else:
             ending = f'exit status {completed.returncode}'
         # `nep` prints the keywords on which nep.in and nep.txt disagree on standard output
