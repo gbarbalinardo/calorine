@@ -488,8 +488,11 @@ directory.
 `GPUNEP.run_custom_md` and `batch_predict_properties` each hold their own `_PREVIOUS_RUN_FILES`
 tuple and `_find_previous_run_files` helper, since the two executables leave different files
 behind, listing the input and output files plus anything ending in `.out`.
-A directory holding only the `nep.txt` the model itself is loaded from is not flagged, and the
-`stderr` file of `GPUNEP` is left out because the shell creates it on every run.
+For `GPUNEP` a directory holding only the `nep.txt` the model itself is loaded from is not flagged,
+and its `stderr` file is left out because the shell creates it on every run.
+`batch_predict_properties` writes the model it reads to `nep.txt` in the run directory, also for a
+model given as a file name, so it lists `nep.txt` among the files of an earlier run and refuses a
+model file that is that `nep.txt`.
 
 ### Training setup
 
