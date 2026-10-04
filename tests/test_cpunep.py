@@ -1501,6 +1501,10 @@ def test_dftd3_cannot_be_assigned(dftd3):
         calc.dftd3 = dftd3
 
 
+_INVALID_FUNCTIONAL_MESSAGE = (
+    'The functional must be a name of printable ASCII characters without whitespace, ')
+
+
 @pytest.mark.parametrize(
     'settings, expected_message',
     [
@@ -1509,9 +1513,13 @@ def test_dftd3_cannot_be_assigned(dftd3):
         (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=6, cutoff=3),
          "unknown: ['cutoff']"),
         (dict(functional=10, potential_cutoff=10, coordination_number_cutoff=6),
-         'The functional must be a name without whitespace, not 10.'),
+         _INVALID_FUNCTIONAL_MESSAGE + 'not 10.'),
         (dict(functional='pbe 10', potential_cutoff=10, coordination_number_cutoff=6),
-         "The functional must be a name without whitespace, not 'pbe 10'."),
+         _INVALID_FUNCTIONAL_MESSAGE + "not 'pbe 10'."),
+        (dict(functional='pbe\x00junk', potential_cutoff=10, coordination_number_cutoff=6),
+         _INVALID_FUNCTIONAL_MESSAGE + "not 'pbe\\x00junk'."),
+        (dict(functional='pbe\udc80', potential_cutoff=10, coordination_number_cutoff=6),
+         _INVALID_FUNCTIONAL_MESSAGE + "not 'pbe\\udc80'."),
         (dict(functional='pbe', potential_cutoff=0, coordination_number_cutoff=6),
          'potential_cutoff must be positive, not 0.'),
         (dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=-6),
@@ -1528,6 +1536,8 @@ def test_dftd3_cannot_be_assigned(dftd3):
          'coordination_number_cutoff must be finite, not nan.'),
         (dict(functional='pbe', potential_cutoff=6, coordination_number_cutoff=8),
          'The coordination number cutoff (8.0 Å) must not exceed the potential cutoff (6.0 Å).'),
+        (dict(functional='nosuchfunctional', potential_cutoff=10, coordination_number_cutoff=6),
+         'The nosuchfunctional functional is not supported for DFT-D3 with BJ damping.'),
     ],
 )
 def test_init_with_invalid_dftd3(settings, expected_message):
@@ -1550,6 +1560,16 @@ def test_init_with_dftd3_for_unsupported_model(model_filename, dftd3):
     with pytest.raises(ValueError) as e:
         CPUNEP(model_filename, dftd3=dftd3)
     assert 'dispersion correction is available for a potential model' in str(e.value)
+
+
+def test_dftd3_functional_is_checked_after_the_model(dftd3):
+    """A missing model file and an unsupported model type are reported before the functional."""
+    dftd3 = dict(dftd3, functional='nosuchfunctional')
+    with pytest.raises(FileNotFoundError):
+        CPUNEP('tests/nep_models/nosuchmodel.txt', dftd3=dftd3)
+    with pytest.raises(ValueError) as e:
+        CPUNEP('tests/nep_models/nep4_dipole_water.txt', dftd3=dftd3)
+    assert 'available for a potential model' in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -1703,17 +1723,6 @@ def test_get_potential_energy_in_a_large_vacuum_cell():
         structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
         energies.append(structure.get_potential_energy())
     assert np.isclose(energies[0], energies[1], rtol=0, atol=1e-10)
-
-
-def test_dftd3_with_unsupported_functional(PbTe_bulk):
-    """An unsupported functional is reported instead of terminating the interpreter."""
-    PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
-                            dftd3=dict(functional='nosuchfunctional',
-                                       potential_cutoff=10,
-                                       coordination_number_cutoff=6))
-    with pytest.raises(ValueError) as e:
-        PbTe_bulk.get_potential_energy()
-    assert 'nosuchfunctional functional is not supported' in str(e.value)
 
 
 @pytest.mark.parametrize('cubic, repeat', [(False, 1), (True, 9)])

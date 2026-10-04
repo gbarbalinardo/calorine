@@ -37,6 +37,7 @@ class CPUNEP(Calculator):
         the cutoffs in Å, for example ``dict(functional='pbe', potential_cutoff=12,
         coordination_number_cutoff=6)``.
         The coordination number cutoff must not exceed the potential cutoff.
+        An unsupported functional raises :class:`ValueError` when the calculator is created.
         The energy is truncated at the potential cutoff without a switching function, as in
         GPUMD.
         Energy and forces change by a step as a pair crosses it, about 1e-4 eV per pair at
@@ -97,12 +98,15 @@ class CPUNEP(Calculator):
         self.supported_species = set(header['types'])
         self.nep_version = header['version']
 
+        if self._dftd3 is not None:
+            if self.model_type != 'potential':
+                raise ValueError('The DFT-D3 dispersion correction is available for a potential '
+                                 f'model, and this model is of type {self.model_type}.')
+            # The extension holds the parameter table, and with it the supported names.
+            _nepy.check_dftd3_functional(self._dftd3[0])
+
         # Set implemented properties -- not use class-level property
         # to avoid leaking state between calculator instances.
-        if self._dftd3 is not None and self.model_type != 'potential':
-            raise ValueError('The DFT-D3 dispersion correction is available for a potential '
-                             f'model, and this model is of type {self.model_type}.')
-
         self.implemented_properties = list(self.base_implemented_properties)
         if 'charge' in self.model_type:
             # Only available for charge models

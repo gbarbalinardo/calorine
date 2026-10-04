@@ -1244,6 +1244,9 @@ def test_dftd3_cannot_be_assigned(dftd3, tmpdir):
     'settings, expected_message',
     [
         ('pbe', 'dftd3 must be a dict, not str.'),
+        (dict(functional='pbe\x00junk', potential_cutoff=12, coordination_number_cutoff=6),
+         'The functional must be a name of printable ASCII characters without whitespace, '
+         "not 'pbe\\x00junk'."),
         (dict(functional='pbe', potential_cutoff=0.1, coordination_number_cutoff=0.1),
          'potential_cutoff must be at least 1.0 Angstrom, not 0.1.'),
     ],

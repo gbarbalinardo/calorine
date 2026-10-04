@@ -37,9 +37,14 @@ def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None
                          f'missing: {missing}, unknown: {unknown}.')
 
     functional = dftd3['functional']
-    # The extension checks the name against its parameter table.
-    if not isinstance(functional, str) or functional.split() != [functional]:
-        raise ValueError(f'The functional must be a name without whitespace, not {functional!r}.')
+    # CPUNEP checks the name against the parameter table of the extension, and GPUNEP writes it
+    # to run.in for GPUMD to check against a table with the same names, all printable ASCII.
+    # The extension reports an error as a C string, which ends at a NUL, and pybind11 refuses a
+    # lone surrogate.
+    if not (isinstance(functional, str) and functional.split() == [functional]
+            and functional.isascii() and functional.isprintable()):
+        raise ValueError('The functional must be a name of printable ASCII characters without '
+                         f'whitespace, not {functional!r}.')
 
     cutoffs = []
     for key in DFTD3_KEYS[1:]:
