@@ -1004,6 +1004,30 @@ def test_augment_expand_descriptors_has_q_134():
     assert all(v == 1.0 for v in aug.q_scaler[old_n_desc:])
 
 
+@pytest.mark.parametrize('kwargs', [{'has_q_112': True}, {'n_neuron': 12}])
+def test_augment_polarizability_reproduces_the_model(kwargs, tmp_path):
+    """Augmenting a polarizability model grows both of its networks, so the written model
+    gives the polarizability of the original one and its restart reads back."""
+    fname = 'tests/nep_models/nep4_polarizability_water.txt'
+    m = read_model(fname).set_restart_sigma()
+    aug = m.augment(**kwargs).set_restart_sigma(strategy='constant', value=0.1,
+                                                target='unset')
+    for s in aug.types:
+        for suffix in ('', '_polar'):
+            assert aug.ann_parameters[s][f'w0{suffix}'].shape == (
+                aug.n_neuron, aug.n_descriptor_radial + aug.n_descriptor_angular)
+            assert aug.restart_parameters['ann_sigma'][s][f'w0{suffix}'].shape == (
+                aug.ann_parameters[s][f'w0{suffix}'].shape)
+    aug.write(str(tmp_path / 'nep.txt'))
+    aug.write_restart(str(tmp_path / 'nep.restart'))
+    back = read_model(str(tmp_path / 'nep.txt'), restart_file=str(tmp_path / 'nep.restart'))
+    assert back.n_parameters == aug.n_parameters
+
+    conf = read('tests/example_files/polarizability/H2O.xyz')
+    np.testing.assert_allclose(get_polarizability(conf, str(tmp_path / 'nep.txt')),
+                               get_polarizability(conf, fname), atol=1e-10)
+
+
 def test_augment_add_charge_head():
     """Adding a charge head changes model_type, adds w1_charge and sqrt_epsilon_infinity."""
     m = _load_nep4()
@@ -2423,6 +2447,51 @@ def test_prune_descriptor_write_read_roundtrip(tmp_path):
     assert m2.l_max_4b == 0
     assert m2.n_parameters == pruned.n_parameters
     assert m2.n_descriptor_angular == pruned.n_descriptor_angular
+
+
+@pytest.mark.parametrize('augment_kwargs, prune_kwargs', [
+    ({'has_q_112': True}, {'has_q_112': False}),
+    ({'n_neuron': 12}, {'n_neuron': 10}),
+])
+def test_prune_polarizability_inverts_augment(augment_kwargs, prune_kwargs):
+    """Pruning what augment added to a polarizability model trims both of its networks,
+    so the original parameters are recovered exactly."""
+    m = read_model('tests/nep_models/nep4_polarizability_water.txt').set_restart_sigma()
+    pruned = m.augment(**augment_kwargs).prune(**prune_kwargs)
+    for s in m.types:
+        for name, value in m.ann_parameters[s].items():
+            np.testing.assert_array_equal(pruned.ann_parameters[s][name], value)
+            for pk in ('ann_mu', 'ann_sigma'):
+                np.testing.assert_array_equal(pruned.restart_parameters[pk][s][name],
+                                              m.restart_parameters[pk][s][name])
+    assert pruned.n_parameters == m.n_parameters
+
+
+def test_prune_polarizability_removes_descriptor_columns_from_both_networks():
+    """Disabling a descriptor term removes the same columns from w0 and w0_polar."""
+    m = read_model('tests/nep_models/nep4_polarizability_water.txt').set_restart_sigma()
+    n_per = m.n_max_angular + 1
+    start = m.n_descriptor_radial + n_per * m.l_max_3b   # the four-body block
+    pruned = m.prune(l_max_4b=0)
+    for s in m.types:
+        for name in ('w0', 'w0_polar'):
+            np.testing.assert_array_equal(
+                pruned.ann_parameters[s][name],
+                np.delete(m.ann_parameters[s][name], range(start, start + n_per), axis=1))
+
+
+@pytest.mark.parametrize('kwargs', [{'n_neuron': 8}, {'l_max_4b': 0}])
+def test_prune_polarizability_write_read_roundtrip(kwargs, tmp_path):
+    """A pruned polarizability model writes a model and a restart that read back."""
+    pruned = read_model(
+        'tests/nep_models/nep4_polarizability_water.txt').set_restart_sigma().prune(**kwargs)
+    pruned.write(str(tmp_path / 'nep.txt'))
+    pruned.write_restart(str(tmp_path / 'nep.restart'))
+    back = read_model(str(tmp_path / 'nep.txt'), restart_file=str(tmp_path / 'nep.restart'))
+    assert back.n_parameters == pruned.n_parameters
+    for s in pruned.types:
+        for name, value in pruned.ann_parameters[s].items():
+            np.testing.assert_array_equal(back.ann_parameters[s][name], value)
 
 
 def test_prune_no_restart_raises():

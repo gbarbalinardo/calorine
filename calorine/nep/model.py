@@ -519,6 +519,24 @@ def _parameter_component(name: str) -> str:
     return 'network_weights'
 
 
+# The axis along which each per-species head runs over the neurons of the hidden layer.
+# The second network of a polarizability model has the same heads with the suffix '_polar'.
+_NEURON_AXIS = {'w0': 0, 'b0': 0, 'w1': -1, 'w1_charge': -1}
+
+
+def _split_network_suffix(name: str) -> tuple[str, str]:
+    """Return the head and the network suffix of the per-species parameter *name*."""
+    head = name.removesuffix('_polar')
+    return head, name[len(head):]
+
+
+def _append_filled(array: np.ndarray, count: int, axis: int, fill: float) -> np.ndarray:
+    """Return *array* with *count* entries of value *fill* appended along *axis*."""
+    shape = list(array.shape)
+    shape[axis] = count
+    return np.concatenate([array, np.full(shape, fill)], axis=axis)
+
+
 def _leaf_get(container, key):
     """Read a parameter leaf from *container*, which is either a dict or the model itself."""
     return container[key] if isinstance(container, dict) else getattr(container, key)
@@ -2256,83 +2274,21 @@ class Model:
 
         keys = self.types
 
-        # Step 1: Expand descriptor dimensions (new columns in w0, new q_scaler entries)
+        # Step 1: Expand descriptor dimensions (new columns in w0, new q_scaler entries) and
+        # neuron count (new entries of every head along its neuron axis)
+        for s in keys:
+            for params, fill in ((new.ann_parameters[s], 0.0),
+                                 (new.restart_parameters['ann_mu'][s], 0.0),
+                                 (new.restart_parameters['ann_sigma'][s], np.nan)):
+                for name, value in params.items():
+                    head, _ = _split_network_suffix(name)
+                    if head == 'w0':
+                        value = _append_filled(value, delta_desc, 1, fill)
+                    params[name] = _append_filled(value, delta_neuron, _NEURON_AXIS[head], fill)
         if delta_desc > 0:
-            for s in keys:
-                old_w0 = new.ann_parameters[s]['w0']  # (n_neuron_old, old_n_desc)
-                new.ann_parameters[s]['w0'] = np.hstack(
-                    [old_w0, np.zeros((self.n_neuron, delta_desc))]
-                )
-                old_mu_w0 = new.restart_parameters['ann_mu'][s]['w0']
-                new.restart_parameters['ann_mu'][s]['w0'] = np.hstack(
-                    [old_mu_w0, np.zeros((self.n_neuron, delta_desc))]
-                )
-                old_sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
-                new.restart_parameters['ann_sigma'][s]['w0'] = np.hstack(
-                    [old_sigma_w0, np.full((self.n_neuron, delta_desc), np.nan)]
-                )
             new.q_scaler = list(new.q_scaler) + [1.0] * delta_desc
 
-        # Step 2: Expand neuron count (new rows in w0/b0, new columns in w1)
-        if delta_neuron > 0:
-            for s in keys:
-                # w0: append new rows
-                cur_w0 = new.ann_parameters[s]['w0']  # (n_old, new_n_desc)
-                new.ann_parameters[s]['w0'] = np.vstack(
-                    [cur_w0, np.zeros((delta_neuron, new_n_desc))]
-                )
-                # b0: append new rows
-                cur_b0 = new.ann_parameters[s]['b0']
-                new.ann_parameters[s]['b0'] = np.vstack(
-                    [cur_b0, np.zeros((delta_neuron, 1))]
-                )
-                # w1: append new columns; handle both 2D (standard) and 1D (charge)
-                cur_w1 = new.ann_parameters[s]['w1']
-                zeros_w1 = (np.zeros(delta_neuron) if cur_w1.ndim == 1
-                            else np.zeros((1, delta_neuron)))
-                new.ann_parameters[s]['w1'] = np.hstack([cur_w1, zeros_w1])
-                if 'w1_charge' in new.ann_parameters[s]:
-                    cur_wc = new.ann_parameters[s]['w1_charge']
-                    new.ann_parameters[s]['w1_charge'] = np.hstack([cur_wc, np.zeros(delta_neuron)])
-
-                # restart w0
-                cur_mu_w0 = new.restart_parameters['ann_mu'][s]['w0']
-                new.restart_parameters['ann_mu'][s]['w0'] = np.vstack(
-                    [cur_mu_w0, np.zeros((delta_neuron, new_n_desc))]
-                )
-                cur_sigma_w0 = new.restart_parameters['ann_sigma'][s]['w0']
-                new.restart_parameters['ann_sigma'][s]['w0'] = np.vstack(
-                    [cur_sigma_w0, np.full((delta_neuron, new_n_desc), np.nan)]
-                )
-                # restart b0
-                cur_mu_b0 = new.restart_parameters['ann_mu'][s]['b0']
-                new.restart_parameters['ann_mu'][s]['b0'] = np.vstack(
-                    [cur_mu_b0, np.zeros((delta_neuron, 1))]
-                )
-                cur_sigma_b0 = new.restart_parameters['ann_sigma'][s]['b0']
-                new.restart_parameters['ann_sigma'][s]['b0'] = np.vstack(
-                    [cur_sigma_b0, np.full((delta_neuron, 1), np.nan)]
-                )
-                # restart w1
-                cur_mu_w1 = new.restart_parameters['ann_mu'][s]['w1']
-                zeros_w1 = (np.zeros(delta_neuron) if cur_mu_w1.ndim == 1
-                            else np.zeros((1, delta_neuron)))
-                new.restart_parameters['ann_mu'][s]['w1'] = np.hstack([cur_mu_w1, zeros_w1])
-                cur_sigma_w1 = new.restart_parameters['ann_sigma'][s]['w1']
-                nan_w1 = (np.full(delta_neuron, np.nan) if cur_sigma_w1.ndim == 1
-                          else np.full((1, delta_neuron), np.nan))
-                new.restart_parameters['ann_sigma'][s]['w1'] = np.hstack([cur_sigma_w1, nan_w1])
-                if 'w1_charge' in new.restart_parameters['ann_mu'][s]:
-                    cur = new.restart_parameters['ann_mu'][s]['w1_charge']
-                    new.restart_parameters['ann_mu'][s]['w1_charge'] = np.hstack(
-                        [cur, np.zeros(delta_neuron)]
-                    )
-                    cur = new.restart_parameters['ann_sigma'][s]['w1_charge']
-                    new.restart_parameters['ann_sigma'][s]['w1_charge'] = np.hstack(
-                        [cur, np.full(delta_neuron, np.nan)]
-                    )
-
-        # Step 3: Add charge output head
+        # Step 2: Add charge output head
         if charge_head:
             new.model_type = 'potential_with_charges'
             new.charge_mode = charge_mode
@@ -2357,7 +2313,7 @@ class Model:
             )
             new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'] = float('nan')
 
-        # Step 4: Update header metadata
+        # Step 3: Update header metadata
         new.l_max_4b = new_l_max_4b
         new.l_max_5b = new_l_max_5b
         new.has_q_112 = new_has_q_112
@@ -2367,7 +2323,7 @@ class Model:
         new.n_descriptor_angular = new_n_desc_angular
         new.n_neuron = new_n_neuron
 
-        # Step 5: Recalculate parameter counts
+        # Step 4: Recalculate parameter counts
         _recalculate_parameter_counts(new)
 
         return new
@@ -2388,6 +2344,8 @@ class Model:
         The source model is not modified. When reducing ``n_neuron``, neurons are
         selected by importance score averaged over species:
         ``importance[n] = mean_s(||w0_s[n,:]||_2 * |w1_s[n]|)``.
+        The two networks of a polarizability model are pruned independently, each by the
+        importance of its own neurons.
 
         Surviving parameters (``mu`` and ``sigma``) are left exactly as they
         were. Use :meth:`set_restart_sigma` explicitly afterwards if you want
@@ -2488,37 +2446,27 @@ class Model:
         new = copy.deepcopy(self)
         keys = self.types
 
-        # Step 1: Neuron pruning, keeping the most important neurons
+        # Step 1: Neuron pruning, keeping the most important neurons of each network
         if new_n_neuron < self.n_neuron:
-            importances = []
-            for s in keys:
-                w0 = self.ann_parameters[s]['w0']   # (n_neuron, n_desc)
-                w1_flat = self.ann_parameters[s]['w1'].ravel()
-                if 'w1_charge' in self.ann_parameters[s]:
-                    output_norm = np.abs(w1_flat) + np.abs(self.ann_parameters[s]['w1_charge'])
-                else:
-                    output_norm = np.abs(w1_flat)
-                importances.append(np.linalg.norm(w0, axis=1) * output_norm)
+            keep_idx = {}
+            networks = {_split_network_suffix(name)[1] for name in self.ann_parameters[keys[0]]}
+            for suffix in networks:
+                importances = []
+                for s in keys:
+                    heads = self.ann_parameters[s]
+                    output_norm = np.abs(heads[f'w1{suffix}'].ravel())
+                    if f'w1_charge{suffix}' in heads:
+                        output_norm = output_norm + np.abs(heads[f'w1_charge{suffix}'])
+                    importances.append(np.linalg.norm(heads[f'w0{suffix}'], axis=1) * output_norm)
+                keep_idx[suffix] = np.sort(
+                    np.argsort(np.mean(importances, axis=0))[-new_n_neuron:])
 
-            keep_idx = np.sort(np.argsort(np.mean(importances, axis=0))[-new_n_neuron:])
-
             for s in keys:
-                new.ann_parameters[s]['w0'] = new.ann_parameters[s]['w0'][keep_idx, :]
-                new.ann_parameters[s]['b0'] = new.ann_parameters[s]['b0'][keep_idx, :]
-                w1 = new.ann_parameters[s]['w1']
-                new.ann_parameters[s]['w1'] = w1[:, keep_idx] if w1.ndim == 2 else w1[keep_idx]
-                if 'w1_charge' in new.ann_parameters[s]:
-                    new.ann_parameters[s]['w1_charge'] = (
-                        new.ann_parameters[s]['w1_charge'][keep_idx]
-                    )
-                for pk in ['ann_mu', 'ann_sigma']:
-                    rp = new.restart_parameters[pk][s]
-                    rp['w0'] = rp['w0'][keep_idx, :]
-                    rp['b0'] = rp['b0'][keep_idx, :]
-                    w1 = rp['w1']
-                    rp['w1'] = w1[:, keep_idx] if w1.ndim == 2 else w1[keep_idx]
-                    if 'w1_charge' in rp:
-                        rp['w1_charge'] = rp['w1_charge'][keep_idx]
+                for params in (new.ann_parameters[s], new.restart_parameters['ann_mu'][s],
+                               new.restart_parameters['ann_sigma'][s]):
+                    for name, value in params.items():
+                        head, suffix = _split_network_suffix(name)
+                        params[name] = np.take(value, keep_idx[suffix], axis=_NEURON_AXIS[head])
 
         # Step 2: Descriptor column pruning (disabling higher-body terms)
         n_per = self.n_max_angular + 1
@@ -2542,10 +2490,11 @@ class Model:
         if len(keep_cols) < old_n_desc:
             keep_cols = np.array(keep_cols, dtype=int)
             for s in keys:
-                new.ann_parameters[s]['w0'] = new.ann_parameters[s]['w0'][:, keep_cols]
-                for pk in ['ann_mu', 'ann_sigma']:
-                    rp = new.restart_parameters[pk][s]
-                    rp['w0'] = rp['w0'][:, keep_cols]
+                for params in (new.ann_parameters[s], new.restart_parameters['ann_mu'][s],
+                               new.restart_parameters['ann_sigma'][s]):
+                    for name, value in params.items():
+                        if _split_network_suffix(name)[0] == 'w0':
+                            params[name] = value[:, keep_cols]
             new.q_scaler = [new.q_scaler[i] for i in keep_cols]
 
         # Step 3: Charge head removal
