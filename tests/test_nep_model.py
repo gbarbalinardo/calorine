@@ -1,8 +1,10 @@
 import tempfile
+import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
+from ase import Atoms
 from ase.build import bulk
 from ase.io import read
 
@@ -38,6 +40,146 @@ def test_read_potential_zbl_typewise_cutoff_factor():
         rewritten = read_model(tmp.name)
     assert rewritten.zbl == (0.75, 1.5)
     assert rewritten.zbl_typewise_cutoff_factor == 0.7
+
+
+FLEXIBLE_ZBL_FILE = 'tests/nep_models/nep4_zbl_flexible_CH.txt'
+# the fixture is nep4_v3.8_CH_zbl.txt with `zbl 0 0` and a table with distinct cutoffs per pair
+_FLEXIBLE_ZBL_CUTOFFS = {('C', 'C'): (1.0, 2.0), ('C', 'H'): (0.8, 1.6), ('H', 'H'): (0.6, 1.2)}
+
+
+def test_read_flexible_zbl():
+    """The table GPUMD appends after q_scaler for a flexible ZBL potential is read by pair."""
+    model = read_model(FLEXIBLE_ZBL_FILE)
+    reference = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
+    assert model.zbl == (0.0, 0.0)
+    assert list(model.zbl_parameters) == [('C', 'C'), ('C', 'H'), ('H', 'H')]
+    universal = [0.18175, 3.1998, 0.50986, 0.94229, 0.28022, 0.4029, 0.02817, 0.20162]
+    for pair, cutoffs in _FLEXIBLE_ZBL_CUTOFFS.items():
+        assert np.array_equal(model.zbl_parameters[pair], list(cutoffs) + universal)
+    # the table is not part of the trained parameters
+    assert model.n_parameters == reference.n_parameters
+    assert model.q_scaler == reference.q_scaler
+    assert reference.zbl_parameters is None
+
+
+def test_read_flexible_zbl_truncated_table(tmp_path):
+    """A table with fewer values than one row per pair is reported."""
+    lines = Path(FLEXIBLE_ZBL_FILE).read_text().splitlines()
+    filename = tmp_path / 'nep.txt'
+    filename.write_text('\n'.join(lines[:-1]) + '\n')
+    with pytest.raises(ValueError, match='file may be truncated'):
+        read_model(str(filename))
+
+
+def _three_species_flexible_zbl_file(tmp_path):
+    """Writes nep_cm0.txt (Ba, Ti, O) as a flexible ZBL model to tmp_path and returns its name.
+
+    Row k of the table, counted in file order, has an inner cutoff of 0.5 + 0.1 k Å.
+    """
+    lines = Path('tests/nep_models/nep_cm0.txt').read_text().splitlines()
+    assert lines[0].split() == ['nep4', '3', 'Ba', 'Ti', 'O']
+    lines[0] = 'nep4_zbl 3 Ba Ti O'
+    lines.insert(1, 'zbl 0 0')
+    universal = [0.18175, 3.1998, 0.50986, 0.94229, 0.28022, 0.4029, 0.02817, 0.20162]
+    for k in range(6):
+        rc_inner = 0.5 + 0.1 * k
+        lines.extend(f'{v:15.7e}' for v in [rc_inner, 2 * rc_inner] + universal)
+    filename = tmp_path / 'nep_flexible_zbl_BaTiO.txt'
+    filename.write_text('\n'.join(lines) + '\n')
+    return str(filename)
+
+
+def test_read_flexible_zbl_pair_order_three_species(tmp_path):
+    """The rows of the table follow the pairs 1-1, 1-2, 1-3, 2-2, 2-3, 3-3."""
+    model = read_model(_three_species_flexible_zbl_file(tmp_path))
+    expected_pairs = [('Ba', 'Ba'), ('Ba', 'Ti'), ('Ba', 'O'),
+                      ('Ti', 'Ti'), ('Ti', 'O'), ('O', 'O')]
+    assert list(model.zbl_parameters) == expected_pairs
+    for k, pair in enumerate(expected_pairs):
+        assert np.isclose(model.zbl_parameters[pair][0], 0.5 + 0.1 * k)
+
+
+def test_reorder_flexible_zbl_three_species_prediction_invariance(tmp_path):
+    """reorder() permutes the table in the order CPUNEP reads it for more than two species."""
+    filename = _three_species_flexible_zbl_file(tmp_path)
+    structure = Atoms('BaTiO', positions=[[0, 0, 0], [1.3, 0, 0], [0.4, 1.0, 0.3]],
+                      cell=[10, 10, 10], pbc=True)
+    structure.calc = CPUNEP(filename)
+    reference_energy = structure.get_potential_energy()
+    for order in (['O', 'Ba', 'Ti'], ['Ti', 'O', 'Ba']):
+        read_model(filename).reorder(order).write(str(tmp_path / 'nep.txt'))
+        structure.calc = CPUNEP(str(tmp_path / 'nep.txt'))
+        assert np.isclose(structure.get_potential_energy(), reference_energy,
+                          atol=1e-10, rtol=0)
+
+
+def test_write_flexible_zbl_without_table_raises(tmp_path):
+    """A model with `zbl 0 0` cannot be written without the table GPUMD reads after it."""
+    model = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
+    model.zbl = [0, 0]
+    with pytest.raises(ValueError, match='zbl_parameters'):
+        model.write(str(tmp_path / 'nep.txt'))
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda table: table.pop(('H', 'H')), 'no entry for the pair H-H'),
+    (lambda table: table.update({('C', 'H'): np.zeros(11)}), '10 values'),
+])
+def test_write_invalid_flexible_zbl_table_raises(tmp_path, change, message):
+    """An incomplete or malformed table is refused before an existing file is replaced."""
+    model = read_model(FLEXIBLE_ZBL_FILE)
+    change(model.zbl_parameters)
+    filename = tmp_path / 'nep.txt'
+    filename.write_text('existing\n')
+    with pytest.raises(ValueError, match=message):
+        model.write(str(filename))
+    assert filename.read_text() == 'existing\n'
+
+
+def test_write_flexible_zbl_with_list_cutoffs(tmp_path):
+    """The table is written whether zbl is held as a tuple or as a list."""
+    model = read_model(FLEXIBLE_ZBL_FILE)
+    model.zbl = [0.0, 0.0]
+    model.write(str(tmp_path / 'nep.txt'))
+    assert (tmp_path / 'nep.txt').read_text() == Path(FLEXIBLE_ZBL_FILE).read_text().replace(
+        'nep4_zbl 2 C H \n', 'nep4_zbl 2 C H\n')
+
+
+def test_write_nepfile_writes_zblfile(tmp_path):
+    """write_nepfile writes zbl.in beside nep.in, one row of ten values per pair, in the order
+    nep reads it."""
+    model = read_model(FLEXIBLE_ZBL_FILE).reorder(['H', 'C'])
+    model.write_nepfile(str(tmp_path / 'nep.in'))
+    rows = np.loadtxt(tmp_path / 'zbl.in')
+    assert rows.shape == (3, 10)
+    for row, pair in zip(rows, [('H', 'H'), ('C', 'H'), ('C', 'C')]):
+        assert np.allclose(row[:2], _FLEXIBLE_ZBL_CUTOFFS[pair], rtol=1e-7, atol=0)
+
+
+def test_write_nepfile_universal_zbl_writes_no_zblfile(tmp_path):
+    """nep takes a zbl.in file for a flexible ZBL potential, so none is written otherwise."""
+    read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt').write_nepfile(str(tmp_path / 'nep.in'))
+    assert not (tmp_path / 'zbl.in').exists()
+
+
+def test_write_nepfile_invalid_flexible_zbl_table_writes_nothing(tmp_path):
+    """An incomplete table is refused before nep.in is written."""
+    model = read_model(FLEXIBLE_ZBL_FILE)
+    del model.zbl_parameters[('H', 'H')]
+    with pytest.raises(ValueError, match='no entry for the pair H-H'):
+        model.write_nepfile(str(tmp_path / 'nep.in'))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_keep_species_flexible_zbl(tmp_path):
+    """keep_species() drops the ZBL pairs of the removed species."""
+    model = read_model(FLEXIBLE_ZBL_FILE).keep_species(['H'])
+    assert list(model.zbl_parameters) == [('H', 'H')]
+    assert np.array_equal(model.zbl_parameters[('H', 'H')][:2], _FLEXIBLE_ZBL_CUTOFFS[('H', 'H')])
+    model.write(str(tmp_path / 'nep.txt'))
+    rewritten = read_model(str(tmp_path / 'nep.txt'))
+    assert np.array_equal(rewritten.zbl_parameters[('H', 'H')],
+                          model.zbl_parameters[('H', 'H')])
 
 
 def test_read_potential_nep4_pbte():
@@ -1749,6 +1891,23 @@ def test_add_species_errors_wrong_version():
         m.add_species(['Bi'])
 
 
+def test_remove_species_flexible_zbl_incomplete_table(tmp_path):
+    """remove_species() drops the pairs of the removed species and leaves the validation of
+    the table to the writers."""
+    model = read_model(_three_species_flexible_zbl_file(tmp_path))
+    del model.zbl_parameters[('Ba', 'O')]
+    removed = model.remove_species(['Ti'])
+    assert list(removed.zbl_parameters) == [('Ba', 'Ba'), ('O', 'O')]
+    with pytest.raises(ValueError, match='no entry for the pair Ba-O'):
+        removed.write(str(tmp_path / 'nep.txt'))
+
+
+def test_add_species_errors_flexible_zbl():
+    m = read_model(FLEXIBLE_ZBL_FILE)
+    with pytest.raises(ValueError, match='flexible ZBL'):
+        m.add_species(['O'])
+
+
 def test_add_species_errors_typewise_without_cutoffs():
     m = read_model(
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
@@ -1902,12 +2061,15 @@ def test_training_parameters_use_typewise_cutoff_zbl():
     assert 'use_typewise_cutoff_zbl' not in p
 
 
-def test_training_parameters_flexible_zbl_warns():
-    """A flexible ZBL potential cannot be expressed in nep.in, which is reported."""
+def test_training_parameters_flexible_zbl():
+    """The zbl keyword enables ZBL, and nep requires a value from 1 to 4 Å, which it does not
+    use when zbl.in is present, so the value does not depend on the table."""
     m = read_model('tests/nep_models/nep4_v3.8_CH_zbl.txt')
     m.zbl = (0.0, 0.0)
-    with pytest.warns(UserWarning, match='flexible ZBL'):
-        m.training_parameters
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        p = m.training_parameters
+    assert p['zbl'] == 2.0
 
 
 def test_training_parameters_inconsistent_zbl_cutoffs_warn():

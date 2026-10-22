@@ -1,6 +1,7 @@
 import copy
+import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import product
 from typing import Any
@@ -286,6 +287,44 @@ def _sort_descriptor_parameters(parameters: list[float],
             (n_max_angular + 1, n_basis_angular + 1)
         )
     return radial_descriptor_weights, angular_descriptor_weights
+
+
+# inner and outer cutoff followed by the eight coefficients of the screening function
+_N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR = 10
+
+
+def _is_flexible_zbl(zbl: Sequence[float] | None) -> bool:
+    """Returns whether the ZBL cutoffs mark a flexible ZBL potential, which GPUMD writes as
+    ``zbl 0 0`` and recognizes by both cutoffs being zero."""
+    return zbl is not None and zbl[0] == 0 and zbl[1] == 0
+
+
+def _flexible_zbl_pairs(types: Sequence[str]) -> list[tuple[str, str]]:
+    """Returns the pairs of species in the order of the flexible ZBL table in ``nep.txt``,
+    which is 1-1, 1-2, ..., 1-n, 2-2, ..., n-n as read by ``src/force/nep.cu`` of GPUMD."""
+    return [(types[i], types[j]) for i in range(len(types)) for j in range(i, len(types))]
+
+
+def _flexible_zbl_rows(types: Sequence[str],
+                       zbl_parameters: dict[tuple[str, str], np.ndarray] | None,
+                       ) -> list[np.ndarray]:
+    """Returns the rows of a flexible ZBL table in the order of :func:`_flexible_zbl_pairs`,
+    taking each pair in either order of its species, and raises if one is missing or malformed.
+    """
+    if zbl_parameters is None:
+        raise ValueError('A model with zbl (0, 0) has a flexible ZBL potential, whose '
+                         'parameters have to be set in zbl_parameters.')
+    rows = []
+    for s1, s2 in _flexible_zbl_pairs(types):
+        row = zbl_parameters.get((s1, s2), zbl_parameters.get((s2, s1)))
+        if row is None:
+            raise ValueError(f'zbl_parameters has no entry for the pair {s1}-{s2}.')
+        row = np.asarray(row, dtype=float)
+        if row.shape != (_N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR,):
+            raise ValueError(f'zbl_parameters must hold {_N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR} '
+                             f'values for each pair, got shape {row.shape} for {s1}-{s2}.')
+        rows.append(row)
+    return rows
 
 
 def _number_of_output_biases(is_model_with_charges: bool) -> int:
@@ -853,6 +892,11 @@ class Model:
         Optional typewise cutoff factor for the ZBL potential, corresponding to an
         optional third value on the ``zbl`` line in ``nep.txt`` when
         ``use_typewise_cutoff_zbl`` is enabled during training. ``None`` if not set.
+    zbl_parameters : dict[tuple[str, str], np.ndarray] | None
+        Parameters of a flexible ZBL potential, for which :attr:`zbl` is ``(0, 0)``.
+        One array per pair of species, with the species of a pair in either order, holding
+        the inner and outer cutoff in Å followed by the eight coefficients of the screening
+        function. ``None`` for a model with the universal ZBL potential or without one.
     n_basis_radial : int
         Number of radial basis functions :math:`n_\mathrm{basis}^\mathrm{R}`.
     n_basis_angular : int
@@ -952,6 +996,7 @@ class Model:
 
     zbl: tuple[float, float] = None
     zbl_typewise_cutoff_factor: float = None
+    zbl_parameters: dict[tuple[str, str], np.ndarray] = None
     max_neighbors_radial: int = None
     max_neighbors_angular: int = None
 
@@ -960,6 +1005,7 @@ class Model:
         'q_scaler',
         'radial_descriptor_weights',
         'angular_descriptor_weights',
+        'zbl_parameters',
     ]
 
     def __str__(self) -> str:
@@ -990,7 +1036,8 @@ class Model:
                 ]
         for fld in self._special_fields:
             d = getattr(self, fld)
-            # print('xxx', fld, d)
+            if d is None:
+                continue
             if fld.endswith('descriptor_weights'):
                 dim = list(d.values())[0].shape
             elif fld == 'ann_parameters':
@@ -1023,7 +1070,8 @@ class Model:
             with ZBL repulsion, and ``charge_mode`` for a charge-aware model. ``zbl`` is the
             single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
             cutoff is always half of it), not the ``(inner, outer)`` pair stored in
-            :attr:`zbl`.
+            :attr:`zbl`. For a flexible ZBL potential, ``zbl`` is 2 Å and only enables ZBL,
+            since ``nep`` takes the cutoffs from ``zbl.in``.
 
         Raises
         ------
@@ -1061,12 +1109,9 @@ class Model:
         }
         if self.zbl is not None:
             zbl_inner, zbl_outer = self.zbl
-            if zbl_inner == 0 and zbl_outer == 0:
-                # GPUMD writes `zbl 0 0` for a flexible ZBL potential, which is requested by
-                # placing a `zbl.in` file next to `nep.in` rather than through a keyword.
-                warn('This model uses a flexible ZBL potential, which cannot be expressed in '
-                     'nep.in. Place the zbl.in file of the model next to nep.in and set the '
-                     'zbl cutoff by hand.')
+            if _is_flexible_zbl(self.zbl):
+                # `nep` takes the cutoffs from `zbl.in` and only requires a value from 1 to 4 Å
+                zbl_outer = 2.0
             elif abs(zbl_inner - 0.5 * zbl_outer) > 1e-6 * abs(zbl_outer):
                 warn(f'The ZBL cutoffs of this model, {zbl_inner} and {zbl_outer} Å, are not '
                      'expressible in nep.in, where the inner cutoff is always half of the '
@@ -1094,6 +1139,9 @@ class Model:
         value of the model, with a warning naming what was dropped, since such a value refers
         to whichever model that file was written for and not to this one.
 
+        For a flexible ZBL potential, the table of :attr:`zbl_parameters` is written to a
+        ``zbl.in`` file in the directory of :attr:`filename`, which is where ``nep`` reads it.
+
         Parameters
         ----------
         filename
@@ -1106,7 +1154,8 @@ class Model:
         Raises
         ------
         ValueError
-            If :attr:`model_type` is not one of the known model types.
+            If :attr:`model_type` is not one of the known model types, or if the table of a
+            flexible ZBL potential is incomplete or malformed.
 
         Example
         -------
@@ -1123,6 +1172,9 @@ class Model:
             >>> extended.write_nepfile('new/nep.in', parameters)
 
         """
+        zbl_rows = None
+        if _is_flexible_zbl(self.zbl):
+            zbl_rows = _flexible_zbl_rows(self.types, self.zbl_parameters)
         model_parameters = self.training_parameters
         merged = dict(model_parameters)
         discarded = []
@@ -1157,6 +1209,11 @@ class Model:
             warn('The following nep.in parameters were overridden by the model:\n'
                  + '\n'.join(lines))
         _write_nepfile(filename, merged)
+        if zbl_rows is not None:
+            # `nep` reads the table of a flexible ZBL potential from `zbl.in` in its directory
+            with open(os.path.join(os.path.dirname(filename), 'zbl.in'), 'w') as f:
+                for row in zbl_rows:
+                    f.write(' '.join(f'{v:15.7e}' for v in row) + '\n')
 
     @property
     def n_frozen_parameters(self) -> int | None:
@@ -1323,6 +1380,11 @@ class Model:
             key: value for key, value in new.angular_descriptor_weights.items()
             if key[0] in types_to_keep and key[1] in types_to_keep
         }
+        if new.zbl_parameters is not None:
+            new.zbl_parameters = {
+                key: value for key, value in new.zbl_parameters.items()
+                if key[0] in types_to_keep and key[1] in types_to_keep
+            }
 
         # Prune typewise cutoff lists so remaining species map to correct cutoffs
         if isinstance(self.radial_cutoff, list):
@@ -1477,13 +1539,19 @@ class Model:
         ------
         ValueError
             If the model version is not 4, if ``restart_parameters`` are not
-            loaded, if any species is already in the model, or if typewise
+            loaded, if any species is already in the model, if typewise
             cutoffs are used and ``radial_cutoff``/``angular_cutoff`` are not
-            provided.
+            provided, or if the model has a flexible ZBL potential, which has
+            no parameters for the pairs the new species form.
         """
         if self.version != 4:
             raise ValueError(
                 f'add_species() only supports NEP4 models; got version {self.version}.'
+            )
+        if _is_flexible_zbl(self.zbl):
+            raise ValueError(
+                'add_species() does not support a model with a flexible ZBL potential, '
+                'which has no zbl_parameters for the pairs the new species form.'
             )
         for s in species:
             if s in self.types:
@@ -1586,6 +1654,9 @@ class Model:
             `nep.restart` format. Defaults to None.
         """
         _require_nep4(self.version)
+        zbl_rows = []
+        if _is_flexible_zbl(self.zbl):
+            zbl_rows = _flexible_zbl_rows(self.types, self.zbl_parameters)
         with open(filename, 'w') as f:
             # header
             version_name = f'nep{self.version}'
@@ -1670,6 +1741,10 @@ class Model:
             # scaler
             for v in self.q_scaler:
                 f.write(f'{v:15.7e}\n')
+
+            for row in zbl_rows:
+                for v in row:
+                    f.write(f'{v:15.7e}\n')
 
         if restart_file is not None:
             self.write_restart(restart_file)
@@ -2654,8 +2729,14 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         + (data['n_max_angular'] + 1) * (data['n_basis_angular'] + 1)
     )
     data['n_parameters'] = n_ann_parameters + n_descriptor_weights + n_descriptor
+    # a flexible ZBL potential appends its table after q_scaler, which is not a trained parameter
+    is_flexible_zbl = _is_flexible_zbl(data.get('zbl'))
+    n_zbl_parameters = 0
+    if is_flexible_zbl:
+        n_zbl_parameters = _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR * n_types * (n_types + 1) // 2
+    n_values = len(parameters) - n_zbl_parameters
     is_polarizability_model = data['model_type'] == 'polarizability'
-    if data['n_parameters'] + n_ann_parameters == len(parameters):
+    if data['n_parameters'] + n_ann_parameters == n_values:
         data['n_parameters'] += n_ann_parameters
         if not is_polarizability_model:
             raise ValueError(
@@ -2665,16 +2746,16 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                 'modify the header in the nep.txt file to enable parsing '
                 f'`nep{data["version"]}_polarizability`.\n'
             )
-    if len(parameters) < data['n_parameters']:
+    if n_values < data['n_parameters']:
         raise ValueError(
             'Invalid model file; expected '
-            f'{data["n_parameters"]} parameter values, found {len(parameters)} '
+            f'{data["n_parameters"] + n_zbl_parameters} parameter values, found {len(parameters)} '
             '-- file may be truncated'
         )
-    elif len(parameters) > data['n_parameters']:
+    elif n_values > data['n_parameters']:
         raise ValueError(
             'Invalid model file; expected '
-            f'{data["n_parameters"]} parameter values, found {len(parameters)} '
+            f'{data["n_parameters"] + n_zbl_parameters} parameter values, found {len(parameters)} '
             '-- file may contain extra or corrupted data'
         )
     data['n_ann_parameters'] = n_ann_parameters
@@ -2685,7 +2766,10 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     n2 = n1 + n_descriptor_weights
     data['ann_parameters'] = parameters[:n1]
     descriptor_weights = np.array(parameters[n1:n2])
-    data['q_scaler'] = parameters[n2:]
+    data['q_scaler'] = parameters[n2:n_values]
+    if is_flexible_zbl:
+        table = np.reshape(parameters[n_values:], (-1, _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR))
+        data['zbl_parameters'] = dict(zip(_flexible_zbl_pairs(data['types']), table))
 
     # add ann parameters to data dict
     ann_groups = data['types']

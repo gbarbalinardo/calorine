@@ -107,6 +107,23 @@ def test_potential_model_matches_cpunep(nep4_PbTe, PbTe_structures):
 
 
 @pytest.mark.gpumd
+def test_flexible_zbl_model_matches_cpunep(tmp_path):
+    """The NEP executable reads the table of a flexible ZBL model from the zbl.in written
+    beside nep.in, and predicts what CPUNEP gives."""
+    filename = 'tests/nep_models/nep4_zbl_flexible_CH.txt'
+    # the C-C, C-H and H-H distances all lie within the ZBL range of their pair
+    structure = Atoms('CCHH', positions=[[0, 0, 0], [1.1, 0, 0], [0, 0.9, 0], [0.5, 0.9, 0.6]],
+                      cell=[10, 10, 10], pbc=True)
+    results = batch_predict_properties([structure], filename, directory=str(tmp_path))
+    assert (tmp_path / 'zbl.in').exists()
+    reference = structure.copy()
+    reference.calc = CPUNEP(filename)
+    assert np.allclose(results[0].get_potential_energy(), reference.get_potential_energy(),
+                       rtol=0, atol=ATOL_ENERGY)
+    assert np.allclose(results[0].get_forces(), reference.get_forces(), rtol=0, atol=ATOL_FORCES)
+
+
+@pytest.mark.gpumd
 def test_qnep_charge_mode1_matches_cpunep(nep_cm1, qnep_structure):
     """Charges and Born effective charges from a charge_mode=1 qNEP model should
     agree with per-structure CPUNEP evaluation. This also exercises the dummy

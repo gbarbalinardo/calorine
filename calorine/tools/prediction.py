@@ -9,7 +9,7 @@ from ase.calculators.singlepoint import SinglePointCalculator
 from ase.units import GPa
 
 from calorine.env import calorine_getenv
-from calorine.nep.io import read_structures, write_nepfile, write_structures
+from calorine.nep.io import read_structures, write_structures
 from calorine.nep.model import Model, read_model
 from calorine.nep.nep import _run_nep_prediction, set_default_cell
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
@@ -20,7 +20,7 @@ from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3
 # produces, the latter covered by the `.out` suffix. Mirrors
 # `_PREVIOUS_RUN_FILES` in calorine/calculators/gpunep.py, but lists the files of
 # the `nep` executable rather than those of `gpumd`.
-_PREVIOUS_RUN_FILES = ('nep.in', 'nep.txt', 'train.xyz')
+_PREVIOUS_RUN_FILES = ('nep.in', 'nep.txt', 'train.xyz', 'zbl.in')
 
 
 def _find_previous_run_files(directory: str) -> list[str]:
@@ -115,8 +115,7 @@ def batch_predict_properties(
 
     # `training_parameters` carries every nep.in keyword that describes the model, including
     # `model_type` and, for a charge-aware model, `charge_mode` and the muNEP head layout
-    parameters = dict(model_obj.training_parameters)
-    parameters['prediction'] = 1
+    parameters = model_obj.training_parameters
     model_type_int = parameters['model_type']
     # This is the set the dispatch below handles, which is why it is written here rather
     # than read from `_MODEL_TYPE_TO_INT`: a model type added to that mapping has to reach
@@ -141,7 +140,7 @@ def batch_predict_properties(
 
     try:
         model_obj.write(os.path.join(directory, 'nep.txt'))
-        write_nepfile(os.path.join(directory, 'nep.in'), parameters)
+        model_obj.write_nepfile(os.path.join(directory, 'nep.in'), {'prediction': 1})
 
         prepared_structures = []
         for structure in structures:
