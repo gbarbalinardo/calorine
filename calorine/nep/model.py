@@ -78,6 +78,15 @@ def _check_l_max_4b(l_max_4b: int | None) -> None:
         raise ValueError(f'l_max_4b must be 0 or 2; got {l_max_4b!r}.')
 
 
+def _check_l_max_5b(l_max_5b: int | None) -> None:
+    """Raises a ValueError unless ``l_max_5b`` is ``None`` or a non-negative integer."""
+    if l_max_5b is None:
+        return
+    if isinstance(l_max_5b, bool) or not isinstance(l_max_5b, (int, np.integer)) \
+            or l_max_5b < 0:
+        raise ValueError(f'l_max_5b must be a non-negative integer; got {l_max_5b!r}.')
+
+
 def _same_nepfile_value(supplied: Any, model_value: Any) -> bool:
     """Returns whether two values of a ``nep.in`` keyword agree, comparing token by token and
     numerically where both tokens are numbers, so that e.g. ``6`` and ``6.0`` agree.
@@ -574,6 +583,53 @@ def _append_filled(array: np.ndarray, count: int, axis: int, fill: float) -> np.
     shape = list(array.shape)
     shape[axis] = count
     return np.concatenate([array, np.full(shape, fill)], axis=axis)
+
+
+# The higher-body descriptor terms, in the order in which the descriptor fills their blocks of
+# n_max_angular + 1 components after the three-body terms (find_q in src/nepy/nep_utilities.h).
+_HIGHER_BODY_TERMS = ('l_max_4b', 'l_max_5b', 'has_q_112', 'has_q_123', 'has_q_233', 'has_q_134')
+
+# MAX_DIM and MAX_DIM_ANGULAR in src/nepy/nep_utilities.h and in GPUMD, which size fixed
+# buffers.
+_MAX_N_DESCRIPTOR = 103
+_MAX_N_DESCRIPTOR_ANGULAR = 90
+
+
+def _resolve_higher_body_terms(model: 'Model', requested: Iterable) -> list[int]:
+    """Return the higher-body terms of *model* with the values *requested* applied, both
+    ordered as ``_HIGHER_BODY_TERMS``. ``None`` keeps the current value, and a given value is
+    stored as 0 or 2 for ``l_max_4b`` and as 0 or 1 otherwise."""
+    return [getattr(model, name) if value is None
+            else (2 if name == 'l_max_4b' else 1) * int(bool(value))
+            for name, value in zip(_HIGHER_BODY_TERMS, requested)]
+
+
+def _kept_descriptor_columns(model: 'Model',
+                             new_terms: list[int]) -> tuple[list[int], list[int]]:
+    """Return the positions of the descriptor components that *model* keeps when its
+    higher-body terms take the values *new_terms*, ordered as ``_HIGHER_BODY_TERMS``, in the
+    old and in the new layout."""
+    n_per = model.n_max_angular + 1
+    old_cols = list(range(model.n_descriptor_radial + n_per * model.l_max_3b))
+    new_cols = list(old_cols)
+    old_offset = new_offset = len(old_cols)
+    for name, new_val in zip(_HIGHER_BODY_TERMS, new_terms):
+        old_val = getattr(model, name)
+        if old_val > 0 and new_val > 0:
+            old_cols.extend(range(old_offset, old_offset + n_per))
+            new_cols.extend(range(new_offset, new_offset + n_per))
+        old_offset += n_per * (old_val > 0)
+        new_offset += n_per * (new_val > 0)
+    return old_cols, new_cols
+
+
+def _insert_filled_columns(array: np.ndarray, columns: list[int], n_columns: int,
+                           fill: float) -> np.ndarray:
+    """Return an array of *n_columns* columns of value *fill*, with the columns of *array*
+    placed at the positions *columns*."""
+    expanded = np.full((array.shape[0], n_columns), fill)
+    expanded[:, columns] = array
+    return expanded
 
 
 def _leaf_get(container, key):
@@ -2235,7 +2291,8 @@ class Model:
         l_max_4b
             Target 4-body flag, 0 or 2; must be >= current. ``None`` leaves unchanged.
         l_max_5b
-            Target 5-body l_max value; must be >= current. ``None`` leaves unchanged.
+            Target 5-body flag. A positive value enables the term and is stored as 1, and
+            ``0`` on a model with the term raises. ``None`` leaves unchanged.
         has_q_112
             ``True`` enables the q_112 5-body descriptor; ``None`` or ``False`` leaves
             the current state unchanged (disabling an already-enabled term raises).
@@ -2270,9 +2327,9 @@ class Model:
         Raises
         ------
         ValueError
-            If ``restart_parameters`` is not loaded, if ``n_neuron`` or an ``l_max_*``
-            target is smaller than the current value, if ``l_max_4b`` is neither 0 nor 2,
-            if a ``has_q_*`` flag attempts to
+            If ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
+            current value, if ``l_max_4b`` is neither 0 nor 2,
+            if a higher-body term attempts to
             disable an already-enabled term, or if ``charge_head=True`` on a model that
             is not of type ``potential`` or comes with a non-positive
             ``sqrt_epsilon_infinity``.
@@ -2288,21 +2345,11 @@ class Model:
                 'use prune() to reduce.'
             )
         _check_l_max_4b(l_max_4b)
-        if l_max_4b is not None and l_max_4b < self.l_max_4b:
-            raise ValueError(
-                f'l_max_4b ({l_max_4b}) must be >= current l_max_4b ({self.l_max_4b}); '
-                'use prune() to disable.'
-            )
-        if l_max_5b is not None and l_max_5b < self.l_max_5b:
-            raise ValueError(
-                f'l_max_5b ({l_max_5b}) must be >= current l_max_5b ({self.l_max_5b}); '
-                'use prune() to disable.'
-            )
-        for flag_val, name in [
-            (has_q_112, 'has_q_112'), (has_q_123, 'has_q_123'), (has_q_233, 'has_q_233'),
-            (has_q_134, 'has_q_134')
-        ]:
-            if flag_val is False and getattr(self, name):
+        _check_l_max_5b(l_max_5b)
+        new_terms = _resolve_higher_body_terms(
+            self, (l_max_4b, l_max_5b, has_q_112, has_q_123, has_q_233, has_q_134))
+        for name, new_value in zip(_HIGHER_BODY_TERMS, new_terms):
+            if getattr(self, name) and not new_value:
                 raise ValueError(
                     f'Cannot disable {name} via augment(); '
                     'use prune() to disable descriptor terms.'
@@ -2329,23 +2376,19 @@ class Model:
         new = copy.deepcopy(self)
 
         # Resolve new structural parameters
-        new_l_max_4b = l_max_4b if l_max_4b is not None else self.l_max_4b
-        new_l_max_5b = l_max_5b if l_max_5b is not None else self.l_max_5b
-        new_has_q_112 = int(has_q_112) if has_q_112 is not None else self.has_q_112
-        new_has_q_123 = int(has_q_123) if has_q_123 is not None else self.has_q_123
-        new_has_q_233 = int(has_q_233) if has_q_233 is not None else self.has_q_233
-        new_has_q_134 = int(has_q_134) if has_q_134 is not None else self.has_q_134
         new_n_neuron = n_neuron if n_neuron is not None else self.n_neuron
 
-        new_l_max_enh = (self.l_max_3b
-                         + (new_l_max_4b > 0) + (new_l_max_5b > 0)
-                         + (new_has_q_112 > 0) + (new_has_q_123 > 0) + (new_has_q_233 > 0)
-                         + (new_has_q_134 > 0))
+        new_l_max_enh = self.l_max_3b + sum(value > 0 for value in new_terms)
         new_n_desc_angular = (self.n_max_angular + 1) * new_l_max_enh
-        old_n_desc = self.n_descriptor_radial + self.n_descriptor_angular
         new_n_desc = self.n_descriptor_radial + new_n_desc_angular
-        delta_desc = new_n_desc - old_n_desc
+        if new_n_desc > _MAX_N_DESCRIPTOR or new_n_desc_angular > _MAX_N_DESCRIPTOR_ANGULAR:
+            raise ValueError(
+                f'The augmented model would have {new_n_desc} descriptor components, '
+                f'{new_n_desc_angular} of them angular; GPUMD and CPUNEP support at most '
+                f'{_MAX_N_DESCRIPTOR}, {_MAX_N_DESCRIPTOR_ANGULAR} of them angular.'
+            )
         delta_neuron = new_n_neuron - self.n_neuron
+        _, kept_in_new = _kept_descriptor_columns(self, new_terms)
 
         keys = self.types
 
@@ -2358,10 +2401,10 @@ class Model:
                 for name, value in params.items():
                     head, _ = _split_network_suffix(name)
                     if head == 'w0':
-                        value = _append_filled(value, delta_desc, 1, fill)
+                        value = _insert_filled_columns(value, kept_in_new, new_n_desc, fill)
                     params[name] = _append_filled(value, delta_neuron, _NEURON_AXIS[head], fill)
-        if delta_desc > 0:
-            new.q_scaler = list(new.q_scaler) + [1.0] * delta_desc
+        new.q_scaler = _insert_filled_columns(
+            np.array([new.q_scaler]), kept_in_new, new_n_desc, 1.0)[0].tolist()
 
         # Step 2: Add charge output head
         if charge_head:
@@ -2389,12 +2432,8 @@ class Model:
             new.restart_parameters['ann_sigma']['sqrt_epsilon_infinity'] = float('nan')
 
         # Step 3: Update header metadata
-        new.l_max_4b = new_l_max_4b
-        new.l_max_5b = new_l_max_5b
-        new.has_q_112 = new_has_q_112
-        new.has_q_123 = new_has_q_123
-        new.has_q_233 = new_has_q_233
-        new.has_q_134 = new_has_q_134
+        for name, value in zip(_HIGHER_BODY_TERMS, new_terms):
+            setattr(new, name, value)
         new.n_descriptor_angular = new_n_desc_angular
         new.n_neuron = new_n_neuron
 
@@ -2435,9 +2474,8 @@ class Model:
             Target 4-body flag, 0 or 2; must be <= current. Setting to ``0`` removes the
             4-body angular descriptor block. ``None`` leaves unchanged.
         l_max_5b
-            Target 5-body l_max; must be <= current. Setting to ``0`` removes the
-            5-body angular descriptor block. Reducing to a lower non-zero value is
-            a header-only change (descriptor dimensions unchanged). ``None`` leaves
+            Target 5-body flag. ``0`` removes the 5-body angular descriptor block, and a
+            positive value on a model with the term keeps it, stored as 1. ``None`` leaves
             unchanged.
         has_q_112
             ``False`` disables and removes the q_112 descriptor block. ``None``
@@ -2470,12 +2508,6 @@ class Model:
         """
         # --- Resolve target values ---
         new_n_neuron = n_neuron if n_neuron is not None else self.n_neuron
-        new_l_max_4b = l_max_4b if l_max_4b is not None else self.l_max_4b
-        new_l_max_5b = l_max_5b if l_max_5b is not None else self.l_max_5b
-        new_has_q_112 = 0 if has_q_112 is False else self.has_q_112
-        new_has_q_123 = 0 if has_q_123 is False else self.has_q_123
-        new_has_q_233 = 0 if has_q_233 is False else self.has_q_233
-        new_has_q_134 = 0 if has_q_134 is False else self.has_q_134
 
         # --- Validate ---
         if self.version != 4:
@@ -2483,26 +2515,16 @@ class Model:
                 f'prune() only supports NEP4 models; got version {self.version}.'
             )
         _check_l_max_4b(l_max_4b)
+        _check_l_max_5b(l_max_5b)
         if new_n_neuron > self.n_neuron:
             raise ValueError(
                 f'n_neuron ({new_n_neuron}) must be <= current n_neuron ({self.n_neuron}); '
                 'use augment() to increase.'
             )
-        if new_l_max_4b > self.l_max_4b:
-            raise ValueError(
-                f'l_max_4b ({new_l_max_4b}) must be <= current l_max_4b ({self.l_max_4b}); '
-                'use augment() to increase.'
-            )
-        if new_l_max_5b > self.l_max_5b:
-            raise ValueError(
-                f'l_max_5b ({new_l_max_5b}) must be <= current l_max_5b ({self.l_max_5b}); '
-                'use augment() to increase.'
-            )
-        for flag_val, name in [
-            (has_q_112, 'has_q_112'), (has_q_123, 'has_q_123'),
-            (has_q_233, 'has_q_233'), (has_q_134, 'has_q_134')
-        ]:
-            if flag_val is True:
+        requested = (l_max_4b, l_max_5b, has_q_112, has_q_123, has_q_233, has_q_134)
+        for name, value in zip(_HIGHER_BODY_TERMS, requested):
+            # A has_q_* flag of True is invalid even for an enabled term.
+            if value and (name.startswith('has_q_') or not getattr(self, name)):
                 raise ValueError(
                     f'Cannot enable {name} via prune(); '
                     'use augment() to enable descriptor terms.'
@@ -2544,22 +2566,8 @@ class Model:
                         params[name] = np.take(value, keep_idx[suffix], axis=_NEURON_AXIS[head])
 
         # Step 2: Descriptor column pruning (disabling higher-body terms)
-        n_per = self.n_max_angular + 1
-        hb_terms = [
-            (self.l_max_4b, new_l_max_4b),
-            (self.l_max_5b, new_l_max_5b),
-            (self.has_q_112, new_has_q_112),
-            (self.has_q_123, new_has_q_123),
-            (self.has_q_233, new_has_q_233),
-            (self.has_q_134, new_has_q_134),
-        ]
-        keep_cols = list(range(self.n_descriptor_radial + n_per * self.l_max_3b))
-        col_offset = len(keep_cols)
-        for old_val, new_val in hb_terms:
-            if old_val > 0:
-                if new_val > 0:
-                    keep_cols.extend(range(col_offset, col_offset + n_per))
-                col_offset += n_per
+        new_terms = _resolve_higher_body_terms(self, requested)
+        keep_cols, _ = _kept_descriptor_columns(self, new_terms)
 
         old_n_desc = self.n_descriptor_radial + self.n_descriptor_angular
         if len(keep_cols) < old_n_desc:
@@ -2590,17 +2598,10 @@ class Model:
 
         # Step 4: Update header fields
         new.n_neuron = new_n_neuron
-        new.l_max_4b = new_l_max_4b
-        new.l_max_5b = new_l_max_5b
-        new.has_q_112 = new_has_q_112
-        new.has_q_123 = new_has_q_123
-        new.has_q_233 = new_has_q_233
-        new.has_q_134 = new_has_q_134
+        for name, value in zip(_HIGHER_BODY_TERMS, new_terms):
+            setattr(new, name, value)
 
-        new_l_max_enh = (self.l_max_3b
-                         + (new_l_max_4b > 0) + (new_l_max_5b > 0)
-                         + (new_has_q_112 > 0) + (new_has_q_123 > 0) + (new_has_q_233 > 0)
-                         + (new_has_q_134 > 0))
+        new_l_max_enh = self.l_max_3b + sum(value > 0 for value in new_terms)
         new.n_descriptor_angular = (self.n_max_angular + 1) * new_l_max_enh
 
         # Step 5: Recalculate parameter counts
