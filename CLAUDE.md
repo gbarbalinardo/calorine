@@ -351,6 +351,22 @@ it is set.
 There are no `radial_typewise_cutoff_factor`/`angular_typewise_cutoff_factor` counterparts, since
 `nep.txt` carries no such fields.
 
+A flexible ZBL potential is marked by `zbl 0 0` and appends a table after `q_scaler`, 10 values
+per pair of species in the order 1-1, 1-2, ..., n-n.
+`read_model()` reads it into `Model.zbl_parameters`, keyed by pair, and `Model.write()` writes it
+back, with `_flexible_zbl_pairs` as the one definition of the pair order.
+`_is_flexible_zbl` decides from `Model.zbl` alone whether a model is flexible, and every consumer
+goes through it, so a stale `zbl_parameters` on a universal model is ignored.
+`_flexible_zbl_rows` validates the table, and `Model.write` and `Model.write_nepfile` call it
+before opening a file.
+The table is excluded from `n_parameters`, being fixed by `zbl.in` instead of trained, and
+`nep.restart` does not carry it.
+`_flexible_zbl_rows` takes each pair in either order of its species, so `reorder` leaves the table
+as it is, while `remove_species` drops the pairs of the removed species and `add_species` refuses
+such a model.
+`nep` reads the table from `zbl.in` instead of `nep.txt`, which `Model.write_nepfile` writes next
+to `nep.in`.
+
 `Model.charge_mode` (0, 1 or 2) records which qNEP Ewald-summation variant a
 `potential_with_charges` model uses, meaning real plus reciprocal space or reciprocal space only,
 and round-trips through `read_model()` and `Model.write()`.
@@ -411,7 +427,7 @@ BEC components by `sqrt_eps_inf`.
 `None` when no restart is loaded.
 `Model.parameter_counts` is a per-component dict whose values are `{'total', 'frozen', 'unset'}`
 with a restart loaded and `{'total'}` only without one.
-A useful invariant, which holds for all 16 readable models in `tests/nep_models/`: the
+A useful invariant, which holds for all 17 readable models in `tests/nep_models/`: the
 `parameter_counts` totals plus `len(q_scaler)` equal `n_parameters`.
 
 ### Registering a new parameter head
@@ -468,20 +484,24 @@ Two keywords are only partly model-determined.
 A `flip_charge` value following the mode on a `charge_mode` line configures the training run, so it
 is kept while the mode itself comes from the model.
 `use_typewise_cutoff_zbl` may appear bare, which requests the default factor of 0.7.
-Two model states cannot be expressed in `nep.in` at all and are reported with a warning rather than
-written out wrongly: a flexible ZBL potential (`zbl 0 0` in `nep.txt`, requested by placing a
-`zbl.in` file next to `nep.in`) and ZBL cutoffs whose inner value is not half the outer one.
+A flexible ZBL potential (`zbl 0 0` in `nep.txt`) needs a `zbl.in` file next to `nep.in`, which
+`Model.write_nepfile` writes.
+Its `zbl` keyword only enables ZBL, and `training_parameters` emits 2 Å, since `nep` requires a
+value from 1 to 4 Å and takes the cutoffs from `zbl.in`.
+A pair of ZBL cutoffs whose inner value is not half the outer one cannot be expressed in `nep.in`
+and is reported with a warning.
 
 ### Batch prediction and run directories
 
 `calorine.tools.batch_predict_properties` (`calorine/tools/prediction.py`) evaluates a NEP model for
 a list of structures in one pass by driving the `prediction` mode of the `nep` executable.
-It writes `nep.in`, `nep.txt` and `train.xyz` to a temporary or given directory, runs `nep`, and
-parses the result via `calorine.nep.io.read_structures`.
+It writes `nep.in`, `nep.txt` and `train.xyz` to a temporary or given directory, plus `zbl.in`
+for a flexible ZBL model, runs `nep`, and parses the result via `calorine.nep.io.read_structures`.
 This is substantially faster than evaluating structures one at a time with `CPUNEP` or `GPUNEP`,
 since all structures transfer to the GPU in a single pass.
-It takes the whole `nep.in` keyword set from `Model.training_parameters` rather than mapping
-`model_type` and `charge_mode` itself, so that derivation stays in one place.
+It writes `nep.in` and `zbl.in` through `Model.write_nepfile`, which takes the whole `nep.in`
+keyword set from `Model.training_parameters` rather than mapping `model_type` and `charge_mode`
+itself, so that derivation stays in one place.
 
 Reusing a run directory warns on the files of an earlier run, naming them, not on a non-empty
 directory.
