@@ -1131,7 +1131,7 @@ def set_up_output_for_testing(reference_structures, model_type, charge_mode, tmp
         for k, structure in enumerate(reference_structures[stype]):
             data = structure.info
             data['name'] = f'{stype}_k{k}'
-            if model_type == 0:
+            if model_type in (0, 3):
                 data['energy_target'] = [structure.get_potential_energy()]
                 data['force_target'] = structure.get_forces()
                 data['virial_target'] = \
@@ -1194,7 +1194,8 @@ def set_up_output_for_testing(reference_structures, model_type, charge_mode, tmp
 
 
 @pytest.mark.parametrize(
-    'model_type,charge_mode', [(0, 0), (1, 0), (2, 0), (0, 1), (0, 2), (0, 3), (3, 0)]
+    'model_type,charge_mode',
+    [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3), (4, 0)]
 )
 def test_read_structures_potential(tmpdir, model_type, charge_mode):
     """Read output from NEP training."""
@@ -1207,17 +1208,17 @@ def test_read_structures_potential(tmpdir, model_type, charge_mode):
     set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir)
 
     # check that we fail for non-supported model types
-    if model_type > 2:
+    if model_type > 3:
         with pytest.raises(ValueError) as e:
             _ = read_structures(tmpdir)
-            assert 'Unknown model_type' in str(e)
+        assert 'Unknown model_type' in str(e)
         return
 
     # check that we fail for non-supported charge modes
     if charge_mode > 2:
         with pytest.raises(ValueError) as e:
             _ = read_structures(tmpdir)
-            assert 'Unknown charge_mode' in str(e)
+        assert 'Unknown charge_mode' in str(e)
         return
 
     # read structures from file
@@ -1325,6 +1326,30 @@ def test_read_structures_atomic_v_mode_1():
         assert structure.arrays['atomic_v_target'].shape == (2, 3)
     assert np.allclose(train[0].arrays['atomic_v_predicted'][0], adip[0, :3])
     assert np.allclose(test[0].arrays['atomic_v_target'][0], adip[i, 3:])
+
+
+def test_read_structures_temperature():
+    """Read the output of a temperature model"""
+    folder = './tests/example_files/temperature'
+    train, test = read_structures(folder)
+    assert [s.info['temperature'] for s in train] == [300, 600, 900, 1200, 1500, 1800]
+    assert [s.info['temperature'] for s in test] == [450, 1050]
+
+    for stype, structures in [('train', train), ('test', test)]:
+        energy = np.loadtxt(f'{folder}/energy_{stype}.out')
+        force = np.loadtxt(f'{folder}/force_{stype}.out').reshape(len(structures), -1, 6)
+        virial = np.loadtxt(f'{folder}/virial_{stype}.out')
+        stress = np.loadtxt(f'{folder}/stress_{stype}.out')
+        for k, s in enumerate(structures):
+            assert np.allclose(s.info['energy_predicted'], energy[k, :1])
+            assert np.allclose(s.info['energy_target'], energy[k, 1:])
+            assert np.allclose(s.arrays['force_predicted'], force[k, :, :3])
+            assert np.allclose(s.arrays['force_target'], force[k, :, 3:])
+            for sname, data in [('virial', virial), ('stress', stress)]:
+                assert np.allclose(s.info[f'{sname}_predicted'],
+                                   nep_reduced6_to_ase_voigt6(data[k, :6]))
+                assert np.allclose(s.info[f'{sname}_target'],
+                                   nep_reduced6_to_ase_voigt6(data[k, 6:]))
 
 
 def test_read_structures_virials_invalid_virial_shape(tmp_path):

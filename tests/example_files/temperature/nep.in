@@ -1,0 +1,9 @@
+model_type 3
+version 4
+type 2 Au Cu
+cutoff 4 4
+n_max 2 2
+basis_size 4 4
+l_max 4 0 0
+neuron 3
+generation 1000

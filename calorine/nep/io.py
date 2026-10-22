@@ -248,6 +248,11 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     structure, so that case is expected and passes silently.
     A missing `train.xyz` is reported as a warning.
 
+    For a temperature model (``model_type 3``) the energy is the free energy at the
+    temperature given by the ``temperature`` key in `train.xyz` and `test.xyz`.
+    ``structure.info['temperature']`` holds it when the key is written in lowercase.
+    `nep` also accepts the key in other cases, which ASE stores as written.
+
     Parameters
     ----------
     dirname
@@ -278,7 +283,8 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     # in main_nep/structure.cu). It is therefore the negative of `atoms.get_stress()`,
     # which is in eV/Å^3. BEC's 9 columns are left as is (row-major, see
     # BEC_FULL9_ORDER) -- BEC is not symmetric, so no Voigt form applies.
-    if model_type == 0:
+    # a temperature model (3) writes the same files as a potential (0)
+    if model_type in [0, 3]:
         charge_mode = nep_info.get('charge_mode', [0])[0]
         if charge_mode not in [0, 1, 2]:
             raise ValueError(f'Unknown charge_mode: {charge_mode}')
