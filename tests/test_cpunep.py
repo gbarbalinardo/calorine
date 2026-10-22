@@ -835,6 +835,32 @@ def test_qnep_forces_agree_with_finite_differences(BTO, nep_file):
     np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-4, rtol=0)
 
 
+@pytest.mark.parametrize(
+    'nep_file',
+    [
+        'tests/nep_models/nep_cm1.txt',
+        'tests/nep_models/nep_cm2.txt',
+    ],
+)
+def test_qnep_results_independent_of_an_earlier_larger_cell(BTO, nep_file):
+    """A qNEP model gives the same results for a cell whether or not the calculator
+    evaluated a cell with more k-points before it."""
+    small = BTO.repeat(2)
+    small.rattle(0.02, seed=3)
+    small.calc = CPUNEP(nep_file)
+
+    large = small.copy()
+    large.set_cell(1.25 * small.cell, scale_atoms=True)
+    large.calc = CPUNEP(nep_file)
+    large.get_potential_energy()
+    large.set_cell(small.cell)
+    large.positions = small.positions
+
+    assert large.get_potential_energy() == small.get_potential_energy()
+    np.testing.assert_array_equal(large.get_forces(), small.get_forces())
+    np.testing.assert_array_equal(large.get_stress(), small.get_stress())
+
+
 @pytest.mark.gpumd
 def test_CPU_GPU_equivalent(PbTe):
     """Assert that the CPU and GPU implementation are equivalent"""
