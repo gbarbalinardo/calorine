@@ -455,9 +455,13 @@ How many output biases a network pass carries comes from
 All of `read_model`, `Model.read_restart`, `_sort_ann_parameters` and
 `_recalculate_parameter_counts` call it, so the count that slices the ANN block cannot differ from
 the count that parses it.
-It is 2 for a charge model, `sqrt_epsilon_infinity` preceding the global bias, and 1 otherwise, and
-it counts **one network pass**: a polarizability model runs two, which is why `read_restart`
-doubles `n_base_ann` afterwards rather than doubling the bias count.
+It is 2 for a charge model, `sqrt_epsilon_infinity` preceding the global bias, and 1 otherwise.
+It counts the biases of **one network pass**.
+The number of passes comes from `_number_of_network_passes(model_type)`, which is 2 for a
+polarizability model and 1 otherwise.
+`read_model`, `Model.read_restart` and `_recalculate_parameter_counts` multiply the parameters of
+one pass by it.
+`read_model` and `Model.read_restart` also pass it to `_sort_ann_parameters`.
 If a new model type changes the bias layout, change that helper and nothing else.
 
 ### Writing nep.in from a model
