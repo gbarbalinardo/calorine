@@ -1,3 +1,4 @@
+import os
 import warnings
 
 import numpy as np
@@ -294,6 +295,25 @@ def test_model_file_in_the_run_directory_is_refused(tmp_path, PbTe_structures):
     with pytest.raises(ValueError, match='run directory'):
         batch_predict_properties(PbTe_structures, str(filename), directory=str(tmp_path))
     assert filename.read_text() == original
+
+
+@pytest.mark.parametrize('link', [os.symlink, os.link])
+@pytest.mark.parametrize('filename', ['nep.in', 'nep.txt', 'train.xyz', 'zbl.in'])
+def test_input_file_linked_from_the_run_directory_is_left_unchanged(tmp_path, filename, link):
+    """A run replaces a link among its input files instead of writing through it."""
+    target = tmp_path / 'unrelated.txt'
+    target.write_text('unrelated\n')
+    directory = tmp_path / 'run'
+    directory.mkdir()
+    link(target, directory / filename)
+    # A flexible ZBL model, so that zbl.in is written as well.
+    model = read_model('tests/nep_models/nep4_zbl_flexible_CH.txt')
+    structure = Atoms('CH', positions=[[0, 0, 0], [1.1, 0, 0]], cell=[10, 10, 10], pbc=True)
+    # The command fails only after the input files are written.
+    with pytest.warns(UserWarning, match='earlier run'), pytest.raises(RuntimeError):
+        batch_predict_properties([structure], model, command='nonexistent_nep_command_xyz',
+                                 directory=str(directory))
+    assert target.read_text() == 'unrelated\n'
 
 
 def test_command_from_environment_variable(monkeypatch, nep4_PbTe, PbTe_structures):
