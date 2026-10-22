@@ -488,6 +488,10 @@ Two keywords are only partly model-determined.
 A `flip_charge` value following the mode on a `charge_mode` line configures the training run, so it
 is kept while the mode itself comes from the model.
 `use_typewise_cutoff_zbl` may appear bare, which requests the default factor of 0.7.
+A supplied `l_max` line is compared as `nep` reads it, as C integers padded with the defaults of
+`nep` and with the four-body flag as a truth value.
+A field that `nep` rejects, such as `4.0`, is reported with a warning.
+`l_max 4 1 0` agrees with a model whose `l_max` is `[4, 2]`.
 A flexible ZBL potential (`zbl 0 0` in `nep.txt`) needs a `zbl.in` file next to `nep.in`, which
 `Model.write_nepfile` writes.
 Its `zbl` keyword only enables ZBL, and `training_parameters` emits 2 Å, since `nep` requires a

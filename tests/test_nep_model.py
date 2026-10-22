@@ -2335,6 +2335,46 @@ def test_write_nepfile_bare_use_typewise_cutoff_zbl_agrees_with_default(tmp_path
         m.write_nepfile(str(tmp_path / 'nep.in'), {'use_typewise_cutoff_zbl': ''})
 
 
+@pytest.mark.parametrize('model_l_max, supplied', [
+    ((4, 2, 0), [4, 2, 0]),
+    ((4, 2, 0), '4 2 0 0 0 0 0'),
+    ((4, 2, 0), [4, 1]),
+    ((4, 0, 0), [4, 0, 0]),
+    ((4, 2, 1), [4, 1, 1, 0]),
+    ((4, 2, 0), '+4 0x2'),
+    ((8, 2, 0), '010 2'),
+])
+def test_write_nepfile_no_warning_for_l_max_nep_reads_alike(tmp_path, model_l_max, supplied):
+    """`nep` reads the fields as C integers, pads the l_max line with its defaults and reads
+    the four-body flag as a truth value, so these lines describe the same model."""
+    import warnings
+
+    m = _load_nep4()
+    m.l_max_3b, m.l_max_4b, m.l_max_5b = model_l_max
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', UserWarning)
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'l_max': supplied})
+
+
+@pytest.mark.parametrize('model_l_max, supplied, message', [
+    ((4, 0, 0), [4], 'l_max: 4 -> 4 0'),
+    ((4, 0, 0), [4, 0, 1], 'l_max: 4 0 1 -> 4 0'),
+    ((4, 0, 0), [4, 'x'], 'l_max: 4 x -> 4 0'),
+    ((4, 0, 0), [4.0, 0], r'l_max: 4\.0 0 -> 4 0'),
+    ((4, 0, 0), '４ ０', 'l_max: ４ ０ -> 4 0'),
+    ((8, 2, 0), '08 2', 'l_max: 08 2 -> 8 2'),
+    ((4, 2, 1.0), '4 x', r'l_max: 4 x -> 4 2 1\.0'),
+])
+def test_write_nepfile_warns_for_l_max_nep_reads_differently(
+        tmp_path, model_l_max, supplied, message):
+    """A bare `l_max 4` includes the four-body term, and `nep` rejects a field that is not a
+    C integer in ASCII digits, such as `4.0`, a fullwidth digit, or `08`."""
+    m = _load_nep4()
+    m.l_max_3b, m.l_max_4b, m.l_max_5b = model_l_max
+    with pytest.warns(UserWarning, match=message):
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'l_max': supplied})
+
+
 def test_write_nepfile_type_precedes_cutoff(tmp_path):
     """The nep executable rejects a cutoff line that precedes the type line, so the order
     has to hold even when the supplied parameters list cutoff first."""

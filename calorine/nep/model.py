@@ -47,6 +47,13 @@ _MODEL_PARAMETERS = (
 # the factor that the `nep` executable uses when `use_typewise_cutoff_zbl` carries no value
 _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT = 0.7
 
+# the values that the `nep` executable assumes for fields missing from the `l_max` line,
+# `L_max`, `has_q_222`, `has_q_1111`, `has_q_112`, `has_q_123`, `has_q_233` and `has_q_134`
+_L_MAX_NEP_DEFAULTS = (4, 1, 0, 0, 0, 0, 0)
+
+# an integer as `nep` reads it with `strtol(..., 0)`, in hexadecimal, octal or decimal notation
+_C_INTEGER = re.compile(r'([+-]?)(?:0[xX]([0-9a-fA-F]+)|(0[0-7]*)|([1-9][0-9]*))')
+
 
 def _nepfile_tokens(value: Any) -> list[str]:
     """Returns the value of a ``nep.in`` keyword as the list of whitespace separated tokens
@@ -114,6 +121,45 @@ def _same_nepfile_value(supplied: Any, model_value: Any) -> bool:
         if abs(value_left - value_right) > 1e-6 * (abs(value_left) + abs(value_right)):
             return False
     return True
+
+
+def _c_integer(token: str) -> int | None:
+    """Returns a ``nep.in`` field as the integer ``nep`` reads it, or ``None`` if ``nep``
+    rejects it.
+
+    Parameters
+    ----------
+    token
+        Field to parse.
+    """
+    match = _C_INTEGER.fullmatch(token)
+    if match is None:
+        return None
+    sign, hexadecimal, octal, decimal = match.groups()
+    if hexadecimal is not None:
+        number = int(hexadecimal, 16)
+    elif octal is not None:
+        number = int(octal, 8)
+    else:
+        number = int(decimal)
+    return -number if sign == '-' else number
+
+
+def _l_max_as_read_by_nep(value: Any) -> list[int] | None:
+    """Returns the ``l_max`` line of ``nep.in`` as ``nep`` reads it, padded with its defaults
+    and with the four-body flag reduced to 0 or 1, or ``None`` if ``nep`` rejects a field.
+
+    Parameters
+    ----------
+    value
+        Value of the ``l_max`` keyword.
+    """
+    fields = [_c_integer(token) for token in _nepfile_tokens(value)]
+    if not fields or None in fields:
+        return None
+    fields += _L_MAX_NEP_DEFAULTS[len(fields):]
+    fields[1] = int(bool(fields[1]))
+    return fields
 
 
 def _format_nepfile_value(value: Any) -> str:
@@ -1269,6 +1315,14 @@ class Model:
             elif key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
                 # the bare keyword requests the default factor
                 value = _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT
+            elif key == 'l_max':
+                # `nep` pads the line with its defaults and compares the four-body flag,
+                # written as 2 to `nep.txt`, as a truth value
+                supplied_l_max = _l_max_as_read_by_nep(value)
+                if supplied_l_max is None \
+                        or supplied_l_max != _l_max_as_read_by_nep(model_value):
+                    discarded.append((key, value, model_value))
+                continue
             elif key == 'charge_mode':
                 # `charge_mode <mode> [flip_charge]`, where flip_charge configures the
                 # training run rather than the model and is therefore kept
