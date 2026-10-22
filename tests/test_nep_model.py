@@ -19,6 +19,7 @@ from calorine.nep import (
 from calorine.nep.model import (
     _get_nep_contents,
     _get_restart_contents,
+    _number_of_network_passes,
     _number_of_output_biases,
     _parse_nep_version,
     _restart_leaf_for,
@@ -786,6 +787,34 @@ def test_read_malformed_restart_empty_line(tmp_path):
     assert 'Empty line number 1' in str(e)
 
 
+@pytest.mark.parametrize('edit,message', [
+    (lambda rows: rows[:-1], 'expected 2281 parameter values, found 2280 -- file may be truncated'),
+    (lambda rows: rows + ['1.0 0.1'],
+     'expected 2281 parameter values, found 2282 -- file may contain extra or corrupted data'),
+])
+def test_read_restart_with_wrong_number_of_parameters(tmp_path, edit, message):
+    """The restart file must hold one row per parameter of the model."""
+    model = read_model('tests/nep_models/nep4_PbTe.txt')
+    rows = Path('tests/nep_models/nep4_PbTe.restart').read_text().splitlines()
+    p = tmp_path / 'nep.restart'
+    p.write_text('\n'.join(edit(rows)) + '\n')
+    with pytest.raises(ValueError) as e:
+        model.read_restart(p)
+    assert message in str(e)
+
+
+def test_read_polarizability_restart_with_one_network_pass(tmp_path):
+    """A polarizability restart holding a single network pass is truncated."""
+    model = read_model('tests/nep_models/nep4_polarizability_water.txt')
+    model.set_restart_sigma(strategy='constant', value=0.1).write_restart(tmp_path / 'full')
+    rows = (tmp_path / 'full').read_text().splitlines()
+    p = tmp_path / 'nep.restart'
+    p.write_text('\n'.join(rows[model.n_ann_parameters:]) + '\n')
+    with pytest.raises(ValueError) as e:
+        model.read_restart(p)
+    assert 'expected 2658 parameter values, found 1637 -- file may be truncated' in str(e)
+
+
 @pytest.mark.parametrize('version_token', ['nep1337', 'nep3', 'nep5'])
 def test_read_invalid_nep_version(tmp_path, version_token):
     """Should fail, raising a ValueError, for any NEP version other than 4."""
@@ -976,6 +1005,23 @@ def test_read_too_many_parameters(tmp_path):
     with pytest.raises(ValueError) as e:
         read_model(p)
     assert 'file may contain extra or corrupted data' in str(e)
+
+
+@pytest.mark.parametrize('edit,message', [
+    (lambda lines: lines[:-1], 'found 2706 -- file may be truncated'),
+    (lambda lines: lines[:-1021], 'found 1686 -- file may be truncated'),
+    (lambda lines: lines + ['1.0'], 'found 2708 -- file may contain extra or corrupted data'),
+    (lambda lines: lines + ['1.0'] * 1021,
+     'found 3728 -- file may contain extra or corrupted data'),
+])
+def test_read_polarizability_model_with_wrong_number_of_parameters(tmp_path, edit, message):
+    """The expected count of a polarizability model covers both network passes."""
+    lines = Path('tests/nep_models/nep4_polarizability_water.txt').read_text().splitlines()
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(edit(lines)) + '\n')
+    with pytest.raises(ValueError) as e:
+        read_model(p)
+    assert f'expected 2707 parameter values, {message}' in str(e)
 
 
 def test_potential_read_and_write_old_polarizability_model():
@@ -3739,6 +3785,17 @@ def _with_bootstrapped_restart(filename):
 def test_number_of_output_biases(is_model_with_charges, expected):
     """The output-layer bias count follows from the model type alone."""
     assert _number_of_output_biases(is_model_with_charges) == expected
+
+
+@pytest.mark.parametrize('model_type, expected', [
+    ('potential', 1),
+    ('potential_with_charges', 1),
+    ('dipole', 1),
+    ('polarizability', 2),
+])
+def test_number_of_network_passes(model_type, expected):
+    """The number of network passes follows from the model type alone."""
+    assert _number_of_network_passes(model_type) == expected
 
 
 def test_polarizability_output_biases_are_counted_per_network_pass():

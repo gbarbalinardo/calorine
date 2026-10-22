@@ -367,11 +367,35 @@ def _number_of_output_biases(is_model_with_charges: bool) -> int:
     return 2 if is_model_with_charges else 1
 
 
+def _number_of_network_passes(model_type: str) -> int:
+    """Returns the number of network passes stored in ``nep.txt`` and ``nep.restart``.
+
+    Parameters
+    ----------
+    model_type
+        Model type, e.g., ``potential`` or ``polarizability``.
+
+    Returns
+    -------
+    int
+        2 for a polarizability model and 1 otherwise.
+
+    Example
+    -------
+    >>> from calorine.nep.model import _number_of_network_passes
+    >>> _number_of_network_passes('dipole')
+    1
+    >>> _number_of_network_passes('polarizability')
+    2
+    """
+    return 2 if model_type == 'polarizability' else 1
+
+
 def _sort_ann_parameters(parameters: list[float],
                          ann_groupings: list[str],
                          n_neuron: int,
                          n_descriptor: int,
-                         is_polarizability_model: bool,
+                         n_network_passes: int,
                          is_model_with_charges: bool
                          ) -> NetworkWeights:
     """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
@@ -391,9 +415,8 @@ def _sort_ann_parameters(parameters: list[float],
     n1 = 0
     n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias(es)
 
-    n_count = 2 if is_polarizability_model else 1
     n_outputs = 2 if is_model_with_charges else 1
-    for count in range(n_count):
+    for count in range(n_network_passes):
         # if polarizability model, all parameters including bias are repeated
         # need to offset n1 by +1 to handle bias
         n1 += count
@@ -458,7 +481,7 @@ def _sort_ann_parameters(parameters: list[float],
             sum += 1
         else:
             sum += np.sum([np.array(p).size for p in pars[s].values()])
-    assert sum == n_ann_parameters * n_count, (
+    assert sum == n_ann_parameters * n_network_passes, (
         'Inconsistent number of parameters accounted for; please submit a bug report\n'
         f'{sum} != {n_ann_parameters}'
     )
@@ -913,9 +936,10 @@ def _recalculate_parameter_counts(new) -> None:
         (new.n_max_radial + 1) * (new.n_basis_radial + 1)
         + (new.n_max_angular + 1) * (new.n_basis_angular + 1)
     )
-    new.n_parameters = new.n_ann_parameters + new.n_descriptor_parameters + n_desc
-    if new.model_type == 'polarizability':
-        new.n_parameters += new.n_ann_parameters
+    new.n_parameters = (
+        new.n_ann_parameters * _number_of_network_passes(new.model_type)
+        + new.n_descriptor_parameters + n_desc
+    )
 
 
 @dataclass
@@ -1814,16 +1838,30 @@ class Model:
         ----------
         filename
             Input file name.
+
+        Raises
+        ------
+        ValueError
+            If the file does not hold one row per parameter of the model.
         """
         mu, sigma = _get_restart_contents(filename)
         restart_parameters = np.array([mu, sigma]).T
 
-        is_polarizability_model = self.model_type == 'polarizability'
+        n_network_passes = _number_of_network_passes(self.model_type)
         is_charged_model = self.model_type == 'potential_with_charges'
 
-        n1 = self.n_ann_parameters
-        n1 *= 2 if is_polarizability_model else 1
+        n1 = self.n_ann_parameters * n_network_passes
         n2 = n1 + self.n_descriptor_parameters
+        if len(restart_parameters) < n2:
+            raise ValueError(
+                f'Invalid restart file; expected {n2} parameter values, '
+                f'found {len(restart_parameters)} -- file may be truncated'
+            )
+        elif len(restart_parameters) > n2:
+            raise ValueError(
+                f'Invalid restart file; expected {n2} parameter values, '
+                f'found {len(restart_parameters)} -- file may contain extra or corrupted data'
+            )
         ann_parameters = restart_parameters[:n1]
         descriptor_parameters = np.array(restart_parameters[n1:n2])
 
@@ -1836,7 +1874,7 @@ class Model:
                                        ann_groups,
                                        self.n_neuron,
                                        n_descriptor,
-                                       is_polarizability_model,
+                                       n_network_passes,
                                        is_charged_model)
             radial, angular = _sort_descriptor_parameters(descriptor_parameters[:, i],
                                                           self.types,
@@ -2729,24 +2767,25 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         (data['n_max_radial'] + 1) * (data['n_basis_radial'] + 1)
         + (data['n_max_angular'] + 1) * (data['n_basis_angular'] + 1)
     )
-    data['n_parameters'] = n_ann_parameters + n_descriptor_weights + n_descriptor
+    n_network_passes = _number_of_network_passes(data['model_type'])
+    data['n_parameters'] = (
+        n_ann_parameters * n_network_passes + n_descriptor_weights + n_descriptor
+    )
     # a flexible ZBL potential appends its table after q_scaler, which is not a trained parameter
     is_flexible_zbl = _is_flexible_zbl(data.get('zbl'))
     n_zbl_parameters = 0
     if is_flexible_zbl:
         n_zbl_parameters = _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR * n_types * (n_types + 1) // 2
     n_values = len(parameters) - n_zbl_parameters
-    is_polarizability_model = data['model_type'] == 'polarizability'
-    if data['n_parameters'] + n_ann_parameters == n_values:
-        data['n_parameters'] += n_ann_parameters
-        if not is_polarizability_model:
-            raise ValueError(
-                'Model is not labeled as a polarizability model, but the number of '
-                'parameters matches a polarizability model.\n'
-                'If this is a polarizability model trained with GPUMD <=v3.8, please '
-                'modify the header in the nep.txt file to enable parsing '
-                f'`nep{data["version"]}_polarizability`.\n'
-            )
+    if (data['model_type'] != 'polarizability'
+            and data['n_parameters'] + n_ann_parameters == n_values):
+        raise ValueError(
+            'Model is not labeled as a polarizability model, but the number of '
+            'parameters matches a polarizability model.\n'
+            'If this is a polarizability model trained with GPUMD <=v3.8, please '
+            'modify the header in the nep.txt file to enable parsing '
+            f'`nep{data["version"]}_polarizability`.\n'
+        )
     if n_values < data['n_parameters']:
         raise ValueError(
             'Invalid model file; expected '
@@ -2762,8 +2801,7 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data['n_ann_parameters'] = n_ann_parameters
 
     # split up parameters into the ANN weights, descriptor weights, and scaling parameters
-    n1 = n_ann_parameters
-    n1 *= 2 if is_polarizability_model else 1
+    n1 = n_ann_parameters * n_network_passes
     n2 = n1 + n_descriptor_weights
     data['ann_parameters'] = parameters[:n1]
     descriptor_weights = np.array(parameters[n1:n2])
@@ -2778,7 +2816,7 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                                                  ann_groups,
                                                  data['n_neuron'],
                                                  n_descriptor,
-                                                 is_polarizability_model,
+                                                 n_network_passes,
                                                  is_charged_model)
 
     data['ann_parameters'] = sorted_ann_parameters
