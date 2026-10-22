@@ -513,6 +513,11 @@ and its `stderr` file is left out because the shell creates it on every run.
 `batch_predict_properties` writes the model it reads to `nep.txt` in the run directory, also for a
 model given as a file name, so it lists `nep.txt` among the files of an earlier run and refuses a
 model file that is that `nep.txt`.
+It removes `nep.in`, `nep.txt`, `train.xyz` and `zbl.in` from the run directory before writing
+them, since writing to a symbolic or hard link of one of these names would change the file the link
+points to.
+`GPUNEP` removes `run.in` and `model.xyz` the same way.
+It leaves the output files in place, since `gpumd` appends to them.
 
 ### Training setup
 

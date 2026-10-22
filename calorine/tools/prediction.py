@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import tempfile
@@ -83,8 +84,11 @@ def batch_predict_properties(
         afterward, which is useful for debugging or for further analysis of
         the raw ``nep`` output files (e.g. via :func:`read_structures
         <calorine.nep.read_structures>`).
-        The run writes its own ``nep.txt`` there, so a model file named
-        ``nep.txt`` in that directory is refused.
+        The run removes any ``nep.in``, ``nep.txt``, ``train.xyz`` and
+        ``zbl.in`` in that directory before writing its own.
+        A link of one of these names is thus replaced, and the file it points
+        to is left unchanged.
+        A model file named ``nep.txt`` in that directory is refused.
 
     Returns
     -------
@@ -137,6 +141,10 @@ def batch_predict_properties(
             warnings.warn(f'{directory} already contains files from an earlier run: '
                           f'{", ".join(previous_run_files)}. Results may be read from '
                           'those rather than from the run about to take place.')
+        # Writing to a symbolic or hard link would change the file it points to.
+        for filename in _PREVIOUS_RUN_FILES:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(directory, filename))
 
     try:
         model_obj.write(os.path.join(directory, 'nep.txt'))

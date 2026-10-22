@@ -606,6 +606,25 @@ def test_run_custom_md_warns_about_earlier_run_and_names_files(
         calculator.run_custom_md(custom_parameters, only_prepare=True)
 
 
+@pytest.mark.parametrize('link', [os.symlink, os.link])
+@pytest.mark.parametrize('filename', ['run.in', 'model.xyz'])
+def test_input_file_linked_from_the_run_directory_is_left_unchanged(
+    PbTe, custom_parameters, tmp_path, filename, link
+):
+    """A calculation replaces a link among its input files instead of writing through it."""
+    target = tmp_path / 'unrelated.txt'
+    target.write_text('unrelated\n')
+    directory = tmp_path / 'run'
+    directory.mkdir()
+    link(target, directory / filename)
+
+    calculator = GPUNEP(nep4_fname, directory=str(directory))
+    PbTe.calc = calculator
+    with pytest.warns(UserWarning, match='earlier calculation'):
+        calculator.run_custom_md(custom_parameters, only_prepare=True)
+    assert target.read_text() == 'unrelated\n'
+
+
 @pytest.mark.parametrize(
     'calculator',
     [(4, False)],

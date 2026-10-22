@@ -1,3 +1,4 @@
+import contextlib
 import os
 import shutil
 import warnings
@@ -21,11 +22,15 @@ from ._dftd3 import DFTD3_KEYS, parse_dftd3
 # Where the standard output of GPUMD is kept when a directory is given.
 _STDOUT_FILE = 'stdout'
 
+# The input files GPUNEP writes. They are removed before writing, since writing to a symbolic or
+# hard link would change the file it points to. GPUMD appends to its output files instead.
+_INPUT_FILES = ('run.in', 'model.xyz')
+
 # Files that a previous run in the same directory leaves behind: the input files
 # GPUNEP writes itself, the result files it reads back, and the redirected stdout.
 # Any file ending in `.out` is counted as well, since that covers the output of
 # every GPUMD keyword without having to enumerate them.
-_PREVIOUS_RUN_FILES = ('run.in', 'model.xyz', 'movie.xyz', 'charges_and_bec.xyz', _STDOUT_FILE)
+_PREVIOUS_RUN_FILES = _INPUT_FILES + ('movie.xyz', 'charges_and_bec.xyz', _STDOUT_FILE)
 
 # Where the standard error of GPUMD is kept. It is deliberately not part of _PREVIOUS_RUN_FILES,
 # since the shell creates it on every run and an empty one says nothing about an earlier
@@ -111,6 +116,10 @@ class GPUNEP(FileIOCalculator):
         If specified, the directory will not be deleted. In the latter
         case, it is advisable to do no more than one calculation with
         this calculator (unless you know exactly what you are doing).
+        Each calculation removes any ``run.in`` and ``model.xyz`` in that
+        directory before writing its own.
+        A link of one of these names is thus replaced, and the file it points
+        to is left unchanged.
     label : str
         Label for this calculator.
     atoms : Atoms
@@ -427,6 +436,9 @@ class GPUNEP(FileIOCalculator):
             warnings.warn(f'{self._directory} already contains files from an earlier '
                           f'calculation: {", ".join(previous_run_files)}. Results may be '
                           'read from those rather than from the calculation about to run.')
+        for filename in _INPUT_FILES:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(os.path.join(self._directory, filename))
 
         with open(os.path.join(self._directory, 'run.in'), 'w') as f:
             # Custom potential is allowed but normally it can be deduced
