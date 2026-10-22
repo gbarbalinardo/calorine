@@ -361,6 +361,19 @@ def get_dipole_gradient(
     Returns
     -------
         dipole gradient with shape ``(N, 3, 3)``
+
+    Raises
+    ------
+    ValueError
+        If no model is given, if the model is not a dipole model, if ``backend`` or ``method``
+        is invalid, or if ``displacement`` is not positive.
+        For ``backend='c++'`` and ``backend='python'``, also if the structure contains a
+        species the model does not cover.
+    RuntimeError
+        If the CPU backend rejects the model, for ``backend='c++'`` and ``backend='python'``.
+        If the NEP executable cannot be started or ends with an error, for ``backend='nep'``.
+        For a run that ends with an error, the message carries what the executable printed and
+        its exit status or the signal that ended it.
     """
     if model_filename is None:
         raise ValueError('Model is undefined')
@@ -433,7 +446,7 @@ def _dipole_gradient_cpp(
     -------
         dipole gradient with shape ``(N, 3, 3)``
     """
-    if displacement <= 0:
+    if not displacement > 0:  # also catches NaN
         raise ValueError('Displacement must be > 0 Å')
 
     implemented_methods = {
@@ -487,7 +500,7 @@ def _dipole_gradient_python(
     -------
         dipole gradient with shape ``(N, 3, 3)``
     """
-    if displacement <= 0:
+    if not displacement > 0:  # also catches NaN
         raise ValueError('Displacement must be > 0 Å')
 
     N = len(structure)
@@ -622,7 +635,7 @@ def _dipole_gradient_nep(
     -------
         dipole gradient with shape ``(N, 3, 3)``
     """
-    if displacement <= 0:
+    if not displacement > 0:  # also catches NaN
         raise ValueError('Displacement must be > 0 Å')
 
     if displacement < 1e-2:
@@ -892,7 +905,7 @@ def _polarizability_gradient_cpp(
     -------
         dipole gradient with shape ``(N, len(components), 3, 3)``
     """
-    if displacement <= 0:
+    if not displacement > 0:  # also catches NaN
         raise ValueError('Displacement must be > 0 Å')
     # TODO possibly use components later to only move atoms in one cartesian direction
     local_structure = structure.copy()
