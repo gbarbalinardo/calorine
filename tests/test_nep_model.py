@@ -1417,11 +1417,53 @@ def test_augment_errors_disable_q_flag():
         m.augment(has_q_112=False)
 
 
-def test_augment_errors_disable_q134_flag():
+HAS_Q_FLAGS = ['has_q_112', 'has_q_123', 'has_q_233', 'has_q_134']
+
+
+@pytest.mark.parametrize('name', HAS_Q_FLAGS)
+@pytest.mark.parametrize('disable', [False, 0, np.False_])
+def test_augment_errors_disable_q_flag_by_truth_value(name, disable):
+    m = _load_nep4().augment(**{name: True})
+    with pytest.raises(ValueError, match=f'Cannot disable {name}'):
+        m.augment(**{name: disable})
+
+
+@pytest.mark.parametrize('name', HAS_Q_FLAGS)
+@pytest.mark.parametrize('enable', [True, 1, 2, -1, 0.5, np.True_, np.int64(1)])
+def test_augment_enables_q_flag_by_truth_value(name, enable):
     m = _load_nep4()
-    m.has_q_134 = 1
-    with pytest.raises(ValueError, match='has_q_134'):
-        m.augment(has_q_134=False)
+    aug = m.augment(**{name: enable})
+    assert getattr(aug, name) == 1
+    assert aug.n_descriptor_angular == m.n_descriptor_angular + m.n_max_angular + 1
+
+
+@pytest.mark.parametrize('l_max_5b', [True, 1.0, np.float64(1.0), '1'])
+def test_augment_errors_l_max_5b_not_an_integer(l_max_5b):
+    with pytest.raises(ValueError, match='l_max_5b must be a non-negative integer'):
+        _load_nep4().augment(l_max_5b=l_max_5b)
+
+
+ALL_HIGHER_BODY_TERMS = dict(l_max_5b=1, has_q_112=True, has_q_123=True, has_q_233=True,
+                             has_q_134=True)
+
+
+def test_augment_errors_too_many_descriptor_components():
+    """augment() refuses a model with more than 103 descriptor components, which neither GPUMD
+    nor CPUNEP can evaluate."""
+    m = read_model('tests/nep_models/nep4_dipole_Christian.txt').set_restart_sigma()
+    assert m.augment(**{**ALL_HIGHER_BODY_TERMS, 'has_q_134': None}).n_descriptor_angular == 81
+    with pytest.raises(ValueError, match='106 descriptor components, 90 of them angular'):
+        m.augment(**ALL_HIGHER_BODY_TERMS)
+
+
+def test_augment_errors_too_many_angular_descriptor_components():
+    """augment() refuses a model with more than 90 angular descriptor components."""
+    m = _load_nep4()
+    # No fixture reaches the limit through augment, so the header is edited. The descriptor
+    # then has 5 radial and 7 * 14 = 98 angular components.
+    m.l_max_3b, m.n_max_angular = 8, 6
+    with pytest.raises(ValueError, match='103 descriptor components, 98 of them angular'):
+        m.augment(**ALL_HIGHER_BODY_TERMS)
 
 
 def test_augment_errors_charge_head_on_charge_model():
@@ -1446,6 +1488,24 @@ def test_augment_errors_shrink_l_max_5b():
     m_5b = m.augment(l_max_5b=1)
     with pytest.raises(ValueError, match='l_max_5b'):
         m_5b.augment(l_max_5b=0)
+
+
+def test_augment_stores_l_max_5b_as_flag():
+    """GPUMD and CPUNEP test the five-body term for truth, so augment() stores it as 1."""
+    m = _load_nep4()
+    aug = m.augment(l_max_5b=3)
+    assert aug.l_max_5b == 1
+    assert aug.n_descriptor_angular == m.n_descriptor_angular + m.n_max_angular + 1
+
+
+def test_augment_compares_l_max_5b_as_flag():
+    """augment() accepts any true l_max_5b on a model that holds another true value, as nep
+    writes one from nep.in unchanged."""
+    m = _load_nep4().augment(l_max_5b=1)
+    m.l_max_5b = 3
+    aug = m.augment(l_max_5b=1)
+    assert aug.l_max_5b == 1
+    assert aug.n_descriptor_angular == m.n_descriptor_angular
 
 
 def test_augment_expand_neurons_charge_model():
@@ -2684,11 +2744,40 @@ def test_prune_expand_l_max_5b_raises():
         m.prune(l_max_5b=m.l_max_5b + 1)
 
 
-def test_prune_enable_descriptor_raises():
-    """prune() raises when has_q_* is set to True."""
+@pytest.mark.parametrize('name', HAS_Q_FLAGS)
+@pytest.mark.parametrize('enable', [True, 1, 0.5, np.True_])
+def test_prune_enable_descriptor_raises(name, enable):
+    """prune() raises when a has_q_* flag is true."""
     m = _load_nep4()
-    with pytest.raises(ValueError, match='has_q_112'):
-        m.prune(has_q_112=True)
+    with pytest.raises(ValueError, match=f'Cannot enable {name}'):
+        m.prune(**{name: enable})
+
+
+@pytest.mark.parametrize('name', HAS_Q_FLAGS)
+@pytest.mark.parametrize('disable', [False, 0, np.False_])
+def test_prune_disables_descriptor_term(name, disable):
+    """prune() removes a has_q_* term for any false value of the flag."""
+    m = _load_nep4()
+    pruned = m.augment(**{name: True}).prune(**{name: disable})
+    assert getattr(pruned, name) == 0
+    assert pruned.n_descriptor_angular == m.n_descriptor_angular
+
+
+@pytest.mark.parametrize('l_max_5b', [False, 0.0, -1])
+def test_prune_errors_l_max_5b_not_a_non_negative_integer(l_max_5b):
+    m = _load_nep4().augment(l_max_5b=1)
+    with pytest.raises(ValueError, match='l_max_5b must be a non-negative integer'):
+        m.prune(l_max_5b=l_max_5b)
+
+
+@pytest.mark.parametrize('l_max_5b', [1, 2, 3])
+def test_prune_stores_l_max_5b_as_flag(l_max_5b):
+    """prune() keeps the five-body term for any true l_max_5b and stores it as 1."""
+    m = _load_nep4().augment(l_max_5b=1)
+    m.l_max_5b = 2
+    pruned = m.prune(l_max_5b=l_max_5b)
+    assert pruned.l_max_5b == 1
+    assert pruned.n_descriptor_angular == m.n_descriptor_angular
 
 
 def test_prune_charge_head_on_noncharge_raises():
@@ -3342,6 +3431,56 @@ def test_augment_charge_head_preserves_predictions(tmp_path):
     grown.calc = CPUNEP(fname)
     np.testing.assert_allclose(grown.get_potential_energy(), energy_before, atol=1e-12)
     np.testing.assert_allclose(grown.get_forces(), forces_before, atol=1e-12)
+
+
+@pytest.mark.parametrize('present_kwargs,added_kwargs', [
+    (dict(has_q_134=True), dict(has_q_112=True)),
+    (dict(has_q_233=True), dict(has_q_123=True)),
+    (dict(has_q_112=True), dict(l_max_5b=1)),
+])
+def test_augment_inserts_descriptor_term_before_later_terms(
+    present_kwargs, added_kwargs, tmp_path
+):
+    """A descriptor term added to a model that holds a later term goes into its own block,
+    so the trained weights of the later term stay on their descriptor components."""
+    present = _load_nep4().augment(**present_kwargs)
+    untrained = np.all(np.isnan(present.restart_parameters['ann_sigma']['Pb']['w0']), axis=0)
+    rng = np.random.default_rng(42)
+    for s in present.types:
+        w0 = present.ann_parameters[s]['w0']
+        w0[:, untrained] = 0.05 * rng.standard_normal((len(w0), np.count_nonzero(untrained)))
+        present.restart_parameters['ann_mu'][s]['w0'][:, untrained] = w0[:, untrained]
+        present.restart_parameters['ann_sigma'][s]['w0'][:, untrained] = 0.1
+    q_scaler = np.asarray(present.q_scaler)
+    q_scaler[untrained] = rng.uniform(0.5, 2.0, np.count_nonzero(untrained))
+    present.q_scaler = q_scaler.tolist()
+    grown = present.augment(**added_kwargs)
+
+    # The terms with l = 1 vanish on the ideal lattice, which has inversion symmetry.
+    atoms = _pbte_bulk()
+    atoms.rattle(0.1, seed=1)
+    atoms.calc = CPUNEP(NEP4_FILE)
+    energy_without_term = atoms.get_potential_energy()
+    present.write(str(tmp_path / 'present.txt'))
+    atoms.calc = CPUNEP(str(tmp_path / 'present.txt'))
+    energy, forces = atoms.get_potential_energy(), atoms.get_forces()
+    # The later term contributes between 8e-6 eV (q_112) and 1e-3 eV (q_134).
+    assert abs(energy - energy_without_term) > 1e-6
+    grown.write(str(tmp_path / 'grown.txt'))
+    atoms.calc = CPUNEP(str(tmp_path / 'grown.txt'))
+    np.testing.assert_allclose(atoms.get_potential_energy(), energy, atol=1e-12)
+    np.testing.assert_allclose(atoms.get_forces(), forces, atol=1e-12)
+
+    # The restart and q_scaler place the new block where the model does.
+    new_columns = np.all(np.isnan(grown.restart_parameters['ann_sigma']['Pb']['w0']), axis=0)
+    assert np.count_nonzero(new_columns) == present.n_max_angular + 1
+    np.testing.assert_array_equal(np.asarray(grown.q_scaler)[~new_columns], present.q_scaler)
+    for s in present.types:
+        assert not np.any(grown.ann_parameters[s]['w0'][:, new_columns])
+        for params in ('ann_mu', 'ann_sigma'):
+            np.testing.assert_array_equal(
+                grown.restart_parameters[params][s]['w0'][:, ~new_columns],
+                present.restart_parameters[params][s]['w0'])
 
 
 # ---------------------------------------------------------------------------

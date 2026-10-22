@@ -1208,6 +1208,54 @@ def test_get_born_effective_charges_invalid_potential(NEP4CPUNEP, PbTeBulk):
     )
 
 
+def _write_qnep_with_q_112(directory):
+    """Write qnep_BTO with a q_112 term carrying nonzero weights, and the same model with a
+    q_1111 term of zero weights added, which precedes q_112 in the descriptor."""
+    model = read_model('tests/nep_models/qnep_BTO.txt').set_restart_sigma()
+    model = model.augment(has_q_112=True)
+    untrained = np.all(np.isnan(model.restart_parameters['ann_sigma']['Ba']['w0']), axis=0)
+    rng = np.random.default_rng(0)
+    for s in model.types:
+        model.ann_parameters[s]['w0'][:, untrained] = 0.3 * rng.standard_normal(
+            (model.n_neuron, np.count_nonzero(untrained)))
+    model.write(f'{directory}/q_112.txt')
+    model.augment(l_max_5b=1).write(f'{directory}/q_1111_q_112.txt')
+    return f'{directory}/q_112.txt', f'{directory}/q_1111_q_112.txt'
+
+
+def test_get_born_effective_charges_with_higher_body_terms(BTO, tmp_path):
+    """A descriptor term with zero weights leaves the Born effective charges unchanged."""
+    q_112_file, q_1111_q_112_file = _write_qnep_with_q_112(tmp_path)
+    structure = BTO.repeat(2)
+    structure.rattle(0.1, seed=7)
+    structure.calc = CPUNEP('tests/nep_models/qnep_BTO.txt')
+    bec_without_q_112 = structure.calc.get_born_effective_charges()
+    structure.calc = CPUNEP(q_112_file)
+    bec = structure.calc.get_born_effective_charges()
+    # The q_112 term changes the Born effective charges by up to 18e.
+    assert np.abs(bec - bec_without_q_112).max() > 1
+    structure.calc = CPUNEP(q_1111_q_112_file)
+    np.testing.assert_allclose(structure.calc.get_born_effective_charges(), bec, atol=1e-12)
+
+
+@pytest.mark.gpumd
+def test_CPUNEP_GPUNEP_equivalent_born_effective_charges_with_higher_body_terms(BTO, tmp_path):
+    """CPUNEP and GPUNEP agree on the Born effective charges of a qNEP model with a q_112
+    term.
+
+    The largest disagreement measured here is 1.0e-4 for charges of up to 18e, which comes from
+    the single precision of GPUMD.
+    """
+    q_112_file, _ = _write_qnep_with_q_112(tmp_path)
+    structure = BTO.repeat(2)
+    structure.rattle(0.1, seed=7)
+    structure.calc = CPUNEP(q_112_file)
+    bec_cpu = structure.calc.get_born_effective_charges()
+    structure.calc = GPUNEP(q_112_file, directory=str(tmp_path / 'gpumd'))
+    bec_gpu = structure.calc.get_born_effective_charges()
+    np.testing.assert_allclose(bec_gpu, bec_cpu, atol=5e-4)
+
+
 # --- reuse of a calculator across structures ---
 @pytest.fixture
 def PbTeSmall():
