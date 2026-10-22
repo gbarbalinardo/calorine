@@ -579,6 +579,21 @@ rebuilt whenever the C++ source changes (see "Build and install" above).
 `src/nepy/nep.cpp` still carries a `charge_mode == 3` branch that nothing can reach, mode 3 being
 rejected by `read_structures` and gone from GPUMD.
 
+The backend reports an error by throwing an exception, which pybind11 raises in Python:
+`std::runtime_error` as `RuntimeError` and `std::invalid_argument` as `ValueError`.
+Nothing in `src/nepy/` calls `exit`.
+An `exit` call ends the Python interpreter without a message, since `CPUNEP` and `_setup_nepy`
+send the output of the backend to a temporary file or to `os.devnull`.
+
+`NEP::init_from_file` checks each header value against the fixed-size arrays it sizes
+(`NUM_ELEMENTS`, `MAX_NUM_N`, `MAX_DIM`, `MAX_DIM_ANGULAR`, `MAX_NEURON`, `NUM_OF_ABC` and
+`zbl.para`), since a larger value overruns them without an error.
+A new fixed-size array sized by a header value needs a check there as well.
+The radial cutoff is limited to 100 Å, the limit GPUMD sets in training, since a cutoff of a few
+thousand Å overflows the `int` neighbor count.
+Numbers are read in the classic locale, independent of the locale that a library such as
+matplotlib may set for the process.
+
 ### Testing models
 
 `tests/nep_models/` contains real NEP model files for the NEP4, QNEP and TNEP variants used by the
