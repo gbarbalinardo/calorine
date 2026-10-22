@@ -594,14 +594,15 @@ def test_get_dipole_gradient_invalid_method(PbTe, backend):
     assert 'Invalid method lmao for calculating gradient' in str(e)
 
 
+@pytest.mark.parametrize('displacement', [0, -0.01, np.nan])
 @pytest.mark.parametrize('backend', ['nep', 'python', 'c++'])
-def test_get_dipole_gradient_invalid_displacement(backend, PbTe):
+def test_get_dipole_gradient_invalid_displacement(backend, displacement, PbTe):
     """Tries to get dipole gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
         get_dipole_gradient(
             PbTe,
             model_filename='tests/nep_models/nep4_dipole_Christian.txt',
-            displacement=0,
+            displacement=displacement,
             backend=backend,
         )
     assert 'Displacement must be > 0 Å' in str(e)
@@ -814,13 +815,14 @@ def test_get_polarizability_gradient_no_potential(PbTe):
     assert 'Model is undefined' in str(e)
 
 
-def test_get_polarizability_gradient_invalid_displacement(PbTe, nep4_pol):
+@pytest.mark.parametrize('displacement', [0, -0.01, np.nan])
+def test_get_polarizability_gradient_invalid_displacement(PbTe, nep4_pol, displacement):
     """Tries to get dipole gradient with an invalid displacement"""
     with pytest.raises(ValueError) as e:
         get_polarizability_gradient(
             PbTe,
             model_filename=nep4_pol,
-            displacement=0,
+            displacement=displacement,
         )
     assert 'Displacement must be > 0 Å' in str(e)
 
