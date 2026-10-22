@@ -15,3 +15,10 @@ def test_gpumd_command_default(monkeypatch):
 def test_gpumd_command_from_environment(monkeypatch):
     monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'my_gpumd')
     assert calorine_getenv('GPUMD_COMMAND') == 'my_gpumd'
+
+
+@pytest.mark.parametrize('variable, default', [('GPUMD_COMMAND', 'gpumd'),
+                                               ('NEP_COMMAND', 'nep')])
+def test_empty_variable_yields_default(monkeypatch, variable, default):
+    monkeypatch.setenv(f'CALORINE_{variable}', '')
+    assert calorine_getenv(variable) == default

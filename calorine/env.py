@@ -13,6 +13,8 @@ def calorine_getenv(variable) -> str:
       <calorine.tools.batch_predict_properties>` to invoke the ``nep``
       executable. Default: ``'nep'``.
 
+    A variable that is set to an empty string yields the default.
+
     Parameters
     ----------
     variable
@@ -29,4 +31,4 @@ def calorine_getenv(variable) -> str:
         raise ValueError(f'Environment variable CALORINE_{variable} is unknown. '
                          f'Allowed variables are:\n{allowed}')
 
-    return getenv(f'CALORINE_{variable}', defaults[variable])
+    return getenv(f'CALORINE_{variable}') or defaults[variable]
