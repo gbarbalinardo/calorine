@@ -29,6 +29,7 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <locale>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -1876,43 +1877,82 @@ std::vector<std::string> get_tokens(std::ifstream& input)
   return tokens;
 }
 
-void print_tokens(const std::vector<std::string>& tokens)
+[[noreturn]] void throw_malformed_line(
+  const std::vector<std::string>& tokens, const std::string& message)
 {
-  std::cout << "Line:";
+  std::string line;
   for (const auto& token : tokens) {
-    std::cout << " " << token;
+    line += (line.empty() ? "" : " ") + token;
   }
-  std::cout << std::endl;
+  throw std::runtime_error(message + " The line reads '" + line + "'.");
 }
 
-int get_int_from_token(const std::string& token, const char* filename, const int line)
+// Reads the whole token as a number in the classic locale, since std::stod follows the locale
+// of the process, which a library such as matplotlib may set to a decimal comma.
+// The stream rejects a value outside the range of T, "nan" and "inf".
+template <typename T>
+bool read_number(const std::string& token, T& value)
+{
+  static thread_local std::istringstream stream = [] {
+    std::istringstream classic_stream;
+    classic_stream.imbue(std::locale::classic());
+    return classic_stream;
+  }();
+  stream.clear();
+  stream.str(token);
+  stream >> value;
+  return !stream.fail() && stream.peek() == std::char_traits<char>::eof();
+}
+
+int get_int_from_token(const std::vector<std::string>& tokens, const size_t index)
 {
   int value = 0;
-  try {
-    value = std::stoi(token);
-  } catch (const std::exception& e) {
-    std::cout << "Standard exception:\n";
-    std::cout << "    File:          " << filename << std::endl;
-    std::cout << "    Line:          " << line << std::endl;
-    std::cout << "    Error message: " << e.what() << std::endl;
-    exit(1);
+  if (!read_number(tokens[index], value)) {
+    throw_malformed_line(tokens, "Cannot read '" + tokens[index] + "' as an integer.");
   }
   return value;
 }
 
-double get_double_from_token(const std::string& token, const char* filename, const int line)
+double get_double_from_token(const std::vector<std::string>& tokens, const size_t index)
 {
   double value = 0;
-  try {
-    value = std::stod(token);
-  } catch (const std::exception& e) {
-    std::cout << "Standard exception:\n";
-    std::cout << "    File:          " << filename << std::endl;
-    std::cout << "    Line:          " << line << std::endl;
-    std::cout << "    Error message: " << e.what() << std::endl;
-    exit(1);
+  if (!read_number(tokens[index], value)) {
+    throw_malformed_line(tokens, "Cannot read '" + tokens[index] + "' as a number.");
   }
   return value;
+}
+
+void check_keyword(const std::vector<std::string>& tokens, const std::string& keyword)
+{
+  if (tokens[0] != keyword) {
+    throw_malformed_line(tokens, "This line should start with " + keyword + ".");
+  }
+}
+
+// The upper limits of the header values are the sizes of the fixed arrays that hold them.
+void check_range(
+  const std::vector<std::string>& tokens,
+  const std::string& name,
+  const int value,
+  const int minimum,
+  const int maximum)
+{
+  if (value < minimum || value > maximum) {
+    throw_malformed_line(
+      tokens, name + " should be between " + std::to_string(minimum) + " and " +
+                std::to_string(maximum) + ", got " + std::to_string(value) + ".");
+  }
+}
+
+// The upper limit is the one GPUMD sets in training.
+// A cutoff of a few thousand Angstrom overflows the int neighbor count.
+void check_cutoffs(
+  const std::vector<std::string>& tokens, const double rc_radial, const double rc_angular)
+{
+  if (!(rc_radial > 0 && rc_radial <= 100 && rc_angular > 0 && rc_angular <= rc_radial)) {
+    throw_malformed_line(
+      tokens, "The cutoffs should satisfy 0 < rc_angular <= rc_radial <= 100 Angstrom.");
+  }
 }
 
 // Reads one value from a line of its own, the way the parameter block of nep.txt is written.
@@ -1927,7 +1967,12 @@ double get_value_from_line(
       "Reached the end of " + filename + " while reading the " + block +
       ". The file holds fewer values than its header describes.");
   }
-  return get_double_from_token(tokens[0], __FILE__, __LINE__);
+  double value = 0;
+  if (tokens.size() != 1 || !read_number(tokens[0], value)) {
+    throw_malformed_line(
+      tokens, "Each line of the " + block + " in " + filename + " should hold one number.");
+  }
+  return value;
 }
 
 } // namespace
@@ -1940,15 +1985,12 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
 {
   std::ifstream input(potential_filename);
   if (!input.is_open()) {
-    std::cout << "Failed to open " << potential_filename << std::endl;
-    exit(1);
+    throw std::runtime_error("Failed to open " + potential_filename + ".");
   }
 
   std::vector<std::string> tokens = get_tokens(input);
   if (tokens.size() < 3) {
-    print_tokens(tokens);
-    std::cout << "The first line of nep.txt should have at least 3 items." << std::endl;
-    exit(1);
+    throw_malformed_line(tokens, "The first line of nep.txt should have at least 3 items.");
   }
   if (tokens[0] == "nep3") {
     paramb.model_type = 0;
@@ -2021,16 +2063,16 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     zbl.enabled = true;
     paramb.charge_mode = 3;
   } else {
-    std::cout << tokens[0] << " is an unsupported NEP model." << std::endl;
-    exit(1);
+    throw std::runtime_error(tokens[0] + " is an unsupported NEP model.");
   }
 
-  paramb.num_types = get_int_from_token(tokens[1], __FILE__, __LINE__);
+  const int num_types = get_int_from_token(tokens, 1);
+  check_range(tokens, "The number of types", num_types, 1, NUM_ELEMENTS);
+  paramb.num_types = num_types;
   if (tokens.size() != 2 + paramb.num_types) {
-    print_tokens(tokens);
-    std::cout << "The first line of nep.txt should have " << paramb.num_types << " atom symbols."
-              << std::endl;
-    exit(1);
+    throw_malformed_line(
+      tokens, "The first line of nep.txt should have " + std::to_string(paramb.num_types) +
+                " atom symbols.");
   }
 
   element_list.resize(paramb.num_types);
@@ -2051,43 +2093,50 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   if (zbl.enabled) {
     tokens = get_tokens(input);
     if (tokens.size() != 3 && tokens.size() != 4) {
-      print_tokens(tokens);
-      std::cout << "This line should be zbl rc_inner rc_outer [zbl_factor]." << std::endl;
-      exit(1);
+      throw_malformed_line(tokens, "This line should be zbl rc_inner rc_outer [zbl_factor].");
     }
-    zbl.rc_inner = get_double_from_token(tokens[1], __FILE__, __LINE__);
-    zbl.rc_outer = get_double_from_token(tokens[2], __FILE__, __LINE__);
+    check_keyword(tokens, "zbl");
+    zbl.rc_inner = get_double_from_token(tokens, 1);
+    zbl.rc_outer = get_double_from_token(tokens, 2);
+    if (tokens.size() == 4) {
+      paramb.typewise_cutoff_zbl_factor = get_double_from_token(tokens, 3);
+      if (!(paramb.typewise_cutoff_zbl_factor > 0)) {
+        throw_malformed_line(tokens, "The ZBL factor should be positive.");
+      }
+    }
     if (zbl.rc_inner == 0 && zbl.rc_outer == 0) {
       zbl.flexibled = true;
+      // zbl.para holds 10 parameters for each pair of types.
+      check_range(tokens, "The number of types with flexible ZBL", num_types, 1, 10);
     } else {
-      if (tokens.size() == 4) {
-        paramb.typewise_cutoff_zbl_factor = get_double_from_token(tokens[3], __FILE__, __LINE__);
-        paramb.use_typewise_cutoff_zbl = true;
+      if (!(zbl.rc_inner >= 0 && zbl.rc_inner < zbl.rc_outer)) {
+        throw_malformed_line(tokens, "The ZBL cutoffs should satisfy 0 <= rc_inner < rc_outer.");
       }
+      paramb.use_typewise_cutoff_zbl = tokens.size() == 4;
     }
   }
 
   // cutoff
   tokens = get_tokens(input);
   if (tokens.size() != 5 && tokens.size() != paramb.num_types * 2 + 3) {
-    print_tokens(tokens);
-    std::cout << "cutoff should have 4 or num_types * 2 + 2 parameters.\n";
-    exit(1);
+    throw_malformed_line(tokens, "cutoff should have 4 or num_types * 2 + 2 parameters.");
   }
+  check_keyword(tokens, "cutoff");
   if (tokens.size() == 5) {
-    paramb.rc_radial[0] = get_double_from_token(tokens[1], __FILE__, __LINE__);
-    paramb.rc_angular[0] = get_double_from_token(tokens[2], __FILE__, __LINE__);
+    paramb.rc_radial[0] = get_double_from_token(tokens, 1);
+    paramb.rc_angular[0] = get_double_from_token(tokens, 2);
     for (std::size_t n = 0; n < paramb.num_types; ++n) {
       paramb.rc_radial[n] = paramb.rc_radial[0];
       paramb.rc_angular[n] = paramb.rc_angular[0];
     }
   } else {
     for (std::size_t n = 0; n < paramb.num_types; ++n) {
-      paramb.rc_radial[n] = get_double_from_token(tokens[1 + n * 2], __FILE__, __LINE__);
-      paramb.rc_angular[n] = get_double_from_token(tokens[2 + n * 2], __FILE__, __LINE__);
+      paramb.rc_radial[n] = get_double_from_token(tokens, 1 + n * 2);
+      paramb.rc_angular[n] = get_double_from_token(tokens, 2 + n * 2);
     }
   }
   for (std::size_t n = 0; n < paramb.num_types; ++n) {
+    check_cutoffs(tokens, paramb.rc_radial[n], paramb.rc_angular[n]);
     if (paramb.rc_radial[n] > paramb.rc_radial_max) {
       paramb.rc_radial_max = paramb.rc_radial[n];
     }
@@ -2096,55 +2145,61 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     }
   }
 
-  int MN_radial = get_int_from_token(tokens[tokens.size() - 2], __FILE__, __LINE__);
-  int MN_angular = get_int_from_token(tokens[tokens.size() - 1], __FILE__, __LINE__);
+  // The neighbor counts are unused here, and Model.write may write them as floats.
+  get_double_from_token(tokens, tokens.size() - 2);
+  get_double_from_token(tokens, tokens.size() - 1);
 
   // n_max 10 8
   tokens = get_tokens(input);
   if (tokens.size() != 3) {
-    print_tokens(tokens);
-    std::cout << "This line should be n_max n_max_radial n_max_angular." << std::endl;
-    exit(1);
+    throw_malformed_line(tokens, "This line should be n_max n_max_radial n_max_angular.");
   }
-  paramb.n_max_radial = get_int_from_token(tokens[1], __FILE__, __LINE__);
-  paramb.n_max_angular = get_int_from_token(tokens[2], __FILE__, __LINE__);
+  check_keyword(tokens, "n_max");
+  paramb.n_max_radial = get_int_from_token(tokens, 1);
+  paramb.n_max_angular = get_int_from_token(tokens, 2);
+  // MAX_DIM bounds n_max_radial through the descriptor dimension, checked below.
+  check_range(tokens, "n_max_radial", paramb.n_max_radial, 0, MAX_DIM - 1);
+  check_range(tokens, "n_max_angular", paramb.n_max_angular, 0, MAX_NUM_N - 1);
 
   // basis_size 10 8
   tokens = get_tokens(input);
   if (tokens.size() != 3) {
-    print_tokens(tokens);
-    std::cout << "This line should be basis_size basis_size_radial basis_size_angular."
-              << std::endl;
-    exit(1);
+    throw_malformed_line(
+      tokens, "This line should be basis_size basis_size_radial basis_size_angular.");
   }
-  paramb.basis_size_radial = get_int_from_token(tokens[1], __FILE__, __LINE__);
-  paramb.basis_size_angular = get_int_from_token(tokens[2], __FILE__, __LINE__);
+  check_keyword(tokens, "basis_size");
+  paramb.basis_size_radial = get_int_from_token(tokens, 1);
+  paramb.basis_size_angular = get_int_from_token(tokens, 2);
+  check_range(tokens, "basis_size_radial", paramb.basis_size_radial, 0, MAX_NUM_N - 1);
+  check_range(tokens, "basis_size_angular", paramb.basis_size_angular, 0, MAX_NUM_N - 1);
 
   // l_max
   tokens = get_tokens(input);
-  if (tokens.size() < 4) {
-    print_tokens(tokens);
-    std::cout << "This line should be l_max l_max_3body has_q_222 has_q_1111 [has_q_112] "
-                 "[has_q_123] [has_q_233] [has_q_134]." << std::endl;
-    exit(1);
+  if (tokens.size() < 4 || tokens.size() > 8) {
+    throw_malformed_line(
+      tokens, "This line should be l_max l_max_3body has_q_222 has_q_1111 [has_q_112] "
+              "[has_q_123] [has_q_233] [has_q_134].");
   }
+  check_keyword(tokens, "l_max");
 
-  paramb.L_max = get_int_from_token(tokens[1], __FILE__, __LINE__);
+  paramb.L_max = get_int_from_token(tokens, 1);
+  // NUM_OF_ABC holds the spherical harmonics up to l = 8.
+  check_range(tokens, "l_max_3body", paramb.L_max, 0, 8);
   paramb.num_L = paramb.L_max;
 
   // Mirrors read_nep_potential in GPUMD's src/force/nep.cu.  Note that GPUMD writes
   // has_q_222 as 2 rather than 1 (see fprintf in src/main_nep/fitness.cu), so every flag
   // must be tested for truth rather than summed into num_L.
-  paramb.has_q_222 = get_int_from_token(tokens[2], __FILE__, __LINE__);
-  paramb.has_q_1111 = get_int_from_token(tokens[3], __FILE__, __LINE__);
+  paramb.has_q_222 = get_int_from_token(tokens, 2);
+  paramb.has_q_1111 = get_int_from_token(tokens, 3);
   if (tokens.size() >= 5)
-    paramb.has_q_112 = get_int_from_token(tokens[4], __FILE__, __LINE__);
+    paramb.has_q_112 = get_int_from_token(tokens, 4);
   if (tokens.size() >= 6)
-    paramb.has_q_123 = get_int_from_token(tokens[5], __FILE__, __LINE__);
+    paramb.has_q_123 = get_int_from_token(tokens, 5);
   if (tokens.size() >= 7)
-    paramb.has_q_233 = get_int_from_token(tokens[6], __FILE__, __LINE__);
+    paramb.has_q_233 = get_int_from_token(tokens, 6);
   if (tokens.size() >= 8)
-    paramb.has_q_134 = get_int_from_token(tokens[7], __FILE__, __LINE__);
+    paramb.has_q_134 = get_int_from_token(tokens, 7);
   if (paramb.has_q_222) {
     paramb.num_L += 1;
   }
@@ -2165,16 +2220,27 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   }
 
   paramb.dim_angular = (paramb.n_max_angular + 1) * paramb.num_L;
+  annmb.dim = (paramb.n_max_radial + 1) + paramb.dim_angular;
+  if (paramb.dim_angular > MAX_DIM_ANGULAR || annmb.dim > MAX_DIM) {
+    throw_malformed_line(
+      tokens, "n_max and l_max give " + std::to_string(annmb.dim) + " descriptor components, " +
+                std::to_string(paramb.dim_angular) + " of them angular, while at most " +
+                std::to_string(MAX_DIM) + " and " + std::to_string(MAX_DIM_ANGULAR) +
+                " are supported.");
+  }
 
   // ANN
   tokens = get_tokens(input);
   if (tokens.size() != 3) {
-    print_tokens(tokens);
-    std::cout << "This line should be ANN num_neurons 0." << std::endl;
-    exit(1);
+    throw_malformed_line(tokens, "This line should be ANN num_neurons 0.");
   }
-  annmb.num_neurons1 = get_int_from_token(tokens[1], __FILE__, __LINE__);
-  annmb.dim = (paramb.n_max_radial + 1) + paramb.dim_angular;
+  check_keyword(tokens, "ANN");
+  annmb.num_neurons1 = get_int_from_token(tokens, 1);
+  check_range(tokens, "The number of neurons", annmb.num_neurons1, 1, MAX_NEURON);
+  if (get_int_from_token(tokens, 2) != 0) {
+    throw_malformed_line(
+      tokens, "A second hidden layer is not supported. This line should be ANN num_neurons 0.");
+  }
 
   // calculated parameters:
   paramb.num_types_sq = paramb.num_types * paramb.num_types;
@@ -2217,6 +2283,14 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     }
     zbl.num_types = paramb.num_types;
   }
+  // A header that describes fewer values than the file holds reads the values out of place and
+  // leaves the last ones unread.
+  while (input.good()) {
+    if (!get_tokens(input).empty()) {
+      throw std::runtime_error(
+        potential_filename + " holds more values than its header describes.");
+    }
+  }
   input.close();
 
 
@@ -2232,8 +2306,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
 
 #ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
   if (paramb.use_typewise_cutoff) {
-    std::cout << "Cannot use tabulated radial functions with typewise cutoff." << std::endl;
-    exit(1);
+    throw std::runtime_error("Cannot use tabulated radial functions with typewise cutoff.");
   }
   construct_table(parameters.data());
 #endif
@@ -2316,8 +2389,7 @@ void NEP::update_type_map(const int ntype, int* type_map, char** elements)
 
     // check if no corresponding element
     if (n == paramb.num_types) {
-      std::cout << "There is no element " << element_name << " in the potential file." << std::endl;
-      exit(1);
+      throw std::runtime_error("There is no element " + element_name + " in the potential file.");
     }
   }
 }
@@ -2421,33 +2493,27 @@ void NEP::compute(
   std::vector<double>& virial)
 {
   if (paramb.model_type != 0) {
-    std::cout << "Cannot compute potential using a non-potential NEP model.\n";
-    exit(1);
+    throw std::runtime_error("Cannot compute potential using a non-potential NEP model.");
   }
 
   if (paramb.charge_mode != 0) {
-    std::cout << "Cannot use this compute for a qNEP model.\n";
-    exit(1);
+    throw std::runtime_error("Cannot use this compute for a qNEP model.");
   }
 
   const std::size_t N = type.size();
   const int size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N != potential.size()) {
-    std::cout << "Type and potential sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and potential sizes are inconsistent.");
   }
   if (N * 3 != force.size()) {
-    std::cout << "Type and force sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and force sizes are inconsistent.");
   }
   if (N * 9 != virial.size()) {
-    std::cout << "Type and virial sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and virial sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2512,36 +2578,29 @@ void NEP::compute(
   std::vector<double>& bec)
 {
   if (paramb.charge_mode == 0) {
-    std::cout << "Can only use this compute for a qNEP model.\n";
-    exit(1);
+    throw std::runtime_error("Can only use this compute for a qNEP model.");
   }
 
   const std::size_t N = type.size();
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N != potential.size()) {
-    std::cout << "Type and potential sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and potential sizes are inconsistent.");
   }
   if (N * 3 != force.size()) {
-    std::cout << "Type and force sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and force sizes are inconsistent.");
   }
   if (N * 9 != virial.size()) {
-    std::cout << "Type and virial sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and virial sizes are inconsistent.");
   }
   if (N != charge.size()) {
-    std::cout << "Type and charge sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and charge sizes are inconsistent.");
   }
   if (N * 9 != bec.size()) {
-    std::cout << "Type and BEC sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and BEC sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2740,27 +2799,22 @@ void NEP::compute_dftd3(
   std::vector<double>& virial)
 {
   if (paramb.model_type != 0) {
-    std::cout << "Cannot compute potential using a non-potential NEP model.\n";
-    exit(1);
+    throw std::runtime_error("Cannot compute potential using a non-potential NEP model.");
   }
 
   const std::size_t N = type.size();
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N != potential.size()) {
-    std::cout << "Type and potential sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and potential sizes are inconsistent.");
   }
   if (N * 3 != force.size()) {
-    std::cout << "Type and force sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and force sizes are inconsistent.");
   }
   if (N * 9 != virial.size()) {
-    std::cout << "Type and virial sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and virial sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2789,12 +2843,10 @@ void NEP::find_descriptor(
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N * annmb.dim != descriptor.size()) {
-    std::cout << "Type and descriptor sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and descriptor sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2833,12 +2885,10 @@ void NEP::find_latent_space(
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N * annmb.num_neurons1 != latent_space.size()) {
-    std::cout << "Type and latent_space sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and latent_space sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2868,12 +2918,10 @@ void NEP::find_B_projection(
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
   if (N * annmb.num_neurons1 * (annmb.dim + 2) != B_projection.size()) {
-    std::cout << "Type and B_projection sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and B_projection sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2899,16 +2947,14 @@ void NEP::find_dipole(
   std::vector<double>& dipole)
 {
   if (paramb.model_type != 1) {
-    std::cout << "Cannot compute dipole using a non-dipole NEP model.\n";
-    exit(1);
+    throw std::runtime_error("Cannot compute dipole using a non-dipole NEP model.");
   }
 
   const std::size_t N = type.size();
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
 
   allocate_memory(N);
@@ -2968,16 +3014,14 @@ void NEP::find_polarizability(
   std::vector<double>& polarizability)
 {
   if (paramb.model_type != 2) {
-    std::cout << "Cannot compute polarizability using a non-polarizability NEP model.\n";
-    exit(1);
+    throw std::runtime_error("Cannot compute polarizability using a non-polarizability NEP model.");
   }
 
   const std::size_t N = type.size();
   const std::size_t size_x12 = N * MN;
 
   if (N * 3 != position.size()) {
-    std::cout << "Type and position sizes are inconsistent.\n";
-    exit(1);
+    throw std::runtime_error("Type and position sizes are inconsistent.");
   }
 
   allocate_memory(N);

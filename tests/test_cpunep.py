@@ -1,4 +1,6 @@
 import contextlib
+import locale
+import re
 import subprocess
 import sys
 import textwrap
@@ -7,7 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 from ase import Atoms
-from ase.build import bulk
+from ase.build import bulk, molecule
+from ase.data import chemical_symbols
 from ase.db import connect
 from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
@@ -479,6 +482,241 @@ def test_truncated_model_file_raises_in_the_nep_module(tmp_path):
     with pytest.raises(RuntimeError, match='fewer values than its header describes'):
         get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
                         model_filename=str(p))
+
+
+def _write_model_with_header_line(tmp_path, index, line, model='nep4_PbTe.txt'):
+    """Writes a model from tests/nep_models to tmp_path with one header line replaced."""
+    lines = Path(f'tests/nep_models/{model}').read_text().split('\n')
+    lines[index] = line
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines))
+    return p
+
+
+# Each case holds the index of the header line, its replacement, and two parts of the message.
+_MALFORMED_HEADER_LINES = [
+    (1, 'cutoff 8 4 74', 'cutoff should have 4 or num_types * 2 + 2 parameters', 'cutoff 8 4 74'),
+    (4, 'l_max 4 2', 'This line should be l_max', 'l_max 4 2'),
+    (5, 'ANN 30', 'This line should be ANN', 'ANN 30'),
+]
+
+
+@pytest.mark.parametrize('index, line, rule, quoted', _MALFORMED_HEADER_LINES + [
+    (2, 'n_max four 4', "Cannot read 'four' as an integer", 'n_max four 4'),
+    (0, 'nep4 0', 'should have at least 3 items', 'nep4 0'),
+])
+def test_malformed_header_line_raises_in_the_nep_module(tmp_path, index, line, rule, quoted):
+    """The backend must report a malformed header line instead of ending the interpreter."""
+    p = _write_model_with_header_line(tmp_path, index, line)
+    with pytest.raises(RuntimeError) as e:
+        get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
+                        model_filename=str(p))
+    assert rule in str(e.value)
+    assert quoted in str(e.value)
+
+
+@pytest.mark.parametrize('index, line, rule, quoted', _MALFORMED_HEADER_LINES)
+def test_malformed_header_line_raises(tmp_path, index, line, rule, quoted):
+    """CPUNEP must pass on the error of the backend for a malformed header line."""
+    p = _write_model_with_header_line(tmp_path, index, line)
+    with pytest.raises(RuntimeError) as e:
+        CPUNEP(str(p), atoms=bulk('PbTe', crystalstructure='rocksalt', a=6.0))
+    assert rule in str(e.value)
+    assert quoted in str(e.value)
+
+
+# The upper limits are the sizes of the fixed arrays in src/nepy, which a larger value overruns.
+@pytest.mark.parametrize('index, line, rule, quoted', [
+    (0, 'nep4 0 Te Pb', 'The number of types should be between 1 and 94, got 0', 'nep4 0'),
+    (0, 'nep4 95 Te Pb', 'The number of types should be between 1 and 94, got 95', 'nep4 95'),
+    (0, 'nep4 2.9 Te Pb', "Cannot read '2.9' as an integer", 'nep4 2.9 Te Pb'),
+    (1, 'cutoff -8 4 74 10', '0 < rc_angular <= rc_radial <= 100', 'cutoff -8 4'),
+    (1, 'cutoff 101 4 74 10', '0 < rc_angular <= rc_radial <= 100', 'cutoff 101 4'),
+    (1, 'cutoff 4 8 74 10', '0 < rc_angular <= rc_radial <= 100', 'cutoff 4 8'),
+    (1, 'cutoff 8 nan 74 10', "Cannot read 'nan' as a number", 'cutoff 8 nan 74 10'),
+    (1, 'cutoff 8 inf 74 10', "Cannot read 'inf' as a number", 'cutoff 8 inf 74 10'),
+    (1, 'cutoff 8abc 4 74 10', "Cannot read '8abc' as a number", 'cutoff 8abc 4 74 10'),
+    (1, 'cutoff 8 4 abc 10', "Cannot read 'abc' as a number", 'cutoff 8 4 abc 10'),
+    (2, 'n_max -5 4', 'n_max_radial should be between 0 and 102, got -5', 'n_max -5 4'),
+    (2, 'n_max 4 17', 'n_max_angular should be between 0 and 16, got 17', 'n_max 4 17'),
+    (2, 'n_max 20 16', 'give 106 descriptor components', 'l_max 4 2 0'),
+    (2, 'basis_size 4 4', 'This line should start with n_max', 'basis_size 4 4'),
+    (3, 'basis_size 17 8', 'basis_size_radial should be between 0 and 16', 'basis_size 17 8'),
+    (3, 'basis_size 8 17', 'basis_size_angular should be between 0 and 16', 'basis_size 8 17'),
+    (4, 'l_max 9 2 0', 'l_max_3body should be between 0 and 8, got 9', 'l_max 9 2 0'),
+    (4, 'l_max 4 2 0 0 0 0 0 1', 'This line should be l_max', 'l_max 4 2 0 0 0 0 0 1'),
+    (5, 'ANN 121 0', 'The number of neurons should be between 1 and 120, got 121', 'ANN 121 0'),
+    (5, 'ANN 0 0', 'The number of neurons should be between 1 and 120, got 0', 'ANN 0 0'),
+    (5, 'ANN 30 20', 'A second hidden layer is not supported', 'ANN 30 20'),
+    (5, 'ANN 30 abc', "Cannot read 'abc' as an integer", 'ANN 30 abc'),
+    (10, ' -1.0e-02 2.0e-02', 'Each line of the network parameters', '-1.0e-02 2.0e-02'),
+    (10, ' -1.0e-02x', 'Each line of the network parameters', '-1.0e-02x'),
+])
+def test_invalid_header_value_raises(tmp_path, index, line, rule, quoted):
+    """The backend must reject a value that is malformed or that its fixed arrays cannot hold."""
+    p = _write_model_with_header_line(tmp_path, index, line)
+    with pytest.raises(RuntimeError) as e:
+        get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
+                        model_filename=str(p))
+    assert rule in str(e.value)
+    assert quoted in str(e.value)
+
+
+@pytest.mark.parametrize('line, rule', [
+    ('zbl 1.5 0.75', '0 <= rc_inner < rc_outer'),
+    ('zbl -0.75 1.5', '0 <= rc_inner < rc_outer'),
+    ('zbl 0.75 1.5 0', 'The ZBL factor should be positive'),
+    ('zbl 0.75 1.5 -0.7', 'The ZBL factor should be positive'),
+    ('zbl 0.75 1.5 nan', "Cannot read 'nan' as a number"),
+])
+def test_invalid_zbl_line_raises(tmp_path, line, rule):
+    """The ZBL cutoffs must satisfy 0 <= rc_inner < rc_outer, and the factor must be positive."""
+    p = _write_model_with_header_line(
+        tmp_path, 1, line, model='nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt')
+    with pytest.raises(RuntimeError) as e:
+        get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
+                        model_filename=str(p))
+    assert rule in str(e.value)
+
+
+@pytest.mark.parametrize('model, index, line', [
+    ('nep4_PbTe.txt', 1, 'cutoff 8 4 74.0 10.0'),
+    ('nep4_PbTe.txt', 1, 'cutoff 8 8 74 10'),
+    ('nep4_PbTe.txt', 1, 'cutoff 100 4 74 10'),
+    ('nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt', 1, 'zbl 0 1.5'),
+    ('nep4_v3.9.5_PbTe_typewise_cutoffs_zbl.txt', 1, 'zbl 0.75 1.5 0.7'),
+])
+def test_valid_header_variant_is_accepted(tmp_path, model, index, line):
+    """Header values at the limits of the checks, and neighbor counts written as floats, load.
+
+    The pair sits in a cell large enough to keep the neighbor count of a 100 Å cutoff small.
+    """
+    p = _write_model_with_header_line(tmp_path, index, line, model=model)
+    pair = Atoms('TePb', positions=[(0, 0, 0), (0, 0, 3)], cell=[300, 300, 300], pbc=True)
+    descriptors = get_descriptors(pair, model_filename=str(p))
+    assert np.all(np.isfinite(descriptors))
+
+
+def _write_generated_model(path, types, n_max, basis_size, l_max, neurons, flexible_zbl=False):
+    """Writes a model whose parameter block holds exactly the values its header describes."""
+    num_L = l_max[0] + sum(1 for flag in l_max[1:] if flag)
+    dim = (n_max[0] + 1) + (n_max[1] + 1) * num_L
+    count = (dim + 2) * neurons * len(types) + 1
+    count += len(types) ** 2 * (
+        (n_max[0] + 1) * (basis_size[0] + 1) + (n_max[1] + 1) * (basis_size[1] + 1))
+    header = [f'nep4{"_zbl" if flexible_zbl else ""} {len(types)} {" ".join(types)}']
+    if flexible_zbl:
+        header.append('zbl 0 0')
+    header += [
+        'cutoff 5 4 100 50',
+        f'n_max {n_max[0]} {n_max[1]}',
+        f'basis_size {basis_size[0]} {basis_size[1]}',
+        'l_max ' + ' '.join(str(value) for value in l_max),
+        f'ANN {neurons} 0',
+    ]
+    values = np.random.default_rng(42).uniform(-0.1, 0.1, count)
+    rows = [f'{value:.7e}' for value in values] + ['1.0'] * dim
+    if flexible_zbl:
+        rows += ['1.0'] * (10 * len(types) * (len(types) + 1) // 2)
+    path.write_text('\n'.join(header + rows) + '\n')
+    return str(path)
+
+
+_MANY_TYPES = ['Te', 'Pb'] + [s for s in chemical_symbols[1:95] if s not in ('Te', 'Pb')]
+
+
+@pytest.mark.parametrize('types, n_max, basis_size, l_max, neurons, flexible_zbl', [
+    # 103 descriptor components, 90 of them angular
+    (['Te', 'Pb'], (12, 8), (16, 16), (4, 2, 1, 1, 1, 1, 1), 120, False),
+    (['Te', 'Pb'], (4, 16), (8, 8), (4, 1, 0), 10, False),
+    (['Te', 'Pb'], (4, 4), (8, 8), (8, 0, 0), 10, False),
+    (_MANY_TYPES[:94], (2, 2), (2, 2), (4, 0, 0), 1, False),
+    (_MANY_TYPES[:10], (2, 2), (2, 2), (4, 0, 0), 2, True),
+])
+def test_model_at_the_limits_is_accepted(
+        tmp_path, types, n_max, basis_size, l_max, neurons, flexible_zbl):
+    """A model at the size limits of the fixed arrays loads and evaluates."""
+    p = _write_generated_model(
+        tmp_path / 'nep.txt', types, n_max, basis_size, l_max, neurons, flexible_zbl)
+    descriptors = get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
+                                  model_filename=p)
+    assert np.all(np.isfinite(descriptors))
+
+
+@pytest.mark.parametrize('types, n_max, l_max, flexible_zbl, rule', [
+    (['Te', 'Pb'], (13, 8), (4, 2, 1, 1, 1, 1, 1), False, 'give 104 descriptor components'),
+    (['Te', 'Pb'], (0, 12), (6, 2, 0), False, '92 descriptor components, 91 of them angular'),
+    (_MANY_TYPES[:11], (2, 2), (4, 0, 0), True,
+     'The number of types with flexible ZBL should be between 1 and 10, got 11'),
+])
+def test_model_beyond_the_limits_raises(tmp_path, types, n_max, l_max, flexible_zbl, rule):
+    """One step past a size limit overruns a fixed array and must raise."""
+    p = _write_generated_model(tmp_path / 'nep.txt', types, n_max, (2, 2), l_max, 2, flexible_zbl)
+    with pytest.raises(RuntimeError, match=re.escape(rule)):
+        get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0), model_filename=p)
+
+
+def test_header_describing_fewer_values_than_the_file_raises(tmp_path):
+    """A header that undercounts the parameters must raise.
+
+    With ANN 29 instead of ANN 30, the values would be read out of place and the last ones left
+    unread.
+    """
+    p = _write_model_with_header_line(tmp_path, 5, 'ANN 29 0')
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+    with pytest.raises(RuntimeError, match='holds more values than its header describes'):
+        CPUNEP(str(p), atoms=structure)
+    with pytest.raises(RuntimeError, match='holds more values than its header describes'):
+        get_descriptors(structure, model_filename=str(p))
+
+
+@pytest.mark.parametrize('filename, header, extra_lines, atoms', [
+    ('nep4_PbTe.txt', None, ['1.0'], bulk('PbTe', crystalstructure='rocksalt', a=6.0)),
+    ('nep4_polarizability_water.txt', 'nep4_dipole 2 O H', [], molecule('H2O', vacuum=5)),
+])
+def test_model_file_with_extra_values_raises(tmp_path, filename, header, extra_lines, atoms):
+    """A model file holding more values than its header describes must raise.
+
+    The second case is a polarizability model labeled as a dipole model, whose second network
+    pass is then left over.
+    """
+    lines = Path(f'tests/nep_models/{filename}').read_text().rstrip('\n').split('\n')
+    if header is not None:
+        lines[0] = header
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines + extra_lines) + '\n')
+    with pytest.raises(RuntimeError, match='holds more values than its header describes'):
+        CPUNEP(str(p), atoms=atoms)
+
+
+def test_trailing_blank_lines_are_accepted_in_the_nep_module(tmp_path):
+    """Blank lines after the last value are not values."""
+    p = tmp_path / 'nep.txt'
+    p.write_text(Path('tests/nep_models/nep4_PbTe.txt').read_text() + '\n  \n\n')
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+    expected = get_descriptors(structure, model_filename='tests/nep_models/nep4_PbTe.txt')
+    assert np.array_equal(get_descriptors(structure, model_filename=str(p)), expected)
+
+
+def test_model_is_read_independent_of_the_numeric_locale():
+    """A decimal-comma locale of the process must not change how the model is read."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+    model = 'tests/nep_models/nep4_PbTe.txt'
+    expected = get_descriptors(structure, model_filename=model)
+    previous = locale.setlocale(locale.LC_NUMERIC)
+    for name in ['de_DE.UTF-8', 'en_DK.utf8', 'sv_SE.UTF-8', 'fr_FR.UTF-8']:
+        try:
+            locale.setlocale(locale.LC_NUMERIC, name)
+            break
+        except locale.Error:
+            continue
+    else:
+        pytest.skip('no decimal-comma locale is installed')
+    try:
+        assert locale.localeconv()['decimal_point'] == ','
+        assert np.array_equal(get_descriptors(structure, model_filename=model), expected)
+    finally:
+        locale.setlocale(locale.LC_NUMERIC, previous)
 
 
 def test_get_potential_and_forces_no_cell():
