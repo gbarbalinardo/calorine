@@ -839,6 +839,239 @@ def test_read_invalid_nep_version(tmp_path, version_token):
     )
 
 
+VDW_MODELS = [
+    'tests/nep_models/nep4_vdw_PbTe.txt',
+    'tests/nep_models/nep4_vdw_PbTe_typewise.txt',
+    'tests/nep_models/nep4_zbl_vdw_PbTe.txt',
+]
+CHARGE_MODE_2_FILE = 'tests/nep_models/nep_cm2.txt'
+
+
+def _write_charge_vdw_model(filename, zbl=False):
+    """Writes a combined charge and van der Waals model built from the charge mode 2 model in
+    CHARGE_MODE_2_FILE, by inserting C6 output weights after the charge output weights of
+    each species, and returns the inserted weights by species."""
+    source = read_model(CHARGE_MODE_2_FILE)
+    lines = Path(CHARGE_MODE_2_FILE).read_text().splitlines()
+    n_header = 6
+    n_descriptor = source.n_descriptor_radial + source.n_descriptor_angular
+    # w0, b0, and the energy and charge output weights of one species
+    block = (n_descriptor + 3) * source.n_neuron
+    token = 'nep4_zbl_charge_vdw' if zbl else 'nep4_charge_vdw'
+    new_lines = [lines[0].replace('nep4_charge2', token)]
+    if zbl:
+        new_lines.append('zbl 1 2')
+    new_lines += lines[1:n_header]
+    rng = np.random.default_rng(42)
+    weights = {}
+    for t, symbol in enumerate(source.types):
+        new_lines += lines[n_header + t * block:n_header + (t + 1) * block]
+        c6_lines = [f'{v:15.7e}' for v in rng.uniform(-1, 1, source.n_neuron)]
+        weights[symbol] = np.array([float(v) for v in c6_lines])
+        new_lines += c6_lines
+    new_lines += lines[n_header + len(source.types) * block:]
+    Path(filename).write_text('\n'.join(new_lines) + '\n')
+    return weights
+
+
+def _assert_same_lines(written, original):
+    """Asserts that two model files agree line by line, after rstrip, since GPUMD writes a
+    trailing space on the type line."""
+    original_lines = [line.rstrip() for line in Path(original).read_text().splitlines()]
+    new_lines = [line.rstrip() for line in Path(written).read_text().splitlines()]
+    assert len(new_lines) == len(original_lines)
+    for index, (expected, actual) in enumerate(zip(original_lines, new_lines)):
+        assert actual == expected, f'line {index} differs: {actual!r} != {expected!r}'
+
+
+@pytest.mark.parametrize('nep_file', VDW_MODELS)
+def test_read_model_vdw(nep_file):
+    """A van der Waals model holds the energy and the C6 output weights of each species,
+    in this order, followed by the global bias."""
+    m = read_model(nep_file)
+    assert m.vdw is True
+    assert m.model_type == 'potential'
+    assert m.charge_mode == 0
+    assert m.sqrt_epsilon_infinity is None
+    _, raw = _get_nep_contents(nep_file)
+    assert m.n_parameters == len(raw)
+    n_descriptor = m.n_descriptor_radial + m.n_descriptor_angular
+    block = (n_descriptor + 3) * m.n_neuron
+    assert m.n_ann_parameters == len(m.types) * block + 1
+    for t in (0, len(m.types) - 1):
+        start = t * block + (n_descriptor + 1) * m.n_neuron
+        parameters = m.ann_parameters[m.types[t]]
+        assert parameters['w1'].shape == parameters['w1_vdw'].shape == (m.n_neuron,)
+        np.testing.assert_array_equal(parameters['w1'], raw[start:start + m.n_neuron])
+        np.testing.assert_array_equal(parameters['w1_vdw'],
+                                      raw[start + m.n_neuron:start + 2 * m.n_neuron])
+    assert m.ann_parameters['b1'] == raw[len(m.types) * block]
+
+
+@pytest.mark.parametrize('zbl', [False, True])
+def test_read_model_charge_vdw(tmp_path, zbl):
+    """A combined charge and van der Waals model holds the energy, charge and C6 output
+    weights of each species, followed by sqrt_epsilon_infinity and the global bias."""
+    filename = tmp_path / 'nep.txt'
+    c6_weights = _write_charge_vdw_model(filename, zbl)
+    m = read_model(filename)
+    reference = read_model(CHARGE_MODE_2_FILE)
+    assert m.vdw is True
+    assert m.model_type == 'potential_with_charges'
+    assert m.charge_mode == 2
+    assert m.zbl == ((1.0, 2.0) if zbl else None)
+    assert m.n_parameters == reference.n_parameters + len(m.types) * m.n_neuron
+    for symbol in m.types:
+        for name in ('w0', 'b0', 'w1', 'w1_charge'):
+            np.testing.assert_array_equal(m.ann_parameters[symbol][name],
+                                          reference.ann_parameters[symbol][name])
+        np.testing.assert_array_equal(m.ann_parameters[symbol]['w1_vdw'], c6_weights[symbol])
+    assert m.q_scaler == reference.q_scaler
+
+    _, raw = _get_nep_contents(filename)
+    n_descriptor = m.n_descriptor_radial + m.n_descriptor_angular
+    n_species_parameters = len(m.types) * (n_descriptor + 4) * m.n_neuron
+    assert m.sqrt_epsilon_infinity != m.ann_parameters['b1']
+    assert m.sqrt_epsilon_infinity == raw[n_species_parameters]
+    assert m.ann_parameters['b1'] == raw[n_species_parameters + 1]
+    assert m.sqrt_epsilon_infinity == reference.sqrt_epsilon_infinity
+    assert m.ann_parameters['b1'] == reference.ann_parameters['b1']
+
+
+@pytest.mark.parametrize('zbl', [False, True])
+def test_write_reproduces_charge_vdw_model(tmp_path, zbl):
+    """Writing a combined charge and van der Waals model reproduces the file it was read
+    from, including the header token."""
+    original = tmp_path / 'original.txt'
+    _write_charge_vdw_model(original, zbl)
+    written = tmp_path / 'nep.txt'
+    read_model(original).write(written)
+    _assert_same_lines(written, original)
+
+
+@pytest.mark.parametrize('kind', ['vdw', 'charge_vdw'])
+def test_write_restart_vdw(tmp_path, kind):
+    """nep.restart of a van der Waals model holds the parameters of nep.txt without the
+    scalers, in the same order, and reading it back reproduces it."""
+    if kind == 'vdw':
+        nep_file = VDW_MODELS[0]
+    else:
+        nep_file = tmp_path / 'charge_vdw.txt'
+        _write_charge_vdw_model(nep_file)
+    m = read_model(nep_file).set_restart_sigma(strategy='constant', value=0.01)
+    restart = tmp_path / 'nep.restart'
+    m.write_restart(restart)
+
+    mu, sigma = _get_restart_contents(restart)
+    _, raw = _get_nep_contents(nep_file)
+    assert mu == raw[:len(raw) - len(m.q_scaler)]
+    assert np.all(np.array(sigma) == 0.01)
+
+    rewritten = tmp_path / 'rewritten.restart'
+    read_model(nep_file, restart_file=restart).write_restart(rewritten)
+    assert rewritten.read_text() == restart.read_text()
+
+
+def _load_vdw(nep_file=VDW_MODELS[0]):
+    return read_model(nep_file).set_restart_sigma()
+
+
+def test_augment_neurons_vdw(tmp_path):
+    """augment appends new neurons with zero C6 weights and unset sigma, and the energy and
+    forces of the augmented model equal those of the original."""
+    m = _load_vdw()
+    augmented = m.augment(n_neuron=m.n_neuron + 3)
+    for s in m.types:
+        expected = np.concatenate([m.ann_parameters[s]['w1_vdw'], np.zeros(3)])
+        np.testing.assert_array_equal(augmented.ann_parameters[s]['w1_vdw'], expected)
+        np.testing.assert_array_equal(augmented.restart_parameters['ann_mu'][s]['w1_vdw'],
+                                      expected)
+        sigma = augmented.restart_parameters['ann_sigma'][s]['w1_vdw']
+        assert not np.any(np.isnan(sigma[:-3]))
+        assert np.all(np.isnan(sigma[-3:]))
+
+    filename = tmp_path / 'nep.txt'
+    augmented.write(filename)
+    assert read_model(filename).n_parameters == augmented.n_parameters
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0) * (2, 1, 1)
+    structure.rattle(0.1, seed=7)
+    structure.calc = CPUNEP(VDW_MODELS[0])
+    energy, forces = structure.get_potential_energy(), structure.get_forces()
+    structure.calc = CPUNEP(str(filename))
+    assert np.isclose(structure.get_potential_energy(), energy, rtol=0, atol=1e-10)
+    np.testing.assert_allclose(structure.get_forces(), forces, rtol=0, atol=1e-10)
+
+
+def test_prune_neurons_vdw():
+    """prune counts the C6 weights in the importance of a neuron, and removes them together
+    with the other weights of that neuron."""
+    m = _load_vdw()
+    # A neuron whose only output is C6 is kept only if the C6 weights count
+    for s in m.types:
+        m.ann_parameters[s]['w1'][0] = 0.0
+        m.ann_parameters[s]['w1_vdw'][0] = 100.0
+    pruned = m.prune(n_neuron=m.n_neuron - 3)
+    for s in m.types:
+        rows = [np.flatnonzero((m.ann_parameters[s]['w0'] == row).all(axis=1))[0]
+                for row in pruned.ann_parameters[s]['w0']]
+        assert 0 in rows
+        np.testing.assert_array_equal(pruned.ann_parameters[s]['w1_vdw'],
+                                      m.ann_parameters[s]['w1_vdw'][rows])
+        for key in ('ann_mu', 'ann_sigma'):
+            np.testing.assert_array_equal(pruned.restart_parameters[key][s]['w1_vdw'],
+                                          m.restart_parameters[key][s]['w1_vdw'][rows])
+
+
+@pytest.mark.parametrize('kind', ['vdw', 'charge_vdw'])
+def test_add_species_vdw(tmp_path, kind):
+    """add_species draws the C6 weights of a new species like the energy weights, and starts
+    them at zero in a model that also has charges, as GPUMD initializes the two."""
+    if kind == 'vdw':
+        m = _load_vdw()
+    else:
+        _write_charge_vdw_model(tmp_path / 'charge_vdw.txt')
+        m = _load_vdw(tmp_path / 'charge_vdw.txt')
+    extended = m.add_species(['Se'], seed=42)
+    w1_vdw = extended.ann_parameters['Se']['w1_vdw']
+    assert w1_vdw.shape == extended.ann_parameters['Se']['w1'].shape == (m.n_neuron,)
+    assert np.any(w1_vdw != 0) == (kind == 'vdw')
+    np.testing.assert_array_equal(extended.restart_parameters['ann_mu']['Se']['w1_vdw'], w1_vdw)
+    assert np.all(np.isnan(extended.restart_parameters['ann_sigma']['Se']['w1_vdw']))
+
+    filename = tmp_path / 'nep.txt'
+    extended.set_restart_sigma().write(filename)
+    rewritten = read_model(filename)
+    assert rewritten.n_parameters == extended.n_parameters
+    np.testing.assert_allclose(rewritten.ann_parameters['Se']['w1_vdw'], w1_vdw, rtol=1e-7)
+
+
+def test_add_species_vdw_preserves_the_energy(tmp_path):
+    """A species added to a van der Waals model leaves the energy of a structure without it
+    unchanged."""
+    filename = tmp_path / 'nep.txt'
+    _load_vdw().add_species(['Se'], seed=42).write(filename)
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0) * (2, 1, 1)
+    structure.rattle(0.1, seed=7)
+    structure.calc = CPUNEP(VDW_MODELS[0])
+    energy = structure.get_potential_energy()
+    structure.calc = CPUNEP(str(filename))
+    assert np.isclose(structure.get_potential_energy(), energy, rtol=0, atol=1e-10)
+
+
+def test_augment_charge_head_vdw_raises():
+    """Adding a charge head to a van der Waals model is not implemented."""
+    with pytest.raises(NotImplementedError, match='van der Waals'):
+        _load_vdw().augment(charge_head=True, charge_mode=2)
+
+
+def test_prune_charge_head_vdw_raises(tmp_path):
+    """Removing the charge head of a combined charge and van der Waals model is not
+    implemented."""
+    _write_charge_vdw_model(tmp_path / 'nep.txt')
+    with pytest.raises(NotImplementedError, match='van der Waals'):
+        _load_vdw(tmp_path / 'nep.txt').prune(charge_head=True)
+
+
 def test_read_missing_version_line(tmp_path):
     """Should fail, raising a ValueError, if the leading `nep*` line is missing."""
     p = tmp_path / 'nep.txt'
@@ -2197,6 +2430,8 @@ _ALWAYS_WRITTEN_KEYWORDS = {'version', 'model_type', 'type', 'cutoff', 'n_max', 
     ('tests/nep_models/qnep_BTO.txt', {'charge_mode'}),
     ('tests/nep_models/nep4_v3.8_CH_zbl.txt', {'zbl'}),
     ('tests/nep_models/nep4_v3.8_CH_zbl_typewise.txt', {'zbl', 'use_typewise_cutoff_zbl'}),
+    ('tests/nep_models/nep4_vdw_PbTe.txt', {'vdw'}),
+    ('tests/nep_models/nep4_zbl_vdw_PbTe.txt', {'zbl', 'vdw'}),
 ])
 def test_training_parameters_covers_every_checked_keyword(filename, optional):
     """training_parameters covers every nep.in keyword that the nep executable compares
@@ -2209,6 +2444,36 @@ def test_training_parameters_covers_every_checked_keyword(filename, optional):
     """
     p = read_model(filename).training_parameters
     assert set(p) == _ALWAYS_WRITTEN_KEYWORDS | optional
+
+
+def test_training_parameters_vdw():
+    """A van der Waals model writes vdw 1."""
+    assert read_model('tests/nep_models/nep4_vdw_PbTe.txt').training_parameters['vdw'] == 1
+
+
+def test_training_parameters_charge_vdw(tmp_path):
+    """A combined charge and van der Waals model writes charge_vdw 1, and no charge_mode,
+    which nep rejects together with it."""
+    _write_charge_vdw_model(tmp_path / 'nep.txt')
+    p = read_model(tmp_path / 'nep.txt').training_parameters
+    assert set(p) == _ALWAYS_WRITTEN_KEYWORDS | {'charge_vdw'}
+    assert p['charge_vdw'] == 1
+    assert p['model_type'] == 0
+
+
+def test_write_nepfile_drops_vdw_keywords_of_another_model(tmp_path):
+    """vdw and charge_vdw describe the model, so a value for a model without the van der
+    Waals term is dropped with a warning."""
+    from calorine.nep import read_nepfile
+
+    with pytest.warns(UserWarning) as record:
+        _load_nep4().write_nepfile(str(tmp_path / 'nep.in'), {'vdw': 1, 'charge_vdw': 1})
+    message = get_warning_messages(record)[0]
+    assert 'vdw: 1 -> dropped, this model has no vdw' in message
+    assert 'charge_vdw: 1 -> dropped, this model has no charge_vdw' in message
+    written = read_nepfile(str(tmp_path / 'nep.in'))
+    assert 'vdw' not in written
+    assert 'charge_vdw' not in written
 
 
 # ---------------------------------------------------------------------------
@@ -3279,6 +3544,7 @@ def test_parameter_counts_includes_charge_head_only_for_charge_models():
     'tests/nep_models/qnep_BTO.txt',
     'tests/nep_models/nep4_polarizability_water.txt',
     'tests/nep_models/nep4_dipole_water.txt',
+    'tests/nep_models/nep4_vdw_PbTe.txt',
 ])
 def test_parameter_counts_without_restart_cover_every_parameter(nep_file):
     """Without a restart the category totals account for every parameter of the model

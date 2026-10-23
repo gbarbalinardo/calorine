@@ -42,6 +42,8 @@ _MODEL_PARAMETERS = (
     'zbl',
     'use_typewise_cutoff_zbl',
     'charge_mode',
+    'vdw',
+    'charge_vdw',
 )
 
 # the factor that the `nep` executable uses when `use_typewise_cutoff_zbl` carries no value
@@ -222,12 +224,16 @@ def _get_charge_mode(model_type_token: str) -> int:
     """Parses the charge_mode (0, 1, or 2) from the first token of a ``nep.txt``
     header line, e.g. ``nep4_charge1``, ``nep4_zbl_charge2``. Returns 0 for
     non-charge models.
+    Returns 2 for a combined charge and van der Waals model (``nep4_charge_vdw``), whose
+    electrostatics are those of charge mode 2.
 
     Parameters
     ----------
     model_type_token
         First token of the first row of a NEP file (``flds[0]``).
     """
+    if model_type_token.endswith('_charge_vdw'):
+        return 2
     match = re.search(r'charge(\d+)', model_type_token)
     return int(match.group(1)) if match else 0
 
@@ -245,9 +251,10 @@ def _require_nep4(version: int) -> None:
         )
 
 
-def _get_nep_version(filename: str) -> int:
-    """Reads only the first line of a ``nep.txt`` file and returns the NEP version.
-    Cheaper than :func:`_get_nep_contents` when only the version is needed.
+def _get_nep_header(filename: str) -> dict:
+    """Reads only the first line of a ``nep.txt`` file and returns the entries of the header
+    dict that it determines.
+    Cheaper than :func:`_get_nep_contents`, which parses every parameter.
 
     Parameters
     ----------
@@ -259,7 +266,56 @@ def _get_nep_version(filename: str) -> int:
     flds = first_line.split()
     if not flds or not flds[0].startswith('nep'):
         raise ValueError(f'Invalid model file: {filename}')
-    return _parse_nep_version(flds[0])
+    return _parse_first_line(flds)
+
+
+def _parse_first_line(flds: list[str]) -> dict:
+    """Parses the first line of a ``nep.txt`` file into the version, the species, the model
+    type, the charge mode, the van der Waals flag and the model token.
+
+    Parameters
+    ----------
+    flds
+        First line of a NEP file, split by white space.
+    """
+    version = _parse_nep_version(flds[0])
+    _require_nep4(version)
+    return dict(
+        version=version,
+        types=flds[2:],
+        model_type=_get_model_type(flds),
+        charge_mode=_get_charge_mode(flds[0]),
+        vdw=_get_vdw(flds[0]),
+        model_token=flds[0],
+    )
+
+
+def _check_model_is_supported(header: dict) -> None:
+    """Raises a :class:`ValueError` for a combined charge and van der Waals model, which the
+    C++ backend reports only as an unsupported model.
+
+    Parameters
+    ----------
+    header
+        Header dict as returned by :func:`_get_nep_header` or :func:`_get_nep_contents`.
+    """
+    if header['vdw'] and header['charge_mode'] != 0:
+        raise ValueError(
+            'Combined charge and van der Waals NEP models (``nep4_charge_vdw``, '
+            '``nep4_zbl_charge_vdw``) are not supported.'
+        )
+
+
+def _get_vdw(model_type_token: str) -> bool:
+    """Parses whether a model carries an environment-dependent van der Waals term from the
+    first token of a ``nep.txt`` header line, e.g. ``nep4_vdw``, ``nep4_zbl_vdw``.
+
+    Parameters
+    ----------
+    model_type_token
+        First token of the first row of a NEP file (``flds[0]``).
+    """
+    return model_type_token.endswith('_vdw')
 
 
 def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
@@ -297,12 +353,7 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
         elif flds[0] in ['n_max', 'l_max', 'ANN', 'basis_size']:
             data[flds[0]] = tuple(map(int, flds[1:]))
         elif flds[0].startswith('nep'):
-            version = _parse_nep_version(flds[0])
-            _require_nep4(version)
-            data['version'] = version
-            data['types'] = flds[2:]
-            data['model_type'] = _get_model_type(flds)
-            data['charge_mode'] = _get_charge_mode(flds[0])
+            data.update(_parse_first_line(flds))
         else:
             raise ValueError(f'Unknown field: {flds[0]}')
     return data, parameters
@@ -413,6 +464,28 @@ def _number_of_output_biases(is_model_with_charges: bool) -> int:
     return 2 if is_model_with_charges else 1
 
 
+def _number_of_network_outputs(is_model_with_charges: bool, is_vdw_model: bool) -> int:
+    """Returns the number of outputs of the network of one species.
+
+    Each output has one weight per neuron in ``nep.txt`` and ``nep.restart``, in the order
+    energy, charge and C6, as in ``apply_ann_one_layer_charge_vdw`` of GPUMD.
+
+    Parameters
+    ----------
+    is_model_with_charges
+        Whether the model has a charge output head.
+    is_vdw_model
+        Whether the model has a C6 output head for the van der Waals term.
+
+    Example
+    -------
+    >>> from calorine.nep.model import _number_of_network_outputs
+    >>> _number_of_network_outputs(True, True)
+    3
+    """
+    return 1 + int(is_model_with_charges) + int(is_vdw_model)
+
+
 def _number_of_network_passes(model_type: str) -> int:
     """Returns the number of network passes stored in ``nep.txt`` and ``nep.restart``.
 
@@ -442,7 +515,8 @@ def _sort_ann_parameters(parameters: list[float],
                          n_neuron: int,
                          n_descriptor: int,
                          n_network_passes: int,
-                         is_model_with_charges: bool
+                         is_model_with_charges: bool,
+                         is_vdw_model: bool = False,
                          ) -> NetworkWeights:
     """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function
@@ -450,8 +524,12 @@ def _sort_ann_parameters(parameters: list[float],
     """
     # ann_groupings holds one entry per species
     n_bias = _number_of_output_biases(is_model_with_charges)
+    n_outputs = _number_of_network_outputs(is_model_with_charges, is_vdw_model)
     n_ann_input_weights = (n_descriptor + 1) * n_neuron  # weights + bias
-    n_ann_output_weights = 2*n_neuron if is_model_with_charges else n_neuron  # only weights
+    n_ann_output_weights = n_outputs * n_neuron  # only weights
+    # the output heads that follow the energy weights, in the order of nep.txt
+    output_heads = (['w1_charge'] if is_model_with_charges else []) \
+        + (['w1_vdw'] if is_vdw_model else [])
     n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
     ) * len(ann_groupings) + n_bias
@@ -461,7 +539,6 @@ def _sort_ann_parameters(parameters: list[float],
     n1 = 0
     n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias(es)
 
-    n_outputs = 2 if is_model_with_charges else 1
     for count in range(n_network_passes):
         # if polarizability model, all parameters including bias are repeated
         # need to offset n1 by +1 to handle bias
@@ -506,17 +583,19 @@ def _sort_ann_parameters(parameters: list[float],
 
             if count == 0 and n_outputs == 1:
                 pars[s] = dict(w0=w0, b0=b0, w1=w1)
-            elif count == 0 and n_outputs == 2:
-                pars[s] = dict(w0=w0, b0=b0, w1=w1[0, :n_neuron], w1_charge=w1[0, n_neuron:])
+            elif count == 0:
+                pars[s] = dict(w0=w0, b0=b0, w1=w1[0, :n_neuron])
+                for k, head in enumerate(output_heads, start=1):
+                    pars[s][head] = w1[0, k * n_neuron:(k + 1) * n_neuron]
             else:
                 pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
             # Jump to bias
             n1 += n_network_params
         # For a model without charges we only have one (global) bias.
         # For a model with charges we have two (global) biases.
-        if count == 0 and n_outputs == 1:
+        if count == 0 and not is_model_with_charges:
             pars['b1'] = parameters[n1]
-        elif count == 0 and n_outputs == 2:
+        elif count == 0:
             pars['sqrt_epsilon_infinity'] = parameters[n1]
             pars['b1'] = parameters[n1+1]
         else:
@@ -563,8 +642,8 @@ def _restart_leaves(model, restart_params, component=None, species=None):
     together with ``mu`` (same shape/type) this is everything
     :func:`_apply_sigma_strategy` needs to read and update one leaf.
 
-    *component* selects among ``'network_weights'`` (w0, b0, w1, and the global
-    b1 bias), ``'descriptor'`` (radial/angular descriptor weight pairs), and
+    *component* selects among ``'network_weights'`` (w0, b0, w1, the C6 head w1_vdw,
+    and the global b1 bias), ``'descriptor'`` (radial/angular descriptor weight pairs), and
     ``'charge_head'`` (w1_charge and sqrt_epsilon_infinity). ``None`` means all
     three. *species* restricts per-species entries (and descriptor pairs
     involving that species) to the given species; global scalars (b1,
@@ -594,7 +673,7 @@ def _restart_leaves(model, restart_params, component=None, species=None):
         for s in keys:
             if species_filter is not None and s not in species_filter:
                 continue
-            for pname in ('w0', 'b0', 'w1', 'w0_polar', 'b0_polar', 'w1_polar'):
+            for pname in ('w0', 'b0', 'w1', 'w1_vdw', 'w0_polar', 'b0_polar', 'w1_polar'):
                 if pname in ann_mu[s]:
                     yield ann_mu[s][pname], ann_sigma[s], pname
         if species_filter is None:
@@ -638,7 +717,7 @@ def _parameter_component(name: str) -> str:
 
 # The axis along which each per-species head runs over the neurons of the hidden layer.
 # The second network of a polarizability model has the same heads with the suffix '_polar'.
-_NEURON_AXIS = {'w0': 0, 'b0': 0, 'w1': -1, 'w1_charge': -1}
+_NEURON_AXIS = {'w0': 0, 'b0': 0, 'w1': -1, 'w1_charge': -1, 'w1_vdw': -1}
 
 
 def _split_network_suffix(name: str) -> tuple[str, str]:
@@ -925,7 +1004,7 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
         params = model.ann_parameters[s]
         mu_entry, sigma_entry = {}, {}
         for suffix in suffixes:
-            for base in ('w0', 'b0', 'w1', 'w1_charge'):
+            for base in ('w0', 'b0', 'w1', 'w1_charge', 'w1_vdw'):
                 pname = f'{base}{suffix}'
                 if pname in params:
                     arr = np.array(params[pname], dtype=float)
@@ -974,7 +1053,7 @@ def _recalculate_parameter_counts(new) -> None:
     n_networks = n_types
     n_output_biases = _number_of_output_biases(is_charged)
     n_ann_input_weights = (n_desc + 1) * new.n_neuron
-    n_ann_output_weights = 2 * new.n_neuron if is_charged else new.n_neuron
+    n_ann_output_weights = _number_of_network_outputs(is_charged, new.vdw) * new.n_neuron
     new.n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
     ) * n_networks + n_output_biases
@@ -1078,6 +1157,13 @@ class Model:
         non-charge-aware models. 1 corresponds to a qNEP model including both real- and
         reciprocal-space contributions. 2 corresponds to a qNEP model, including the
         reciprocal-space contribution only.
+        A combined charge and van der Waals model has charge mode 2.
+    vdw : bool
+        Whether the model carries an environment-dependent van der Waals term.
+        Its network has a further output, the C6 head, whose weights are stored per species
+        as ``ann_parameters[symbol]['w1_vdw']``.
+        A ``potential`` model with this term corresponds to ``vdw 1`` in ``nep.in``, and a
+        ``potential_with_charges`` model with it to ``charge_vdw 1``.
     restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
@@ -1118,6 +1204,7 @@ class Model:
     angular_descriptor_weights: DescriptorWeights
     sqrt_epsilon_infinity: float = None
     charge_mode: int = 0
+    vdw: bool = False
     restart_parameters: RestartParameters = None
 
     zbl: tuple[float, float] = None
@@ -1193,7 +1280,9 @@ class Model:
         dict
             Keys ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``,
             ``l_max`` and ``neuron``, plus ``zbl`` and ``use_typewise_cutoff_zbl`` for a model
-            with ZBL repulsion, and ``charge_mode`` for a charge-aware model. ``zbl`` is the
+            with ZBL repulsion, ``charge_mode`` for a charge-aware model, ``vdw`` for a model
+            with a van der Waals term, and ``charge_vdw`` instead of ``charge_mode`` for a
+            combined charge and van der Waals model. ``zbl`` is the
             single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
             cutoff is always half of it), not the ``(inner, outer)`` pair stored in
             :attr:`zbl`. For a flexible ZBL potential, ``zbl`` is 2 Å and only enables ZBL,
@@ -1246,7 +1335,10 @@ class Model:
             params['zbl'] = zbl_outer
             if self.zbl_typewise_cutoff_factor is not None:
                 params['use_typewise_cutoff_zbl'] = self.zbl_typewise_cutoff_factor
-        if self.charge_mode != 0:
+        if self.vdw:
+            # `nep` rejects a non-zero charge_mode together with charge_vdw
+            params['charge_vdw' if self.model_type == 'potential_with_charges' else 'vdw'] = 1
+        elif self.charge_mode != 0:
             params['charge_mode'] = self.charge_mode
         return params
 
@@ -1644,7 +1736,9 @@ class Model:
         initialize them (e.g. ``model.add_species(['X']).set_restart_sigma()``
         fills only the new entries by default). Charge-specific parameters
         (``w1_charge``) are kept at ``mu = 0`` to preserve stability, also
-        matching GPUMD. Existing parameters (``mu`` and ``sigma``) are left
+        matching GPUMD. The C6 head (``w1_vdw``) of a van der Waals model is drawn
+        like the energy weights, and kept at ``mu = 0`` in a model that also has charges,
+        as GPUMD initializes the two. Existing parameters (``mu`` and ``sigma``) are left
         untouched. Call :meth:`initialize_parameters` to draw the new values from
         a different distribution instead, or to give ``w1_charge`` a non-zero start.
 
@@ -1724,7 +1818,7 @@ class Model:
             return rng.uniform(-1.0, 1.0, size=shape)
 
         # Step 1: New ANN sub-networks
-        w1_shape = (n_neuron,) if is_charged else (1, n_neuron)
+        w1_shape = (n_neuron,) if is_charged or self.vdw else (1, n_neuron)
         for s_new in species:
             w0_vals = _rand((n_neuron, n_descriptor))
             b0_vals = _rand((n_neuron, 1))
@@ -1732,17 +1826,12 @@ class Model:
             s_params = {'w0': w0_vals.copy(), 'b0': b0_vals.copy(), 'w1': w1_vals.copy()}
             if is_charged:
                 s_params['w1_charge'] = np.zeros(n_neuron)
+            if self.vdw:
+                s_params['w1_vdw'] = np.zeros(n_neuron) if is_charged else _rand(n_neuron)
             new.ann_parameters[s_new] = s_params
 
-            mu_entry = {'w0': w0_vals, 'b0': b0_vals, 'w1': w1_vals}
-            sigma_entry = {
-                'w0': np.full((n_neuron, n_descriptor), np.nan),
-                'b0': np.full((n_neuron, 1), np.nan),
-                'w1': np.full(w1_shape, np.nan),
-            }
-            if is_charged:
-                mu_entry['w1_charge'] = np.zeros(n_neuron)
-                sigma_entry['w1_charge'] = np.full(n_neuron, np.nan)
+            mu_entry = {key: value.copy() for key, value in s_params.items()}
+            sigma_entry = {key: np.full(value.shape, np.nan) for key, value in s_params.items()}
             new.restart_parameters['ann_mu'][s_new] = mu_entry
             new.restart_parameters['ann_sigma'][s_new] = sigma_entry
 
@@ -1797,9 +1886,11 @@ class Model:
             if self.zbl is not None:
                 version_name += '_zbl'
             if self.model_type == 'potential_with_charges':
-                version_name += f'_charge{self.charge_mode}'
+                version_name += '_charge_vdw' if self.vdw else f'_charge{self.charge_mode}'
             elif self.model_type != 'potential':
                 version_name += f'_{self.model_type}'
+            elif self.vdw:
+                version_name += '_vdw'
             f.write(f'{version_name} {len(self.types)} {" ".join(self.types)}\n')
             if self.zbl is not None:
                 zbl_tokens = list(self.zbl)
@@ -1850,8 +1941,8 @@ class Model:
                         f.write(f'{b:15.7e}\n')
                     for v in (w1[0, :] if w1.ndim == 2 else w1):
                         f.write(f'{v:15.7e}\n')
-                    if f'w1_charge{suffix}' in self.ann_parameters[s]:
-                        for v in self.ann_parameters[s][f'w1_charge{suffix}']:
+                    for head in ('w1_charge', 'w1_vdw'):
+                        for v in self.ann_parameters[s].get(f'{head}{suffix}', []):
                             f.write(f'{v:15.7e}\n')
                 if self.sqrt_epsilon_infinity is not None:
                     f.write(f'{self.sqrt_epsilon_infinity:15.7e}\n')
@@ -1929,7 +2020,8 @@ class Model:
                                        self.n_neuron,
                                        n_descriptor,
                                        n_network_passes,
-                                       is_charged_model)
+                                       is_charged_model,
+                                       self.vdw)
             radial, angular = _sort_descriptor_parameters(descriptor_parameters[:, i],
                                                           self.types,
                                                           self.n_max_radial,
@@ -1996,8 +2088,8 @@ class Model:
                         column.append(f'{b:15.7e}')
                     for v in (w1[0, :] if w1.ndim == 2 else w1):
                         column.append(f'{v:15.7e}')
-                    if f'w1_charge{suffix}' in ann_parameters[s]:
-                        for v in ann_parameters[s][f'w1_charge{suffix}']:
+                    for head in ('w1_charge', 'w1_vdw'):
+                        for v in ann_parameters[s].get(f'{head}{suffix}', []):
                             column.append(f'{v:15.7e}')
                 if f'sqrt_epsilon_infinity{suffix}' in ann_parameters:
                     column.append(f'{ann_parameters[f"sqrt_epsilon_infinity{suffix}"]:15.7e}')
@@ -2425,6 +2517,8 @@ class Model:
             disable an already-enabled term, or if ``charge_head=True`` on a model that
             is not of type ``potential`` or comes with a non-positive
             ``sqrt_epsilon_infinity``.
+        NotImplementedError
+            If ``charge_head=True`` on a model with a van der Waals term.
         """
         # Structural checks (independent of restart)
         if self.version != 4:
@@ -2450,6 +2544,10 @@ class Model:
             raise ValueError(
                 f'charge_head=True requires model_type="potential"; '
                 f'got "{self.model_type}".'
+            )
+        if charge_head and self.vdw:
+            raise NotImplementedError(
+                'charge_head=True is not implemented for a model with a van der Waals term.'
             )
         if charge_head and charge_mode not in (1, 2):
             raise ValueError(f'charge_mode must be 1 or 2; got {charge_mode}.')
@@ -2597,6 +2695,8 @@ class Model:
             neither 0 nor 2, if a ``has_q_*``
             flag is set to ``True``, or if ``charge_head=True`` on a model
             without charges.
+        NotImplementedError
+            If ``charge_head=True`` on a model with a van der Waals term.
         """
         # --- Resolve target values ---
         new_n_neuron = n_neuron if n_neuron is not None else self.n_neuron
@@ -2626,6 +2726,10 @@ class Model:
                 f'charge_head=True requires model_type="potential_with_charges"; '
                 f'got "{self.model_type}".'
             )
+        if charge_head and self.vdw:
+            raise NotImplementedError(
+                'charge_head=True is not implemented for a model with a van der Waals term.'
+            )
         if self.restart_parameters is None:
             raise ValueError(
                 'restart_parameters must be loaded before calling prune(). '
@@ -2644,8 +2748,9 @@ class Model:
                 for s in keys:
                     heads = self.ann_parameters[s]
                     output_norm = np.abs(heads[f'w1{suffix}'].ravel())
-                    if f'w1_charge{suffix}' in heads:
-                        output_norm = output_norm + np.abs(heads[f'w1_charge{suffix}'])
+                    for head in ('w1_charge', 'w1_vdw'):
+                        if f'{head}{suffix}' in heads:
+                            output_norm = output_norm + np.abs(heads[f'{head}{suffix}'])
                     importances.append(np.linalg.norm(heads[f'w0{suffix}'], axis=1) * output_norm)
                 keep_idx[suffix] = np.sort(
                     np.argsort(np.mean(importances, axis=0))[-new_n_neuron:])
@@ -2722,6 +2827,8 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     for fld in ['version', 'types', 'model_type', 'cutoff', 'basis_size', 'n_max', 'l_max', 'ANN']:
         if fld not in data:
             raise ValueError(f'Invalid model file; {fld} line is missing')
+    # Model has no field for the token, which the other fields describe
+    del data['model_token']
 
     # split up zbl tuple (optional typewise cutoff factor as a third entry)
     if 'zbl' in data:
@@ -2812,7 +2919,9 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     n_output_biases = _number_of_output_biases(is_charged_model)
 
     n_ann_input_weights = (n_descriptor + 1) * data['n_neuron']  # weights + bias
-    n_ann_output_weights = 2*data['n_neuron'] if is_charged_model else data['n_neuron']  # weights
+    n_ann_output_weights = (  # weights
+        _number_of_network_outputs(is_charged_model, data['vdw']) * data['n_neuron']
+    )
     n_ann_parameters = (
         n_ann_input_weights + n_ann_output_weights
     ) * n + n_output_biases
@@ -2871,7 +2980,8 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                                                  data['n_neuron'],
                                                  n_descriptor,
                                                  n_network_passes,
-                                                 is_charged_model)
+                                                 is_charged_model,
+                                                 data['vdw'])
 
     data['ann_parameters'] = sorted_ann_parameters
     if 'sqrt_epsilon_infinity' in sorted_ann_parameters.keys():

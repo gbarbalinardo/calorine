@@ -9,7 +9,7 @@ from ase.calculators.calculator import Calculator, all_changes, compare_atoms
 from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
-from calorine.nep.model import _get_nep_contents
+from calorine.nep.model import _check_model_is_supported, _get_nep_contents
 from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
@@ -19,6 +19,18 @@ from ._dftd3 import DFTD3_KEYS, parse_dftd3
 class CPUNEP(Calculator):
     """This class provides an ASE calculator for `nep_cpu`,
     the in-memory CPU implementation of GPUMD.
+
+    Potential, dipole, polarizability and qNEP models are read, as are the van der Waals
+    models ``nep4_vdw`` and ``nep4_zbl_vdw``.
+    A van der Waals model adds its dispersion term to the energy, forces and stress.
+    That term is a reciprocal-space sum whose cost grows as the number of atoms times the
+    volume of the cell, so it is slow for large cells and for a molecule in a large box.
+    It is periodic, so the energy of a molecule depends on the size of the box.
+    The ``nep`` executable evaluates a structure marked ``pbc="F F F"`` by a direct sum without
+    periodic images instead.
+    The per-atom energies and stresses assign each atom its own contribution to the dispersion
+    sum.
+    GPUMD divides that sum equally among the atoms, so only the totals agree with GPUMD.
 
     Parameters
     ----------
@@ -33,6 +45,7 @@ class CPUNEP(Calculator):
     dftd3 : dict, optional
         Settings for the DFT-D3 dispersion correction with Becke-Johnson damping, added to the
         energy, forces and virials of a potential model.
+        A van der Waals model is refused, since it carries its own dispersion term.
         The keys are ``functional``, ``potential_cutoff`` and ``coordination_number_cutoff``,
         the cutoffs in Å, for example ``dict(functional='pbe', potential_cutoff=12,
         coordination_number_cutoff=6)``.
@@ -53,6 +66,11 @@ class CPUNEP(Calculator):
         Raises :class:`FileNotFoundError` if :attr:`model_filename` does not point to a valid file.
     ValueError
         Raises :class:`ValueError` atoms are not defined when trying to get energies and forces.
+        Raises :class:`ValueError` for a combined charge and van der Waals model.
+    RuntimeError
+        Raises :class:`RuntimeError` on the first calculation if the model file is malformed
+        or of an unsupported kind, or if a van der Waals model names an element outside the
+        range H to Pu.
     Example
     -------
 
@@ -98,10 +116,15 @@ class CPUNEP(Calculator):
         self.supported_species = set(header['types'])
         self.nep_version = header['version']
 
+        _check_model_is_supported(header)
+
         if self._dftd3 is not None:
             if self.model_type != 'potential':
                 raise ValueError('The DFT-D3 dispersion correction is available for a potential '
                                  f'model, and this model is of type {self.model_type}.')
+            if header['vdw']:
+                raise ValueError('The DFT-D3 dispersion correction is not available for a van der '
+                                 'Waals model, which carries its own dispersion term.')
             # The extension holds the parameter table, and with it the supported names.
             _nepy.check_dftd3_functional(self._dftd3[0])
 

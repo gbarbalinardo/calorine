@@ -146,7 +146,7 @@ def test_get_descriptors_rejects_unsupported_version(tmp_path, PbTe, version_tok
 
 def test_get_descriptors_invalid_model_file(tmp_path, PbTe):
     """A model file whose first line is not a NEP header is only ever reached
-    through _setup_nepy, since _get_nep_version reads the file before anything
+    through _setup_nepy, since _get_nep_header reads the file before anything
     else runs."""
     p = tmp_path / 'nep.txt'
     p.write_text('not a nep header\n')
