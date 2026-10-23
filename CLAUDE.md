@@ -330,6 +330,38 @@ The `calorine.nep` module handles the NEP model file format (NEP4, QNEP and TNEP
 `get_descriptors()` and `get_potential_forces_and_virials()`.
 NEP4 is the only version calorine reads, enforced by `_require_nep4`.
 
+`Model.model_type` is one of `potential`, `potential_with_charges`, `dipole`, `polarizability` and
+`temperature`.
+A temperature model (`nep4_temperature` or `nep4_zbl_temperature`, `model_type 3` in `nep.in`)
+appends the temperature to the descriptor as the last network input.
+`q_scaler` therefore has one entry more than the descriptor, and `nep` writes it as 0.001.
+`_number_of_network_inputs` returns that input dimension.
+`Model.n_neuron_second_layer` is the second value of the `ANN` line of `nep.txt`, 0 for one hidden
+layer.
+`nep` rejects two hidden layers for charge and vdW models, and `read_model` rejects a charge model
+that has them.
+`nep` accepts a temperature model with two hidden layers and writes it with the two-layer
+parameter count, while `apply_ann_temperature` and `ann_temperature_jit` in `src/main_nep/nep/` of
+GPUMD evaluate one layer only.
+`read_model` refuses such a file.
+
+Temperature models and models with two hidden layers are supported for file input and output only:
+`read_model`, `Model.write`, `read_restart`, `write_restart`, `training_parameters`,
+`write_nepfile`, the parameter counts, `set_restart_sigma` and `initialize_parameters`.
+`_describe_unsupported_architecture` names such a model.
+The structural methods refuse it through `Model._require_supported_architecture`.
+`_require_cpu_support` refuses it before a file reaches the `_nepy` extension, which raises a
+`RuntimeError` naming the header line, as an unsupported model on a temperature header and as a
+malformed `ANN` line on a second hidden layer.
+`_setup_nepy` and `CPUNEP.__init__` call it.
+`get_potential_forces_and_virials` lets a temperature model pass its model type check, since
+`_setup_nepy` refuses it with the more specific message.
+`GPUNEP.__init__` refuses both as well.
+The NEP class of gpumd (`src/force/nep.cu`) reads only the first value of the `ANN` line.
+gpumd takes the temperature input of a temperature model from the target temperature of the
+ensemble (`main_gpumd/run.cu`), and the single point of `GPUNEP` runs `nve`, which sets none.
+Both checks take the header from `_get_network_architecture`, which stops at the `ANN` line.
+
 `calorine.nep.model.Model` supports architecture manipulation (`add_species`, `remove_species`,
 `keep_species`, `augment`, `prune`, `reorder`, `set_restart_sigma`, `initialize_parameters`).
 Each of these returns a new `Model` via `copy.deepcopy` rather than mutating in place.
@@ -427,14 +459,18 @@ BEC components by `sqrt_eps_inf`.
 `None` when no restart is loaded.
 `Model.parameter_counts` is a per-component dict whose values are `{'total', 'frozen', 'unset'}`
 with a restart loaded and `{'total'}` only without one.
-A useful invariant, which holds for all 17 readable models in `tests/nep_models/`: the
+A useful invariant, which holds for all 23 readable models in `tests/nep_models/`: the
 `parameter_counts` totals plus `len(q_scaler)` equal `n_parameters`.
 
 ### Registering a new parameter head
 
-A head added to `ann_parameters` must also be registered in `_RESTART_COMPONENTS`,
-`_restart_leaves`, `_new_restart_parameters_from_model` and `_parameter_component` in
-`calorine/nep/model.py`.
+A per-species head added to `ann_parameters` must be added to `_ANN_HEADS` in
+`calorine/nep/model.py`, at the position in which the files store it, and to `_network_heads` with
+its shape.
+`_network_parameter_values`, `_restart_leaves` and `_new_restart_parameters_from_model` iterate
+over `_ANN_HEADS`.
+A head that belongs to a new component also needs an entry in `_RESTART_COMPONENTS` and in
+`_parameter_component`, and a branch of its own in `_restart_leaves`.
 There are two parallel traversals and a head has to be known to both.
 `_restart_leaves` walks the restart and drives `set_restart_sigma`, the `write_restart` NaN guard,
 the restart bootstrap, and the with-restart `parameter_counts`, so an unregistered head is silently
@@ -448,6 +484,21 @@ reaches the wrong set of parameters without raising.
 traversal, and only for a model that ships a restart.
 The model traversal has no guard at all.
 
+The heads of one network are `w0`, `b0` and `w1` (plus `w1_charge`) for one hidden layer and `w0`,
+`b0`, `w1`, `b1` and `w2` for two, indexed by layer.
+The output bias at the top level of `ann_parameters` is `b1` for one hidden layer and `b2` for two,
+named by `_output_bias_name`.
+`_network_heads` holds the order and the shapes in which a file stores the heads.
+`_sort_ann_parameters` reads them through it, and `_network_parameter_values` writes them back
+for both `Model.write` and `Model.write_restart`.
+`_check_network_architecture` compares the stored heads, the output bias and `q_scaler` against
+`_network_heads` before either writer opens its file, so a model whose architecture fields were
+changed after reading is refused instead of written.
+`_number_of_network_parameters` counts the parameters of one network for `read_model` and
+`_recalculate_parameter_counts`.
+`test_parsed_temperature_and_two_layer_networks_reproduce_nep` in `tests/test_nep4_execution.py`
+evaluates the parsed networks on the descriptors that `nep` writes and compares the energies.
+
 ### Output biases
 
 How many output biases a network pass carries comes from
@@ -457,12 +508,14 @@ All of `read_model`, `Model.read_restart`, `_sort_ann_parameters` and
 the count that parses it.
 It is 2 for a charge model, `sqrt_epsilon_infinity` preceding the global bias, and 1 otherwise.
 It counts the biases of **one network pass**.
-The number of passes comes from `_number_of_network_passes(model_type)`, which is 2 for a
-polarizability model and 1 otherwise.
+The number of passes comes from `_number_of_network_passes(model_type)`, the length of
+`_network_suffixes(model_type)`, which is `('', '_polar')` for a polarizability model and `('',)`
+otherwise.
 `read_model`, `Model.read_restart` and `_recalculate_parameter_counts` multiply the parameters of
 one pass by it.
-`read_model` and `Model.read_restart` also pass it to `_sort_ann_parameters`.
-If a new model type changes the bias layout, change that helper and nothing else.
+`_sort_ann_parameters`, `_check_network_architecture`, `_network_parameter_values`,
+`_restart_leaves` and `_new_restart_parameters_from_model` iterate over the suffixes.
+If a new model type changes the bias layout, change `_number_of_output_biases` and nothing else.
 
 ### Writing nep.in from a model
 
@@ -611,9 +664,19 @@ The charge-model files are `nep_cm0.txt` (standard NEP4), `nep_cm1.txt` (`nep4_c
 `nep4_old_style_polarizability_header.txt` is the fixture for a header `read_model` rejects, and is
 the only unreadable one.
 
-Only `nep4_PbTe.txt` ships restart data, in `nep4_PbTe.restart`.
+`nep4_PbTe.txt` ships restart data, in `nep4_PbTe.restart`.
 Since `add_species`, `augment`, `prune` and `initialize_parameters` all require
-`restart_parameters`, it is the only model such tests can use.
+`restart_parameters`, it is the only model the tests of the structural methods can use.
+
+The `*_AuCu` fixtures are temperature models (`nep4_temperature_AuCu`, `nep4_zbl_temperature_AuCu`)
+and models with two hidden layers of 4 and 3 neurons (`nep4_two_layers_AuCu`,
+`nep4_zbl_two_layers_AuCu`, `nep4_dipole_two_layers_AuCu`, `nep4_polarizability_two_layers_AuCu`).
+Each comes with the `.restart` and the `.in` file of its training run, 100 generations of the `nep`
+executable of GPUMD on eight rattled four-atom Au-Cu cells with EMT energies, forces and stresses,
+or random dipoles and polarizabilities, and a `temperature=` value for the temperature models.
+The files were generated with GPUMD at commit `2c93346f`.
+`tests/nep_models/generate.py` regenerates them with the `nep` executable named by
+`CALORINE_NEP_COMMAND`.
 
 `tests/example_files/` contains example input and output files used by tests, including `nep/` (NEP
 training outputs) and `qnep/` (qNEP training outputs with `charge_test.out` and `bec_test.out`).

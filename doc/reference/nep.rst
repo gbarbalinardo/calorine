@@ -49,6 +49,16 @@ It is thereby possible not only to query but to manipulate the model and write t
 .. autofunction:: calorine.nep.get_latent_space
 .. autofunction:: calorine.nep.read_model
 
+:func:`read_model <calorine.nep.read_model>` reads potentials, charge-aware potentials, dipole and polarizability models, temperature models, and models with two hidden layers.
+It refuses a temperature model with two hidden layers, which ``nep`` evaluates with one hidden layer.
+A temperature model has the :attr:`model_type <calorine.nep.model.Model.model_type>` ``'temperature'``.
+It predicts the free energy and takes the temperature as the last input of the network, after the descriptor components.
+A model with two hidden layers holds the number of neurons in the second one in :attr:`n_neuron_second_layer <calorine.nep.model.Model.n_neuron_second_layer>`.
+For these two kinds of models :program:`calorine` supports file input and output, meaning ``nep.txt``, ``nep.restart`` and the model keywords of ``nep.in``, together with :meth:`set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>` and :meth:`initialize_parameters <calorine.nep.model.Model.initialize_parameters>`.
+The CPU implementation, meaning :class:`CPUNEP <calorine.calculators.CPUNEP>`, :func:`get_descriptors <calorine.nep.get_descriptors>` and the other functions that evaluate a model on the CPU, raises a :class:`ValueError` for them.
+:class:`GPUNEP <calorine.calculators.GPUNEP>` raises a :class:`ValueError` for them as well.
+``gpumd`` reads one hidden layer, and takes the temperature input of a temperature model from the ensemble, which the single point of :class:`GPUNEP <calorine.calculators.GPUNEP>` runs as ``nve``.
+
 Modifying NEP models
 --------------------
 A loaded :class:`Model <calorine.nep.model.Model>` can be modified and written back to disk.
@@ -64,6 +74,8 @@ The network architecture can be extended or reduced via
 These two methods also cover two architectural special cases.
 A ``potential`` model can be promoted to a charge-aware ``potential_with_charges`` (qNEP) model by passing ``charge_head=True`` together with the desired :attr:`charge_mode <calorine.nep.model.Model.charge_mode>` (``1`` or ``2``, selecting between two Ewald-summation variants).
 Higher-body descriptor terms (``has_q_112``, ``has_q_123``, ``has_q_233``, ``has_q_134``) can be added or removed alongside the angular cutoff order (:attr:`l_max_3b/4b/5b <calorine.nep.model.Model.l_max_3b>`).
+``add_species``, ``remove_species``, ``keep_species``, ``reorder``, ``augment`` and ``prune`` support models with one hidden layer whose inputs are the descriptor components alone.
+They raise a :class:`ValueError` for temperature models and models with two hidden layers.
 
 ``add_species`` and ``augment`` require the optimizer state of the model (:attr:`restart_parameters <calorine.nep.model.Model.restart_parameters>`, the SNES mean/sigma values) to already be loaded, since they must extend it with entries for the parameters they create.
 This state is read alongside ``nep.txt`` by passing ``restart_file=...`` to :func:`read_model <calorine.nep.read_model>` (or via a separate call to :meth:`Model.read_restart <calorine.nep.model.Model.read_restart>`).
@@ -129,6 +141,7 @@ The ``nep`` executable checks the two against each other and refuses to run if t
     model.write_nepfile('nep.in')
 
 The keywords covered this way are ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max`` and ``neuron``, together with ``zbl`` and ``use_typewise_cutoff_zbl`` for a model with ZBL repulsion, and ``charge_mode`` for a charge-aware model.
+``neuron`` carries the number of neurons in both hidden layers for a model with two, and ``model_type`` is 3 for a temperature model.
 They are also available on their own via :attr:`Model.training_parameters <calorine.nep.model.Model.training_parameters>`.
 
 A file written like that carries no training parameters at all, since the model does not record them.

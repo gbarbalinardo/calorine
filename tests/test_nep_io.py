@@ -99,6 +99,19 @@ def test_read_nepfile_inline_comment(tmpdir, value, expected):
         assert settings[key] == val
 
 
+@pytest.mark.parametrize('value, expected', [
+    ('neuron 12\n', 12),
+    ('neuron 12 8\n', [12, 8]),
+    # nep reads a second hidden layer of zero neurons as one hidden layer
+    ('neuron 12 0\n', 12),
+])
+def test_read_nepfile_neuron(tmpdir, value, expected):
+    """neuron is an integer for one hidden layer and a list for two"""
+    p = tmpdir.join('nep.in')
+    p.write(value)
+    assert read_nepfile(str(p))['neuron'] == expected
+
+
 def test_read_nepfile_nep():
     """Reads a nep.in file"""
     settings = read_nepfile('tests/example_files/nep.in')

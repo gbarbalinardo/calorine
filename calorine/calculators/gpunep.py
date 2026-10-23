@@ -13,7 +13,11 @@ from ase.calculators.calculator import (CalculationFailed, FileIOCalculator, Old
 from ase.io import read as ase_read
 from ase.units import GPa
 
-from calorine.nep.model import _get_nep_contents
+from calorine.nep.model import (
+    _describe_unsupported_architecture,
+    _get_nep_contents,
+    _get_network_architecture,
+)
 from ..env import calorine_getenv
 from ..gpumd import read_thermo, write_xyz
 from ._dftd3 import DFTD3_KEYS, parse_dftd3
@@ -110,6 +114,8 @@ class GPUNEP(FileIOCalculator):
     ----------
     model_filename : str
         Path to file in ``nep.txt`` format with model parameters.
+        A temperature model and a model with two hidden layers raise a
+        :class:`ValueError`.
     directory : str
         Directory to run GPUMD in. If None, a temporary directory
         will be created and removed once the calculations are finished.
@@ -204,6 +210,14 @@ class GPUNEP(FileIOCalculator):
 
         # Get model type from first row in nep.txt
         header, _ = _get_nep_contents(self.model_filename)
+        # The NEP class of gpumd (src/force/nep.cu) reads the first value of the ANN line, and
+        # takes the temperature input of a temperature model from the ensemble, which the
+        # single point runs as nve.
+        description = _describe_unsupported_architecture(
+            *_get_network_architecture(self.model_filename))
+        if description is not None:
+            raise ValueError(f'{self.model_filename} holds {description}, '
+                             'which GPUNEP does not support.')
         self.model_type = header['model_type']
         self.supported_species = set(header['types'])
         self.nep_version = header['version']

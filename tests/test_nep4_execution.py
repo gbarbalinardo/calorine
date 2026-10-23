@@ -10,7 +10,14 @@ from ase.io import read
 from ase.units import GPa
 
 from calorine.env import calorine_getenv
-from calorine.nep import read_loss, read_nepfile, read_structures, setup_training
+from calorine.nep import (
+    read_loss,
+    read_model,
+    read_nepfile,
+    read_structures,
+    setup_training,
+    write_structures,
+)
 
 
 @pytest.fixture
@@ -116,3 +123,78 @@ def test_nep_execution(nep_parameters, structures, setup_parameters):
                               s.info['energy_target'], atol=1e-6)
             stress = -sref.get_stress() / GPa
             assert np.allclose(stress, s.info['stress_target'], atol=1e-6)
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+    'tests/nep_models/nep4_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_zbl_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_dipole_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_polarizability_two_layers_AuCu.txt',
+])
+@pytest.mark.gpumd
+def test_nep_accepts_written_temperature_and_two_layer_models(tmp_path, nep_file):
+    """nep runs in prediction mode on the nep.txt and nep.in written for a temperature model
+    or a model with two hidden layers, which requires the two files to agree."""
+    model = read_model(nep_file)
+    model.write(str(tmp_path / 'nep.txt'))
+    model.write_nepfile(str(tmp_path / 'nep.in'), {'prediction': 1})
+    structure = bulk('Cu', 'fcc', a=3.6, cubic=True)
+    structure.symbols[0] = 'Au'
+    structure.calc = EMT()
+    structure.info['temperature'] = 300.0
+    write_structures(str(tmp_path / 'train.xyz'), [structure])
+
+    result = subprocess.run(
+        [calorine_getenv('NEP_COMMAND')], capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert 'Finished running nep.' in result.stdout
+
+
+def _network_energy(model, species, q):
+    """Evaluates the network of one species as nep does, subtracting every bias."""
+    heads = model.ann_parameters[species]
+    x1 = np.tanh(heads['w0'] @ q - heads['b0'][:, 0])
+    if model.n_neuron_second_layer > 0:
+        x2 = np.tanh(heads['w1'] @ x1 - heads['b1'][:, 0])
+        return heads['w2'][0] @ x2 - model.ann_parameters['b2']
+    return heads['w1'][0] @ x1 - model.ann_parameters['b1']
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_two_layers_AuCu.txt',
+])
+@pytest.mark.gpumd
+def test_parsed_temperature_and_two_layer_networks_reproduce_nep(tmp_path, nep_file):
+    """The networks read by read_model, evaluated on the descriptors written by nep, reproduce
+    the energies nep predicts, which pins the order and the shapes of the weights."""
+    model = read_model(nep_file)
+    model.write(str(tmp_path / 'nep.txt'))
+    model.write_nepfile(str(tmp_path / 'nep.in'), {'prediction': 1, 'output_descriptor': 2})
+    structures = []
+    for k in range(3):
+        structure = bulk('Cu', 'fcc', a=3.6 + 0.05 * k, cubic=True)
+        structure.symbols[k] = 'Au'
+        structure.rattle(0.05, seed=k)
+        structure.calc = EMT()
+        structure.info['temperature'] = 200.0 * (k + 1)
+        structures.append(structure)
+    write_structures(str(tmp_path / 'train.xyz'), structures)
+    result = subprocess.run(
+        [calorine_getenv('NEP_COMMAND')], capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    # one row of scaled descriptor components per atom
+    descriptors = iter(np.loadtxt(tmp_path / 'descriptor.out'))
+    predicted = np.loadtxt(tmp_path / 'energy_train.out')[:, 0]
+    for structure, energy in zip(structures, predicted):
+        energies = []
+        for species in structure.get_chemical_symbols():
+            q = next(descriptors)
+            if model.model_type == 'temperature':
+                # nep writes the descriptor components and sets the temperature input itself
+                q[-1] = structure.info['temperature'] * model.q_scaler[-1]
+            energies.append(_network_energy(model, species, q))
+        assert np.mean(energies) == pytest.approx(energy, abs=1e-5)

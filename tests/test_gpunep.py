@@ -283,6 +283,29 @@ def test_init_with_explicit_command_overrides_environment_variable(monkeypatch):
     assert calc.command == 'other_gpumd > /dev/null 2> stderr'
 
 
+@pytest.mark.parametrize('fname', [
+    'tests/nep_models/nep4_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_zbl_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_dipole_two_layers_AuCu.txt',
+    'tests/nep_models/nep4_polarizability_two_layers_AuCu.txt',
+])
+def test_init_refuses_two_hidden_layers(fname):
+    """The force engine of gpumd reads one hidden layer, so a second one is refused."""
+    with pytest.raises(ValueError, match='two hidden layers'):
+        GPUNEP(fname)
+
+
+@pytest.mark.parametrize('fname', [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+])
+def test_init_refuses_temperature_model(fname):
+    """gpumd takes the temperature input of the network from the ensemble, which the single
+    point runs as nve, so a temperature model is refused."""
+    with pytest.raises(ValueError, match='temperature model'):
+        GPUNEP(fname)
+
+
 def test_init_with_nonexistent_model():
     """Test initialization when model file does not exist."""
     with pytest.raises(FileNotFoundError) as e:
