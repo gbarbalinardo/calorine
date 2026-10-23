@@ -338,8 +338,8 @@ appends the temperature to the descriptor as the last network input.
 `_number_of_network_inputs` returns that input dimension.
 `Model.n_neuron_second_layer` is the second value of the `ANN` line of `nep.txt`, 0 for one hidden
 layer.
-`nep` rejects two hidden layers for charge and vdW models, and `read_model` rejects a charge model
-that has them.
+`nep` rejects two hidden layers for charge and vdW models, and `read_model` rejects a charge or vdW
+model that has them.
 `nep` accepts a temperature model with two hidden layers and writes it with the two-layer
 parameter count, while `apply_ann_temperature` and `ann_temperature_jit` in `src/main_nep/nep/` of
 GPUMD evaluate one layer only.
