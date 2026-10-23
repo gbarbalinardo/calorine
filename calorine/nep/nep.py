@@ -11,8 +11,13 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 import _nepy
-from calorine.nep.model import Model, _check_model_is_supported, _get_nep_contents, \
-    _get_nep_header
+from calorine.nep.model import (
+    Model,
+    _check_model_is_supported,
+    _get_nep_contents,
+    _get_nep_header,
+    _require_cpu_support,
+)
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
@@ -91,6 +96,7 @@ def _setup_nepy(
         raise ValueError(f'{Path(model_filename)} does not exist')
 
     _check_model_is_supported(_get_nep_header(model_filename))
+    _require_cpu_support(model_filename)
 
     # Disable output from C++ code by default
     if debug:
@@ -208,8 +214,9 @@ def get_potential_forces_and_virials(
     if model_filename is None:
         raise ValueError('Model is undefined')
 
+    # a temperature model predicts energies as well, and _setup_nepy refuses it
     model_type = _get_nep_contents(model_filename)[0]['model_type']
-    if model_type != 'potential':
+    if model_type not in ('potential', 'temperature'):
         raise ValueError(
             'A NEP model trained for predicting energies and forces must be used.'
         )

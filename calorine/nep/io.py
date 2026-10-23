@@ -204,8 +204,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     filename
         input file name
     """
-    int_vals = ['version', 'neuron', 'generation', 'batch', 'population',
-                'mode', 'model_type']
+    int_vals = ['version', 'generation', 'batch', 'population', 'mode', 'model_type']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
                   'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl',
                   'use_typewise_cutoff_zbl']
@@ -224,6 +223,11 @@ def read_nepfile(filename: str) -> dict[str, Any]:
             continue
         if key in int_vals:
             settings[key] = int(val)
+        elif key == 'neuron':
+            # one value for one hidden layer, two for two, where nep reads a second value of 0
+            # as one hidden layer
+            neurons = [int(v) for v in val.split()]
+            settings[key] = neurons[0] if len(neurons) == 1 or neurons[1] == 0 else neurons
         elif key in float_vals:
             settings[key] = float(val)
         elif key in ['n_max', 'l_max', 'basis_size', 'charge_mode']:

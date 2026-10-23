@@ -548,7 +548,6 @@ def test_malformed_header_line_raises(tmp_path, index, line, rule, quoted):
     (4, 'l_max 4 2 0 0 0 0 0 1', 'This line should be l_max', 'l_max 4 2 0 0 0 0 0 1'),
     (5, 'ANN 121 0', 'The number of neurons should be between 1 and 120, got 121', 'ANN 121 0'),
     (5, 'ANN 0 0', 'The number of neurons should be between 1 and 120, got 0', 'ANN 0 0'),
-    (5, 'ANN 30 20', 'A second hidden layer is not supported', 'ANN 30 20'),
     (5, 'ANN 30 abc', "Cannot read 'abc' as an integer", 'ANN 30 abc'),
     (10, ' -1.0e-02 2.0e-02', 'Each line of the network parameters', '-1.0e-02 2.0e-02'),
     (10, ' -1.0e-02x', 'Each line of the network parameters', '-1.0e-02x'),
@@ -1025,8 +1024,8 @@ def _model_with_header(tmp_path, token):
 _UNSUPPORTED_MODEL_KINDS = [
     ('nep4_charge_vdw', ValueError, 'Combined charge and van der Waals'),
     ('nep4_zbl_charge_vdw', ValueError, 'Combined charge and van der Waals'),
-    ('nep4_temperature', RuntimeError, 'is an unsupported NEP model'),
-    ('nep4_zbl_temperature', RuntimeError, 'is an unsupported NEP model'),
+    ('nep4_temperature', ValueError, 'holds a temperature model'),
+    ('nep4_zbl_temperature', ValueError, 'holds a temperature model'),
 ]
 
 
@@ -1034,7 +1033,8 @@ _UNSUPPORTED_MODEL_KINDS = [
 def test_unsupported_model_kinds_are_rejected(tmp_path, token, exception, message):
     """Every model kind the backend does not implement has to raise with a message.
 
-    A combined charge and vdW model is refused in Python, which names the combination.
+    A combined charge and vdW model and a temperature model are refused in Python, which
+    names the kind of model.
     GPUMD writes all four of these headers today.
     """
     model = _model_with_header(tmp_path, token)

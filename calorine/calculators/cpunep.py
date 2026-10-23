@@ -9,7 +9,8 @@ from ase.calculators.calculator import Calculator, all_changes, compare_atoms
 from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
-from calorine.nep.model import _check_model_is_supported, _get_nep_contents
+from calorine.nep.model import _check_model_is_supported, _get_nep_contents, \
+    _require_cpu_support
 from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
@@ -66,7 +67,8 @@ class CPUNEP(Calculator):
         Raises :class:`FileNotFoundError` if :attr:`model_filename` does not point to a valid file.
     ValueError
         Raises :class:`ValueError` atoms are not defined when trying to get energies and forces.
-        Raises :class:`ValueError` for a combined charge and van der Waals model.
+        Raises :class:`ValueError` for a temperature model, a model with two hidden layers and
+        a combined charge and van der Waals model.
     RuntimeError
         Raises :class:`RuntimeError` on the first calculation if the model file is malformed
         or of an unsupported kind, or if a van der Waals model names an element outside the
@@ -112,6 +114,7 @@ class CPUNEP(Calculator):
 
         # Get model type from first row in nep.txt
         header, _ = _get_nep_contents(self.model_filename)
+        _require_cpu_support(self.model_filename)
         self.model_type = header['model_type']
         self.supported_species = set(header['types'])
         self.nep_version = header['version']

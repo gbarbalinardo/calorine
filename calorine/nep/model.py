@@ -21,6 +21,7 @@ _MODEL_TYPE_TO_INT = {
     'potential_with_charges': 0,
     'dipole': 1,
     'polarizability': 2,
+    'temperature': 3,
 }
 
 # The `nep.in` keywords that describe the model rather than the training run. These are the
@@ -203,7 +204,7 @@ def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
 def _get_model_type(first_row: list[str]) -> str:
     """Parses a the first row of a ``nep.txt`` file, and returns the
     type of NEP model. Available types are `potential`, `potential_with_charges`,
-    `dipole`, and `polarizability`.
+    `dipole`, `polarizability`, and `temperature`.
 
     Parameters
     ----------
@@ -217,6 +218,8 @@ def _get_model_type(first_row: list[str]) -> str:
         return 'dipole'
     elif 'polarizability' in model_type:
         return 'polarizability'
+    elif 'temperature' in model_type:
+        return 'temperature'
     return 'potential'
 
 
@@ -249,6 +252,65 @@ def _require_nep4(version: int) -> None:
         raise ValueError(
             f'Unsupported NEP version {version}; only NEP4 models are supported.'
         )
+
+
+def _describe_unsupported_architecture(model_type: str, n_neuron_second_layer: int) -> str | None:
+    """Returns a description of a model that calorine supports for file input and output only,
+    or ``None`` for any other model.
+
+    Parameters
+    ----------
+    model_type
+        Type of the model as returned by :func:`_get_model_type`.
+    n_neuron_second_layer
+        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+    """
+    if model_type == 'temperature':
+        return 'a temperature model'
+    if n_neuron_second_layer > 0:
+        return 'a model with two hidden layers'
+    return None
+
+
+def _get_network_architecture(filename: str) -> tuple[str, int]:
+    """Returns the model type and the number of neurons in the second hidden layer, 0 for a
+    single hidden layer, reading only the header of a ``nep.txt`` file.
+
+    Parameters
+    ----------
+    filename
+        Name of a file in ``nep.txt`` format.
+    """
+    with open(filename) as f:
+        model_type = _get_model_type(f.readline().split() or [''])
+        for line in f:
+            fields = line.split()
+            if len(fields) < 2:
+                # the parameter values that follow the header take one field per line
+                break
+            if fields[0] == 'ANN' and len(fields) > 2 and fields[2].isdigit():
+                # a malformed value is left to the reader of the file, which reports the line
+                return model_type, int(fields[2])
+    return model_type, 0
+
+
+def _require_cpu_support(filename: str) -> None:
+    """Raises a ValueError if ``filename`` holds a model that the CPU implementation cannot
+    evaluate.
+
+    The extension built from ``src/nepy`` raises a RuntimeError on both models, naming the
+    header line instead of the architecture.
+
+    Parameters
+    ----------
+    filename
+        Name of a file in ``nep.txt`` format.
+    """
+    model_type, n_neuron_second_layer = _get_network_architecture(filename)
+    description = _describe_unsupported_architecture(model_type, n_neuron_second_layer)
+    if description is not None:
+        raise ValueError(f'{filename} holds {description}, which the CPU implementation of '
+                         'calorine does not support.')
 
 
 def _get_nep_header(filename: str) -> dict:
@@ -464,6 +526,21 @@ def _number_of_output_biases(is_model_with_charges: bool) -> int:
     return 2 if is_model_with_charges else 1
 
 
+def _number_of_network_inputs(n_descriptor: int, model_type: str) -> int:
+    """Returns the number of inputs of the network, which is also the length of ``q_scaler``.
+
+    A temperature model appends the temperature to the descriptor components.
+
+    Parameters
+    ----------
+    n_descriptor
+        Number of descriptor components, radial and angular.
+    model_type
+        Type of the model.
+    """
+    return n_descriptor + 1 if model_type == 'temperature' else n_descriptor
+
+
 def _number_of_network_outputs(is_model_with_charges: bool, is_vdw_model: bool) -> int:
     """Returns the number of outputs of the network of one species.
 
@@ -484,6 +561,64 @@ def _number_of_network_outputs(is_model_with_charges: bool, is_vdw_model: bool) 
     3
     """
     return 1 + int(is_model_with_charges) + int(is_vdw_model)
+
+
+def _number_of_network_parameters(n_input: int,
+                                  n_neuron: int,
+                                  n_neuron_second_layer: int,
+                                  is_model_with_charges: bool,
+                                  is_vdw_model: bool) -> int:
+    """Returns the number of parameters of the network of one species, excluding the output
+    biases that follow the networks of all species.
+
+    Parameters
+    ----------
+    n_input
+        Number of inputs of the network.
+    n_neuron
+        Number of neurons in the first hidden layer.
+    n_neuron_second_layer
+        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+    is_model_with_charges
+        Whether the model has a charge output head.
+    is_vdw_model
+        Whether the model has a C6 output head for the van der Waals term.
+    """
+    if n_neuron_second_layer > 0:
+        # w0, b0, w1, b1 and w2
+        return (n_input + 1) * n_neuron + (n_neuron + 2) * n_neuron_second_layer
+    # w0, b0 and w1, followed by w1_charge and w1_vdw where the model has them
+    n_outputs = _number_of_network_outputs(is_model_with_charges, is_vdw_model)
+    return (n_input + 1 + n_outputs) * n_neuron
+
+
+def _output_bias_name(n_neuron_second_layer: int) -> str:
+    """Returns the key of the output bias in ``ann_parameters``, which is ``b2`` for a model
+    with two hidden layers and ``b1`` for a model with one.
+
+    Parameters
+    ----------
+    n_neuron_second_layer
+        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+    """
+    return 'b2' if n_neuron_second_layer > 0 else 'b1'
+
+
+# The heads of the network of one species in the order in which nep.txt and nep.restart store
+# them, which _network_heads selects from for each architecture.
+_ANN_HEADS = ('w0', 'b0', 'w1', 'b1', 'w2', 'w1_charge', 'w1_vdw')
+
+
+def _network_suffixes(model_type: str) -> tuple[str, ...]:
+    """Returns the suffix of the heads of each network pass, which is ``_polar`` for the second
+    pass of a polarizability model.
+
+    Parameters
+    ----------
+    model_type
+        Type of the model.
+    """
+    return ('', '_polar') if model_type == 'polarizability' else ('',)
 
 
 def _number_of_network_passes(model_type: str) -> int:
@@ -507,108 +642,168 @@ def _number_of_network_passes(model_type: str) -> int:
     >>> _number_of_network_passes('polarizability')
     2
     """
-    return 2 if model_type == 'polarizability' else 1
+    return len(_network_suffixes(model_type))
+
+
+def _network_parameter_values(ann_parameters: dict,
+                              types: Iterable[str],
+                              model_type: str,
+                              n_neuron_second_layer: int,
+                              sqrt_epsilon_infinity: float | None) -> list[float]:
+    """Returns the network parameters in the order of ``nep.txt`` and ``nep.restart``.
+
+    Each network pass lists the heads of every species in turn, followed by
+    ``sqrt_epsilon_infinity`` for a model with charges and by the output bias.
+    Intended to be used by :meth:`Model.write` and :meth:`Model.write_restart`.
+
+    Parameters
+    ----------
+    ann_parameters
+        Network parameters, structured as :attr:`Model.ann_parameters`.
+    types
+        Species in the order of the model.
+    model_type
+        Type of the model.
+    n_neuron_second_layer
+        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+    sqrt_epsilon_infinity
+        Value written ahead of the output bias, or ``None`` for a model without charges.
+    """
+    output_bias = _output_bias_name(n_neuron_second_layer)
+    values = []
+    for suffix in _network_suffixes(model_type):
+        for s in types:
+            for head in _ANN_HEADS:
+                if f'{head}{suffix}' in ann_parameters[s]:
+                    # the files hold each head in the row-major order of its array
+                    values.extend(np.ravel(ann_parameters[s][f'{head}{suffix}']))
+        if sqrt_epsilon_infinity is not None:
+            values.append(sqrt_epsilon_infinity)
+        values.append(ann_parameters[f'{output_bias}{suffix}'])
+    return values
+
+
+def _network_heads(n_input: int,
+                   n_neuron: int,
+                   n_neuron_second_layer: int,
+                   is_model_with_charges: bool,
+                   is_vdw_model: bool) -> list[tuple[str, tuple[int, ...]]]:
+    """Returns the name and the shape of each head of the network of one species, in the order
+    in which ``nep.txt`` and ``nep.restart`` store them.
+
+    Parameters
+    ----------
+    n_input
+        Number of inputs of the network.
+    n_neuron
+        Number of neurons in the first hidden layer.
+    n_neuron_second_layer
+        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+    is_model_with_charges
+        Whether the model has a charge output head.
+    is_vdw_model
+        Whether the model has a C6 output head for the van der Waals term.
+    """
+    if n_neuron_second_layer > 0:
+        return [('w0', (n_neuron, n_input)),
+                ('b0', (n_neuron, 1)),
+                ('w1', (n_neuron_second_layer, n_neuron)),
+                ('b1', (n_neuron_second_layer, 1)),
+                ('w2', (1, n_neuron_second_layer))]
+    if is_model_with_charges or is_vdw_model:
+        output_heads = (['w1_charge'] if is_model_with_charges else []) \
+            + (['w1_vdw'] if is_vdw_model else [])
+        return [('w0', (n_neuron, n_input)),
+                ('b0', (n_neuron, 1)),
+                ('w1', (n_neuron,))] + [(head, (n_neuron,)) for head in output_heads]
+    return [('w0', (n_neuron, n_input)),
+            ('b0', (n_neuron, 1)),
+            ('w1', (1, n_neuron))]
+
+
+def _check_network_architecture(model: 'Model', ann_parameters: dict) -> None:
+    """Raises a ValueError if the heads in ``ann_parameters`` disagree with the architecture
+    that the fields of ``model`` describe.
+
+    Intended to be used by :meth:`Model.write` and :meth:`Model.write_restart` before they open
+    the file, since both write the heads in the order and the shapes that the fields imply.
+
+    Parameters
+    ----------
+    model
+        Model whose fields describe the architecture.
+    ann_parameters
+        Network parameters, structured as :attr:`Model.ann_parameters`.
+    """
+    n_input = _number_of_network_inputs(
+        model.n_descriptor_radial + model.n_descriptor_angular, model.model_type)
+    heads = _network_heads(n_input, model.n_neuron, model.n_neuron_second_layer,
+                           model.model_type == 'potential_with_charges', model.vdw)
+    suffixes = _network_suffixes(model.model_type)
+    expected = {f'{head}{suffix}': shape for suffix in suffixes for head, shape in heads}
+    architecture = (f'model type {model.model_type!r}, {n_input} network inputs, '
+                    f'hidden layers of {model.n_neuron} and {model.n_neuron_second_layer} neurons')
+    for s in model.types:
+        found = {name: np.shape(value) for name, value in ann_parameters[s].items()}
+        if found != expected:
+            raise ValueError(f'The network weights of {s!r} do not match the architecture of '
+                             f'the model ({architecture}): expected {expected}, found {found}.')
+    for suffix in suffixes:
+        output_bias = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
+        if output_bias not in ann_parameters:
+            raise ValueError(f'The output bias {output_bias!r} is missing, which does not match '
+                             f'the architecture of the model ({architecture}).')
+    if len(model.q_scaler) != n_input:
+        raise ValueError(f'q_scaler has {len(model.q_scaler)} entries, which does not match the '
+                         f'architecture of the model ({architecture}).')
 
 
 def _sort_ann_parameters(parameters: list[float],
                          ann_groupings: list[str],
                          n_neuron: int,
-                         n_descriptor: int,
-                         n_network_passes: int,
+                         n_input: int,
+                         model_type: str,
                          is_model_with_charges: bool,
-                         is_vdw_model: bool = False,
+                         n_neuron_second_layer: int,
+                         is_vdw_model: bool,
                          ) -> NetworkWeights:
     """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function
     and by :meth:`Model.read_restart <calorine.nep.Model.read_restart>`.
+
+    The heads of one network follow ``apply_ann_one_layer`` and ``apply_ann_two_layers`` in
+    ``src/utilities/nep_utilities.cuh`` of GPUMD, which index ``w0`` as ``n * n_input + d`` and
+    the ``w1`` of two hidden layers as ``n * n_neuron + m``, the row-major order of the arrays
+    stored here.
     """
-    # ann_groupings holds one entry per species
-    n_bias = _number_of_output_biases(is_model_with_charges)
-    n_outputs = _number_of_network_outputs(is_model_with_charges, is_vdw_model)
-    n_ann_input_weights = (n_descriptor + 1) * n_neuron  # weights + bias
-    n_ann_output_weights = n_outputs * n_neuron  # only weights
-    # the output heads that follow the energy weights, in the order of nep.txt
-    output_heads = (['w1_charge'] if is_model_with_charges else []) \
-        + (['w1_vdw'] if is_vdw_model else [])
-    n_ann_parameters = (
-        n_ann_input_weights + n_ann_output_weights
-    ) * len(ann_groupings) + n_bias
+    heads = _network_heads(n_input, n_neuron, n_neuron_second_layer,
+                           is_model_with_charges, is_vdw_model)
+    output_bias = _output_bias_name(n_neuron_second_layer)
 
-    # Group ANN parameters
-    pars = {}
-    n1 = 0
-    n_network_params = n_ann_input_weights + n_ann_output_weights  # except last bias(es)
-
-    for count in range(n_network_passes):
-        # if polarizability model, all parameters including bias are repeated
-        # need to offset n1 by +1 to handle bias
-        n1 += count
+    pars = {s: {} for s in ann_groupings}
+    offset = 0
+    for suffix in _network_suffixes(model_type):
         for s in ann_groupings:
-            # Get the parameters for the ANN. There is one network per atomic species.
-            ann_parameters = parameters[n1 : n1 + n_network_params]
-            ann_input_weights = ann_parameters[:n_ann_input_weights]
-            w0 = np.zeros((n_neuron, n_descriptor))
-            w0[...] = np.nan
-            b0 = np.zeros((n_neuron, 1))
-            b0[...] = np.nan
-            for n in range(n_neuron):
-                for nu in range(n_descriptor):
-                    w0[n, nu] = ann_input_weights[n * n_descriptor + nu]
-            b0[:, 0] = ann_input_weights[n_neuron * n_descriptor :]
+            for head, shape in heads:
+                size = int(np.prod(shape))
+                pars[s][f'{head}{suffix}'] = np.array(
+                    parameters[offset:offset + size], dtype=float).reshape(shape)
+                offset += size
+        if is_model_with_charges:
+            pars['sqrt_epsilon_infinity'] = parameters[offset]
+            offset += 1
+        pars[f'{output_bias}{suffix}'] = parameters[offset]
+        offset += 1
 
-            assert np.all(
-                w0.shape == (n_neuron, n_descriptor)
-            ), f'w0 has invalid shape for key {s}; please submit a bug report'
-            assert np.all(
-                b0.shape == (n_neuron, 1)
-            ), f'b0 has invalid shape for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(w0)
-            ), f'some weights in w0 are nan for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(b0)
-            ), f'some weights in b0 are nan for key {s}; please submit a bug report'
-
-            ann_output_weights = ann_parameters[
-                n_ann_input_weights : n_ann_input_weights + n_ann_output_weights
-            ]
-            w1 = np.zeros((1, n_neuron * n_outputs))
-            w1[0, :] = ann_output_weights[:]
-            assert np.all(
-                w1.shape == (1, n_neuron * n_outputs)
-            ), f'w1 has invalid shape for key {s}; please submit a bug report'
-            assert not np.any(
-                np.isnan(w1)
-            ), f'some weights in w1 are nan for key {s}; please submit a bug report'
-
-            if count == 0 and n_outputs == 1:
-                pars[s] = dict(w0=w0, b0=b0, w1=w1)
-            elif count == 0:
-                pars[s] = dict(w0=w0, b0=b0, w1=w1[0, :n_neuron])
-                for k, head in enumerate(output_heads, start=1):
-                    pars[s][head] = w1[0, k * n_neuron:(k + 1) * n_neuron]
-            else:
-                pars[s].update({'w0_polar': w0, 'b0_polar': b0, 'w1_polar': w1})
-            # Jump to bias
-            n1 += n_network_params
-        # For a model without charges we only have one (global) bias.
-        # For a model with charges we have two (global) biases.
-        if count == 0 and not is_model_with_charges:
-            pars['b1'] = parameters[n1]
-        elif count == 0:
-            pars['sqrt_epsilon_infinity'] = parameters[n1]
-            pars['b1'] = parameters[n1+1]
-        else:
-            pars['b1_polar'] = parameters[n1]
-    sum = 0
-    for s in pars.keys():
-        if s.startswith('b1') or s.startswith('sqrt'):
-            sum += 1
-        else:
-            sum += np.sum([np.array(p).size for p in pars[s].values()])
-    assert sum == n_ann_parameters * n_network_passes, (
+    n_parameters = _number_of_network_passes(model_type) * (
+        _number_of_network_parameters(
+            n_input, n_neuron, n_neuron_second_layer, is_model_with_charges, is_vdw_model)
+        * len(ann_groupings)
+        + _number_of_output_biases(is_model_with_charges)
+    )
+    assert offset == len(parameters) == n_parameters, (
         'Inconsistent number of parameters accounted for; please submit a bug report\n'
-        f'{sum} != {n_ann_parameters}'
+        f'{offset} != {len(parameters)}'
     )
     return pars
 
@@ -642,11 +837,12 @@ def _restart_leaves(model, restart_params, component=None, species=None):
     together with ``mu`` (same shape/type) this is everything
     :func:`_apply_sigma_strategy` needs to read and update one leaf.
 
-    *component* selects among ``'network_weights'`` (w0, b0, w1, the C6 head w1_vdw,
-    and the global b1 bias), ``'descriptor'`` (radial/angular descriptor weight pairs), and
+    *component* selects among ``'network_weights'`` (w0, b0, w1, b1 and w2, the C6 head
+    w1_vdw, and the global output bias b1 or b2), ``'descriptor'`` (radial/angular descriptor
+    weight pairs), and
     ``'charge_head'`` (w1_charge and sqrt_epsilon_infinity). ``None`` means all
     three. *species* restricts per-species entries (and descriptor pairs
-    involving that species) to the given species; global scalars (b1,
+    involving that species) to the given species; global scalars (b1 or b2,
     sqrt_epsilon_infinity) are only included when *species* is ``None``, since
     they are not owned by a single species.
     """
@@ -667,17 +863,21 @@ def _restart_leaves(model, restart_params, component=None, species=None):
         species_filter = {species} if isinstance(species, str) else set(species)
 
     keys = model.types
+    suffixes = _network_suffixes(model.model_type)
     ann_mu, ann_sigma = restart_params['ann_mu'], restart_params['ann_sigma']
 
     if 'network_weights' in wanted:
         for s in keys:
             if species_filter is not None and s not in species_filter:
                 continue
-            for pname in ('w0', 'b0', 'w1', 'w1_vdw', 'w0_polar', 'b0_polar', 'w1_polar'):
-                if pname in ann_mu[s]:
-                    yield ann_mu[s][pname], ann_sigma[s], pname
+            for suffix in suffixes:
+                for head in _ANN_HEADS:
+                    pname = f'{head}{suffix}'
+                    if pname in ann_mu[s] and _parameter_component(pname) == 'network_weights':
+                        yield ann_mu[s][pname], ann_sigma[s], pname
         if species_filter is None:
-            for pname in ('b1', 'b1_polar'):
+            for suffix in suffixes:
+                pname = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
                 if pname in ann_mu:
                     yield ann_mu[pname], ann_sigma, pname
 
@@ -959,7 +1159,7 @@ def _restart_sigma_counts(model, component=None) -> dict[str, int]:
     restricted to *component* if given.
 
     The traversal goes through :func:`_restart_leaves`, so every parameter head
-    registered there is covered automatically. Scalar leaves (``b1``,
+    registered there is covered automatically. Scalar leaves (the output bias and
     ``sqrt_epsilon_infinity``) count as one entry each.
     """
     total, frozen, unset = 0, 0, 0
@@ -997,14 +1197,14 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
     everywhere (unset), to be filled in via :meth:`Model.set_restart_sigma`.
     """
     keys = model.types
-    suffixes = ['', '_polar'] if model.model_type == 'polarizability' else ['']
+    suffixes = _network_suffixes(model.model_type)
 
     ann_mu, ann_sigma = {}, {}
     for s in keys:
         params = model.ann_parameters[s]
         mu_entry, sigma_entry = {}, {}
         for suffix in suffixes:
-            for base in ('w0', 'b0', 'w1', 'w1_charge', 'w1_vdw'):
+            for base in _ANN_HEADS:
                 pname = f'{base}{suffix}'
                 if pname in params:
                     arr = np.array(params[pname], dtype=float)
@@ -1014,9 +1214,9 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
         ann_sigma[s] = sigma_entry
 
     for suffix in suffixes:
-        b1_key = f'b1{suffix}'
-        ann_mu[b1_key] = float(model.ann_parameters[b1_key])
-        ann_sigma[b1_key] = float('nan')
+        output_bias = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
+        ann_mu[output_bias] = float(model.ann_parameters[output_bias])
+        ann_sigma[output_bias] = float('nan')
     if model.sqrt_epsilon_infinity is not None:
         ann_mu['sqrt_epsilon_infinity'] = float(model.sqrt_epsilon_infinity)
         ann_sigma['sqrt_epsilon_infinity'] = float('nan')
@@ -1048,22 +1248,21 @@ def _recalculate_parameter_counts(new) -> None:
     before calling this function.
     """
     n_types = len(new.types)
-    n_desc = new.n_descriptor_radial + new.n_descriptor_angular
+    n_input = _number_of_network_inputs(
+        new.n_descriptor_radial + new.n_descriptor_angular, new.model_type)
     is_charged = new.model_type == 'potential_with_charges'
-    n_networks = n_types
-    n_output_biases = _number_of_output_biases(is_charged)
-    n_ann_input_weights = (n_desc + 1) * new.n_neuron
-    n_ann_output_weights = _number_of_network_outputs(is_charged, new.vdw) * new.n_neuron
     new.n_ann_parameters = (
-        n_ann_input_weights + n_ann_output_weights
-    ) * n_networks + n_output_biases
+        _number_of_network_parameters(
+            n_input, new.n_neuron, new.n_neuron_second_layer, is_charged, new.vdw)
+        * n_types + _number_of_output_biases(is_charged)
+    )
     new.n_descriptor_parameters = n_types ** 2 * (
         (new.n_max_radial + 1) * (new.n_basis_radial + 1)
         + (new.n_max_angular + 1) * (new.n_basis_angular + 1)
     )
     new.n_parameters = (
         new.n_ann_parameters * _number_of_network_passes(new.model_type)
-        + new.n_descriptor_parameters + n_desc
+        + new.n_descriptor_parameters + n_input
     )
 
 
@@ -1078,7 +1277,9 @@ class Model:
     version : int
         NEP version. Currently the only supported version is NEP4.
     model_type: str
-        One of ``potential``, ``dipole`` or ``polarizability``.
+        One of ``potential``, ``potential_with_charges``, ``dipole``, ``polarizability`` or
+        ``temperature``. A ``temperature`` model predicts the free energy and takes the
+        temperature as an input of the network in addition to the descriptor.
     types : tuple[str, ...]
         Chemical species that this model represents.
     radial_cutoff : float | list[float]
@@ -1131,7 +1332,9 @@ class Model:
     n_descriptor_angular : int
         Dimension of angular part of descriptor.
     n_neuron : int
-        Number of neurons in hidden layer.
+        Number of neurons in the first hidden layer.
+    n_neuron_second_layer : int
+        Number of neurons in the second hidden layer, 0 for a model with one hidden layer.
     n_parameters : int
         Total number of parameters including scalers (which are not fit parameters).
     n_descriptor_parameters : int
@@ -1140,8 +1343,13 @@ class Model:
         Number of neural network weights.
     ann_parameters : dict[tuple[str, dict[str, np.darray]]]
         Neural network weights.
+        The network of each species holds ``w0``, ``b0`` and ``w1`` for one hidden layer and
+        ``w0``, ``b0``, ``w1``, ``b1`` and ``w2`` for two, indexed by layer.
+        The output bias shared by all species is ``b1`` for one hidden layer and ``b2`` for
+        two.
     q_scaler : list[float]
-        Scaling parameters.
+        Scaling parameters, one per network input.
+        The last one of a ``temperature`` model scales the temperature.
     radial_descriptor_weights : dict[tuple[str, str], np.ndarray]
         Radial descriptor weights by combination of species; the array for each combination
         has dimensions of
@@ -1205,6 +1413,7 @@ class Model:
     sqrt_epsilon_infinity: float = None
     charge_mode: int = 0
     vdw: bool = False
+    n_neuron_second_layer: int = 0
     restart_parameters: RestartParameters = None
 
     zbl: tuple[float, float] = None
@@ -1286,7 +1495,8 @@ class Model:
             single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
             cutoff is always half of it), not the ``(inner, outer)`` pair stored in
             :attr:`zbl`. For a flexible ZBL potential, ``zbl`` is 2 Å and only enables ZBL,
-            since ``nep`` takes the cutoffs from ``zbl.in``.
+            since ``nep`` takes the cutoffs from ``zbl.in``. ``neuron`` is the number of
+            neurons for one hidden layer and the list of the numbers in both for two.
 
         Raises
         ------
@@ -1320,7 +1530,8 @@ class Model:
             'n_max': [self.n_max_radial, self.n_max_angular],
             'basis_size': [self.n_basis_radial, self.n_basis_angular],
             'l_max': l_max,
-            'neuron': self.n_neuron,
+            'neuron': (self.n_neuron if self.n_neuron_second_layer == 0
+                       else [self.n_neuron, self.n_neuron_second_layer]),
         }
         if self.zbl is not None:
             zbl_inner, zbl_outer = self.zbl
@@ -1556,6 +1767,17 @@ class Model:
         return (f'available ({self.n_frozen_parameters} frozen, '
                 f'{self.n_unset_parameters} unset)')
 
+    def _require_supported_architecture(self, method: str) -> None:
+        """Raises a ValueError if *method* does not support the architecture of this model.
+
+        The structural methods handle networks with one hidden layer whose inputs are the
+        descriptor components alone.
+        """
+        description = _describe_unsupported_architecture(
+            self.model_type, self.n_neuron_second_layer)
+        if description is not None:
+            raise ValueError(f'This model is {description}, which {method}() does not support.')
+
     def remove_species(self, species: list[str]) -> 'Model':
         """Remove one or more species from the model.
 
@@ -1581,8 +1803,10 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the provided species is not found in the model.
+            If any of the provided species is not found in the model, or if the model is a
+            temperature model or has two hidden layers.
         """
+        self._require_supported_architecture('remove_species')
         for s in species:
             if s not in self.types:
                 raise ValueError(f'{s} is not a species supported by the NEP model')
@@ -1663,8 +1887,10 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the requested species is not in the model.
+            If any of the requested species is not in the model, or if the model is a
+            temperature model or has two hidden layers.
         """
+        self._require_supported_architecture('keep_species')
         unknown = [s for s in species if s not in self.types]
         if unknown:
             raise ValueError(
@@ -1703,8 +1929,10 @@ class Model:
         Raises
         ------
         ValueError
-            If ``order`` is not a permutation of the current species.
+            If ``order`` is not a permutation of the current species, or if the model is a
+            temperature model or has two hidden layers.
         """
+        self._require_supported_architecture('reorder')
         if sorted(order) != sorted(self.types):
             raise ValueError(
                 f'order must be a permutation of the current species {self.types}, '
@@ -1766,7 +1994,8 @@ class Model:
         Raises
         ------
         ValueError
-            If the model version is not 4, if ``restart_parameters`` are not
+            If the model version is not 4, if the model is a temperature model or
+            has two hidden layers, if ``restart_parameters`` are not
             loaded, if any species is already in the model, if typewise
             cutoffs are used and ``radial_cutoff``/``angular_cutoff`` are not
             provided, or if the model has a flexible ZBL potential, which has
@@ -1776,6 +2005,7 @@ class Model:
             raise ValueError(
                 f'add_species() only supports NEP4 models; got version {self.version}.'
             )
+        self._require_supported_architecture('add_species')
         if _is_flexible_zbl(self.zbl):
             raise ValueError(
                 'add_species() does not support a model with a flexible ZBL potential, '
@@ -1875,8 +2105,15 @@ class Model:
         restart_file
             If provided, also write restart parameters to this file in
             `nep.restart` format. Defaults to None.
+
+        Raises
+        ------
+        ValueError
+            If the network weights or ``q_scaler`` do not match the architecture that
+            :attr:`model_type`, :attr:`n_neuron` and :attr:`n_neuron_second_layer` describe.
         """
         _require_nep4(self.version)
+        _check_network_architecture(self, self.ann_parameters)
         zbl_rows = []
         if _is_flexible_zbl(self.zbl):
             zbl_rows = _flexible_zbl_rows(self.types, self.zbl_parameters)
@@ -1920,34 +2157,13 @@ class Model:
             if self.has_q_134:
                 l_max_line += f' {self.has_q_134}'
             f.write(l_max_line + '\n')
-            f.write(f'ANN {self.n_neuron} 0\n')
+            f.write(f'ANN {self.n_neuron} {self.n_neuron_second_layer}\n')
 
             # neural network weights
-            keys = self.types
-            suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
-            for suffix in suffixes:
-                for s in keys:
-                    # Order: w0, b0, w1
-                    # w0 indexed as: n*N_descriptor + nu
-                    w0 = self.ann_parameters[s][f'w0{suffix}']
-                    b0 = self.ann_parameters[s][f'b0{suffix}']
-                    w1 = self.ann_parameters[s][f'w1{suffix}']
-                    for n in range(self.n_neuron):
-                        for nu in range(
-                            self.n_descriptor_radial + self.n_descriptor_angular
-                        ):
-                            f.write(f'{w0[n, nu]:15.7e}\n')
-                    for b in b0[:, 0]:
-                        f.write(f'{b:15.7e}\n')
-                    for v in (w1[0, :] if w1.ndim == 2 else w1):
-                        f.write(f'{v:15.7e}\n')
-                    for head in ('w1_charge', 'w1_vdw'):
-                        for v in self.ann_parameters[s].get(f'{head}{suffix}', []):
-                            f.write(f'{v:15.7e}\n')
-                if self.sqrt_epsilon_infinity is not None:
-                    f.write(f'{self.sqrt_epsilon_infinity:15.7e}\n')
-                b1 = self.ann_parameters[f'b1{suffix}']
-                f.write(f'{b1:15.7e}\n')
+            for v in _network_parameter_values(self.ann_parameters, self.types, self.model_type,
+                                               self.n_neuron_second_layer,
+                                               self.sqrt_epsilon_infinity):
+                f.write(f'{v:15.7e}\n')
 
             # descriptor weights
             mat = np.concatenate([
@@ -2010,17 +2226,18 @@ class Model:
         ann_parameters = restart_parameters[:n1]
         descriptor_parameters = np.array(restart_parameters[n1:n2])
 
-        ann_groups = [s for s in self.ann_parameters.keys() if not s.startswith('b1')]
-        n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
+        n_input = _number_of_network_inputs(
+            self.n_descriptor_radial + self.n_descriptor_angular, self.model_type)
         restart = {}
 
         for i, content_type in enumerate(['mu', 'sigma']):
             ann = _sort_ann_parameters(ann_parameters[:, i],
-                                       ann_groups,
+                                       list(self.types),
                                        self.n_neuron,
-                                       n_descriptor,
-                                       n_network_passes,
+                                       n_input,
+                                       self.model_type,
                                        is_charged_model,
+                                       self.n_neuron_second_layer,
                                        self.vdw)
             radial, angular = _sort_descriptor_parameters(descriptor_parameters[:, i],
                                                           self.types,
@@ -2049,7 +2266,8 @@ class Model:
             value is unset (``NaN``), e.g. because :meth:`add_species` or
             :meth:`augment` were called without a follow-up
             :meth:`set_restart_sigma` to initialize the sigma of the newly
-            created parameters.
+            created parameters, or if the restart network weights or ``q_scaler`` do not
+            match the architecture of the model.
         """
         if self.restart_parameters is None:
             raise ValueError(
@@ -2065,36 +2283,15 @@ class Model:
                     f'{sigma_key!r}. Call Model.set_restart_sigma() to initialize it '
                     'before write_restart().'
                 )
-        keys = self.types
-        suffixes = ['', '_polar'] if self.model_type == 'polarizability' else ['']
+        for parameter in ['mu', 'sigma']:
+            _check_network_architecture(self, self.restart_parameters[f'ann_{parameter}'])
         columns = []
         for i, parameter in enumerate(['mu', 'sigma']):
             # neural network weights
             ann_parameters = self.restart_parameters[f'ann_{parameter}']
-            column = []
-            for suffix in suffixes:
-                for s in keys:
-                    # Order: w0, b0, w1
-                    # w0 indexed as: n*N_descriptor + nu
-                    w0 = ann_parameters[s][f'w0{suffix}']
-                    b0 = ann_parameters[s][f'b0{suffix}']
-                    w1 = ann_parameters[s][f'w1{suffix}']
-                    for n in range(self.n_neuron):
-                        for nu in range(
-                            self.n_descriptor_radial + self.n_descriptor_angular
-                        ):
-                            column.append(f'{w0[n, nu]:15.7e}')
-                    for b in b0[:, 0]:
-                        column.append(f'{b:15.7e}')
-                    for v in (w1[0, :] if w1.ndim == 2 else w1):
-                        column.append(f'{v:15.7e}')
-                    for head in ('w1_charge', 'w1_vdw'):
-                        for v in ann_parameters[s].get(f'{head}{suffix}', []):
-                            column.append(f'{v:15.7e}')
-                if f'sqrt_epsilon_infinity{suffix}' in ann_parameters:
-                    column.append(f'{ann_parameters[f"sqrt_epsilon_infinity{suffix}"]:15.7e}')
-                b1 = ann_parameters[f'b1{suffix}']
-                column.append(f'{b1:15.7e}')
+            column = [f'{v:15.7e}' for v in _network_parameter_values(
+                ann_parameters, self.types, self.model_type, self.n_neuron_second_layer,
+                ann_parameters.get('sqrt_epsilon_infinity'))]
             columns.append(column)
 
             # descriptor weights
@@ -2511,7 +2708,8 @@ class Model:
         Raises
         ------
         ValueError
-            If ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
+            If the model is a temperature model or has two hidden layers, if
+            ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
             current value, if ``l_max_4b`` is neither 0 nor 2,
             if a higher-body term attempts to
             disable an already-enabled term, or if ``charge_head=True`` on a model that
@@ -2525,6 +2723,7 @@ class Model:
             raise ValueError(
                 f'augment() only supports NEP4 models; got version {self.version}.'
             )
+        self._require_supported_architecture('augment')
         if n_neuron is not None and n_neuron < self.n_neuron:
             raise ValueError(
                 f'n_neuron ({n_neuron}) must be >= current n_neuron ({self.n_neuron}); '
@@ -2690,7 +2889,8 @@ class Model:
         Raises
         ------
         ValueError
-            If ``restart_parameters`` is not loaded, if any target value would
+            If the model is a temperature model or has two hidden layers, if
+            ``restart_parameters`` is not loaded, if any target value would
             expand the model (use :meth:`augment` instead), if ``l_max_4b`` is
             neither 0 nor 2, if a ``has_q_*``
             flag is set to ``True``, or if ``charge_head=True`` on a model
@@ -2706,6 +2906,7 @@ class Model:
             raise ValueError(
                 f'prune() only supports NEP4 models; got version {self.version}.'
             )
+        self._require_supported_architecture('prune')
         _check_l_max_4b(l_max_4b)
         _check_l_max_5b(l_max_5b)
         if new_n_neuron > self.n_neuron:
@@ -2820,6 +3021,13 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         If provided, also read restart parameters from this file in
         `nep.restart` format and attach them to the returned model.
         Defaults to None.
+
+    Raises
+    ------
+    ValueError
+        If the file is malformed, if it holds a model with charges and two hidden layers, which
+        ``nep`` does not train, or if it holds a temperature model with two hidden layers, which
+        ``nep`` evaluates with one.
     """
     data, parameters = _get_nep_contents(filename)
 
@@ -2907,24 +3115,35 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                  + (data['has_q_233'] > 0)
                  + (data['has_q_134'] > 0))
     data['n_descriptor_angular'] = (data['n_max_angular'] + 1) * l_max_enh
-    n_descriptor = data['n_descriptor_radial'] + data['n_descriptor_angular']
+    n_input = _number_of_network_inputs(
+        data['n_descriptor_radial'] + data['n_descriptor_angular'], data['model_type'])
 
     is_charged_model = data['model_type'] == 'potential_with_charges'
     # compute number of parameters
     data['n_neuron'] = data['ANN'][0]
+    data['n_neuron_second_layer'] = data['ANN'][1] if len(data['ANN']) > 1 else 0
     del data['ANN']
+    if is_charged_model and data['n_neuron_second_layer'] > 0:
+        raise ValueError('Invalid model file; nep supports two hidden layers only for models '
+                         'without charges')
+    if data['model_type'] == 'temperature' and data['n_neuron_second_layer'] > 0:
+        raise ValueError('Invalid model file; calorine does not support a temperature model with '
+                         'two hidden layers. nep evaluates a temperature model with one hidden '
+                         'layer whatever the ANN line holds (apply_ann_temperature and '
+                         'ann_temperature_jit in src/main_nep/nep/ of GPUMD).')
+    if data['vdw'] and data['n_neuron_second_layer'] > 0:
+        raise ValueError('Invalid model file; calorine does not support a van der Waals model '
+                         'with two hidden layers. nep evaluates a van der Waals model with one '
+                         'hidden layer whatever the ANN line holds (apply_ann_one_layer_vdw in '
+                         'src/main_nep/nep_vdw/nep_vdw.cu of GPUMD).')
     n_types = len(data['types'])
-    # one hidden layer per atomic species
-    n = n_types
-    n_output_biases = _number_of_output_biases(is_charged_model)
-
-    n_ann_input_weights = (n_descriptor + 1) * data['n_neuron']  # weights + bias
-    n_ann_output_weights = (  # weights
-        _number_of_network_outputs(is_charged_model, data['vdw']) * data['n_neuron']
-    )
+    # one network per atomic species
     n_ann_parameters = (
-        n_ann_input_weights + n_ann_output_weights
-    ) * n + n_output_biases
+        _number_of_network_parameters(
+            n_input, data['n_neuron'], data['n_neuron_second_layer'], is_charged_model,
+            data['vdw']) * n_types
+        + _number_of_output_biases(is_charged_model)
+    )
 
     n_descriptor_weights = n_types**2 * (
         (data['n_max_radial'] + 1) * (data['n_basis_radial'] + 1)
@@ -2932,7 +3151,7 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     )
     n_network_passes = _number_of_network_passes(data['model_type'])
     data['n_parameters'] = (
-        n_ann_parameters * n_network_passes + n_descriptor_weights + n_descriptor
+        n_ann_parameters * n_network_passes + n_descriptor_weights + n_input
     )
     # a flexible ZBL potential appends its table after q_scaler, which is not a trained parameter
     is_flexible_zbl = _is_flexible_zbl(data.get('zbl'))
@@ -2978,9 +3197,10 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     sorted_ann_parameters = _sort_ann_parameters(data['ann_parameters'],
                                                  ann_groups,
                                                  data['n_neuron'],
-                                                 n_descriptor,
-                                                 n_network_passes,
+                                                 n_input,
+                                                 data['model_type'],
                                                  is_charged_model,
+                                                 data['n_neuron_second_layer'],
                                                  data['vdw'])
 
     data['ann_parameters'] = sorted_ann_parameters
