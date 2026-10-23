@@ -4491,14 +4491,13 @@ def test_read_model_refuses_temperature_model_with_two_hidden_layers(tmp_path, n
     'tests/nep_models/nep4_zbl_vdw_PbTe.txt',
 ])
 def test_read_model_refuses_vdw_model_with_two_hidden_layers(tmp_path, nep_file):
-    """nep evaluates a van der Waals model with the kernel for one hidden layer whatever the
-    ANN line says, so a van der Waals model with two hidden layers is refused."""
+    """nep supports two hidden layers only for models without a van der Waals term."""
     lines = Path(nep_file).read_text().splitlines(keepends=True)
     index = next(k for k, line in enumerate(lines) if line.startswith('ANN'))
     lines[index] = lines[index].replace(' 0\n', ' 2\n')
     path = tmp_path / 'nep.txt'
     path.write_text(''.join(lines))
-    with pytest.raises(ValueError, match='van der Waals model with two hidden layers'):
+    with pytest.raises(ValueError, match='without charges or a van der Waals term'):
         read_model(str(path))
 
 

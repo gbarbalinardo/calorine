@@ -3123,19 +3123,14 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     data['n_neuron'] = data['ANN'][0]
     data['n_neuron_second_layer'] = data['ANN'][1] if len(data['ANN']) > 1 else 0
     del data['ANN']
-    if is_charged_model and data['n_neuron_second_layer'] > 0:
+    if (is_charged_model or data['vdw']) and data['n_neuron_second_layer'] > 0:
         raise ValueError('Invalid model file; nep supports two hidden layers only for models '
-                         'without charges')
+                         'without charges or a van der Waals term')
     if data['model_type'] == 'temperature' and data['n_neuron_second_layer'] > 0:
         raise ValueError('Invalid model file; calorine does not support a temperature model with '
                          'two hidden layers. nep evaluates a temperature model with one hidden '
                          'layer whatever the ANN line holds (apply_ann_temperature and '
                          'ann_temperature_jit in src/main_nep/nep/ of GPUMD).')
-    if data['vdw'] and data['n_neuron_second_layer'] > 0:
-        raise ValueError('Invalid model file; calorine does not support a van der Waals model '
-                         'with two hidden layers. nep evaluates a van der Waals model with one '
-                         'hidden layer whatever the ANN line holds (apply_ann_one_layer_vdw in '
-                         'src/main_nep/nep_vdw/nep_vdw.cu of GPUMD).')
     n_types = len(data['types'])
     # one network per atomic species
     n_ann_parameters = (
