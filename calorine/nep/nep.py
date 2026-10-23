@@ -11,7 +11,8 @@ from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 
 import _nepy
-from calorine.nep.model import Model, _get_nep_contents, _get_nep_version, _require_nep4
+from calorine.nep.model import Model, _check_model_is_supported, _get_nep_contents, \
+    _get_nep_header
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
@@ -89,8 +90,7 @@ def _setup_nepy(
     if not os.path.isfile(model_filename):
         raise ValueError(f'{Path(model_filename)} does not exist')
 
-    nep_version = _get_nep_version(model_filename)
-    _require_nep4(nep_version)
+    _check_model_is_supported(_get_nep_header(model_filename))
 
     # Disable output from C++ code by default
     if debug:

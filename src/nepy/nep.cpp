@@ -24,6 +24,7 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 #include "dftd3para.h"
 #include "nep_utilities.h"
 #include "neighbor_nep.h"
+#include "vdw_parameters_nep.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -44,6 +45,12 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 
 namespace
 {
+
+// The free-atom C6 reference values are indexed by the same atomic number as ELEMENTS,
+// so the two tables have to cover the same range of elements.
+static_assert(
+  MAX_ELEMENT_VDW == NUM_ELEMENTS,
+  "The C6 reference table must cover exactly the elements in ELEMENTS.");
 
 void find_descriptor_small_box(
   const bool calculating_potential,
@@ -551,8 +558,8 @@ void find_descriptor_small_box(
   const double* g_z12_angular,
   double* g_Fp,
   double* g_sum_fxyz,
-  double* g_charge,
-  double* g_charge_derivative,
+  double* g_head,            // charge for a qNEP model, sqrt(C6) for a vdW model
+  double* g_head_derivative, // its derivative with respect to the descriptor
   double* g_potential,
   double* g_descriptor)
 {
@@ -571,7 +578,7 @@ void find_descriptor_small_box(
 
       double fc12;
       int t2 = g_type[n2];
-      double rc = paramb.rc_radial_max;
+      double rc = (paramb.rc_radial[t1] + paramb.rc_radial[t2]) * 0.5;
       double rcinv = 1.0 / rc;
       find_fc(rc, rcinv, d12, fc12);
       double fn12[MAX_NUM_N];
@@ -596,7 +603,7 @@ void find_descriptor_small_box(
         double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
         int t2 = g_type[n2];
         double fc12;
-        double rc = paramb.rc_angular_max;
+        double rc = (paramb.rc_angular[t1] + paramb.rc_angular[t2]) * 0.5;
         double rcinv = 1.0 / rc;
         find_fc(rc, rcinv, d12, fc12);
         double fn12[MAX_NUM_N];
@@ -629,8 +636,8 @@ void find_descriptor_small_box(
       }
 
       double F = 0.0, Fp[MAX_DIM] = {0.0};
-      double charge = 0.0;
-      double charge_derivative[MAX_DIM] = {0.0};
+      double head = 0.0;
+      double head_derivative[MAX_DIM] = {0.0};
 
       apply_ann_one_layer_charge(
         annmb.dim,
@@ -642,17 +649,26 @@ void find_descriptor_small_box(
         q,
         F,
         Fp,
-        charge,
-        charge_derivative);
+        head,
+        head_derivative);
+
+      // A vdW model turns the second output into sqrt(C6) through
+      // sqrt(C6) = sqrt(C6_free_atom) exp(0.1 * head), which keeps it positive and
+      // anchored to the free-atom reference value.  A qNEP model uses it as the charge.
+      double head_scale = 1.0;
+      if (paramb.vdw) {
+        head = paramb.c6_ref_sqrt[t1] * exp(C6_SCALING_FACTOR * head);
+        head_scale = head * C6_SCALING_FACTOR;
+      }
 
       if (calculating_potential) {
         g_potential[n1] += F;
-        g_charge[n1] = charge;
+        g_head[n1] = head;
       }
 
       for (int d = 0; d < annmb.dim; ++d) {
         g_Fp[d * N + n1] = Fp[d] * paramb.q_scaler[d];
-        g_charge_derivative[d * N + n1] = charge_derivative[d] * paramb.q_scaler[d];
+        g_head_derivative[d * N + n1] = head_scale * head_derivative[d] * paramb.q_scaler[d];
       }
     }
   }
@@ -696,8 +712,8 @@ void find_force_radial_small_box(
   const double* g_y12,
   const double* g_z12,
   const double* g_Fp,
-  const double* g_charge_derivative,
-  const double* g_D_real, 
+  const double* g_head_derivative, // derivative of the charge or of sqrt(C6)
+  const double* g_D_head,          // derivative of the long-range energy w.r.t. that output
   double* g_fx,
   double* g_fy,
   double* g_fz,
@@ -714,7 +730,7 @@ void find_force_radial_small_box(
       double d12inv = 1.0 / d12;
       double f12[3] = {0.0};
       double fc12, fcp12;
-      double rc = paramb.rc_radial_max;
+      double rc = (paramb.rc_radial[t1] + paramb.rc_radial[t2]) * 0.5;
       double rcinv = 1.0 / rc;
       find_fc_and_fcp(rc, rcinv, d12, fc12, fcp12);
       double fn12[MAX_NUM_N];
@@ -727,7 +743,7 @@ void find_force_radial_small_box(
           c_index += t1 * paramb.num_types + t2;
           gnp12 += fnp12[k] * annmb.c[c_index];
         }
-        double tmp12 = (g_Fp[n1 + n * N] + g_charge_derivative[n1 + n * N] * g_D_real[n1]) * gnp12 * d12inv;
+        double tmp12 = (g_Fp[n1 + n * N] + g_head_derivative[n1 + n * N] * g_D_head[n1]) * gnp12 * d12inv;
         for (int d = 0; d < 3; ++d) {
           f12[d] += tmp12 * r12[d];
         }
@@ -772,8 +788,8 @@ void find_force_angular_small_box(
   const double* g_y12,
   const double* g_z12,
   const double* g_Fp,
-  const double* g_charge_derivative,
-  const double* g_D_real, 
+  const double* g_head_derivative, // derivative of the charge or of sqrt(C6)
+  const double* g_D_head,          // derivative of the long-range energy w.r.t. that output
   const double* g_sum_fxyz,
   double* g_fx,
   double* g_fy,
@@ -786,7 +802,7 @@ void find_force_angular_small_box(
     double sum_fxyz[NUM_OF_ABC * MAX_NUM_N];
     for (int d = 0; d < paramb.dim_angular; ++d) {
       Fp[d] = g_Fp[(paramb.n_max_radial + 1 + d) * N + n1] 
-        + g_charge_derivative[(paramb.n_max_radial + 1 + d) * N + n1] * g_D_real[n1];
+        + g_head_derivative[(paramb.n_max_radial + 1 + d) * N + n1] * g_D_head[n1];
     }
     for (int d = 0; d < (paramb.n_max_angular + 1) * NUM_OF_ABC; ++d) {
       sum_fxyz[d] = g_sum_fxyz[d * N + n1];
@@ -802,7 +818,7 @@ void find_force_angular_small_box(
       double f12[3] = {0.0};
       int t2 = g_type[n2];
       double fc12, fcp12;
-      double rc = paramb.rc_angular_max;
+      double rc = (paramb.rc_angular[t1] + paramb.rc_angular[t2]) * 0.5;
       double rcinv = 1.0 / rc;
       find_fc_and_fcp(rc, rcinv, d12, fc12, fcp12);
 
@@ -890,7 +906,7 @@ void find_bec_radial_small_box(
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
       double d12inv = 1.0 / d12;
       double fc12, fcp12;
-      double rc = paramb.rc_radial_max;
+      double rc = (paramb.rc_radial[t1] + paramb.rc_radial[t2]) * 0.5;
       double rcinv = 1.0 / rc;
       find_fc_and_fcp(rc, rcinv, d12, fc12, fcp12);
       double fn12[MAX_NUM_N];
@@ -976,7 +992,7 @@ void find_bec_angular_small_box(
       double f12[3] = {0.0};
       double fc12, fcp12;
       int t2 = g_type[n2];
-      double rc = paramb.rc_angular_max;
+      double rc = (paramb.rc_angular[t1] + paramb.rc_angular[t2]) * 0.5;
       double rcinv = 1.0 / rc;
       find_fc_and_fcp(rc, rcinv, d12, fc12, fcp12);
 
@@ -2062,6 +2078,16 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     paramb.version = 4;
     zbl.enabled = true;
     paramb.charge_mode = 3;
+  } else if (tokens[0] == "nep4_vdw") {
+    paramb.model_type = 0;
+    paramb.version = 4;
+    zbl.enabled = false;
+    paramb.vdw = 1;
+  } else if (tokens[0] == "nep4_zbl_vdw") {
+    paramb.model_type = 0;
+    paramb.version = 4;
+    zbl.enabled = true;
+    paramb.vdw = 1;
   } else {
     throw std::runtime_error(tokens[0] + " is an unsupported NEP model.");
   }
@@ -2087,6 +2113,19 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     }
     paramb.atomic_numbers[n] = atomic_number;
     dftd3.atomic_number[n] = atomic_number;
+    if (paramb.vdw) {
+      // The learned C6 is a factor on the free-atom reference value of the element, which
+      // exists for H to Pu only, as in nep_vdw.cu of GPUMD.
+      // An unmatched symbol leaves atomic_number at 0, which is a real index, so test the
+      // symbol rather than the index before reading the free-atom reference value.
+      if (element_list[n] != ELEMENTS[atomic_number]) {
+        throw_malformed_line(
+          tokens, element_list[n] +
+                    " is not among the elements from H to Pu that a van der Waals NEP model "
+                    "supports.");
+      }
+      paramb.c6_ref_sqrt[n] = C6_REFERENCE_SQRT[atomic_number];
+    }
   }
 
   // zbl
@@ -2255,7 +2294,12 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     annmb.num_para_ann *= 2;
   }
   if (paramb.charge_mode > 0) {
+    // the extra output weights of the charge head, plus sqrt(epsilon_infinity)
     annmb.num_para_ann += annmb.num_neurons1 * paramb.num_types + 1;
+  }
+  if (paramb.vdw) {
+    // the extra output weights of the C6 head, which carries no bias of its own
+    annmb.num_para_ann += annmb.num_neurons1 * paramb.num_types;
   }
   int num_para_descriptor =
     paramb.num_types_sq * ((paramb.n_max_radial + 1) * (paramb.basis_size_radial + 1) +
@@ -2304,6 +2348,11 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     charge_para.B = - erfc(PI) / paramb.rc_radial_max - charge_para.A * paramb.rc_radial_max;
   }
 
+  // vdW related parameters and data
+  if (paramb.vdw) {
+    ewald.initialize(PI / paramb.rc_radial_max);
+  }
+
 #ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
   if (paramb.use_typewise_cutoff) {
     throw std::runtime_error("Cannot use tabulated radial functions with typewise cutoff.");
@@ -2321,6 +2370,12 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
       } else {
         std::cout << "Use the NEP4-Charge" << paramb.charge_mode << " potential with " << paramb.num_types
                   << " atom types.\n";
+      }
+    } else if (paramb.vdw) {
+      if (paramb.num_types == 1) {
+        std::cout << "Use the NEP4-vdW potential with " << paramb.num_types << " atom type.\n";
+      } else {
+        std::cout << "Use the NEP4-vdW potential with " << paramb.num_types << " atom types.\n";
       }
     } else {
       if (paramb.num_types == 1) {
@@ -2406,8 +2461,8 @@ void NEP::update_potential(double* parameters, ANN& ann)
     ann.b0[t] = pointer;
     pointer += ann.num_neurons1;
     ann.w1[t] = pointer;
-    if (paramb.charge_mode > 0) {
-      pointer += ann.num_neurons1 * 2;
+    if (paramb.charge_mode > 0 || paramb.vdw) {
+      pointer += ann.num_neurons1 * 2; // energy output followed by the charge or C6 output
     } else {
       pointer += ann.num_neurons1;
     }
@@ -2477,6 +2532,11 @@ void NEP::allocate_memory(const int N)
       D_real.resize(N);
       charge_derivative.resize(N * annmb.dim);
     }
+    if (paramb.vdw) {
+      c6_sqrt.resize(N);
+      c6_sqrt_derivative.resize(N * annmb.dim);
+      D_C6.resize(N);
+    }
     dftd3.cn.resize(N);
     dftd3.dc6_sum.resize(N);
     dftd3.dc8_sum.resize(N);
@@ -2532,32 +2592,55 @@ void NEP::compute(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
-  find_descriptor_small_box(
-    true, false, false, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
-    NN_angular.data(), NL_angular.data(), type.data(), r12.data(), r12.data() + size_x12,
-    r12.data() + size_x12 * 2, r12.data() + size_x12 * 3, r12.data() + size_x12 * 4,
-    r12.data() + size_x12 * 5,
-#ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
-    gn_radial.data(), gn_angular.data(),
-#endif
-    Fp.data(), sum_fxyz.data(), potential.data(), nullptr, nullptr, nullptr, false, nullptr);
+  if (paramb.vdw) {
+    find_descriptor_small_box(
+      true, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(), NN_angular.data(),
+      NL_angular.data(), type.data(), r12.data(), r12.data() + size_x12,
+      r12.data() + size_x12 * 2, r12.data() + size_x12 * 3, r12.data() + size_x12 * 4,
+      r12.data() + size_x12 * 5, Fp.data(), sum_fxyz.data(), c6_sqrt.data(),
+      c6_sqrt_derivative.data(), potential.data(), nullptr);
 
-  find_force_radial_small_box(
-    false, paramb, annmb, N, NN_radial.data(), NL_radial.data(), type.data(), r12.data(),
-    r12.data() + size_x12, r12.data() + size_x12 * 2, Fp.data(),
-#ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
-    gnp_radial.data(),
-#endif
-    force.data(), force.data() + N, force.data() + N * 2, virial.data());
+    ewald.find_force_vdw(
+      N, box.data(), c6_sqrt, position, D_C6, force, virial, potential);
 
-  find_force_angular_small_box(
-    false, paramb, annmb, N, NN_angular.data(), NL_angular.data(), type.data(),
-    r12.data() + size_x12 * 3, r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, Fp.data(),
-    sum_fxyz.data(),
+    find_force_radial_small_box(
+      paramb, annmb, N, NN_radial.data(), NL_radial.data(), type.data(), r12.data(),
+      r12.data() + size_x12, r12.data() + size_x12 * 2, Fp.data(), c6_sqrt_derivative.data(),
+      D_C6.data(), force.data(), force.data() + N, force.data() + N * 2, virial.data());
+
+    find_force_angular_small_box(
+      paramb, annmb, N, NN_angular.data(), NL_angular.data(), type.data(),
+      r12.data() + size_x12 * 3, r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, Fp.data(),
+      c6_sqrt_derivative.data(), D_C6.data(), sum_fxyz.data(), force.data(), force.data() + N,
+      force.data() + N * 2, virial.data());
+  } else {
+    find_descriptor_small_box(
+      true, false, false, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
+      NN_angular.data(), NL_angular.data(), type.data(), r12.data(), r12.data() + size_x12,
+      r12.data() + size_x12 * 2, r12.data() + size_x12 * 3, r12.data() + size_x12 * 4,
+      r12.data() + size_x12 * 5,
 #ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
-    gn_angular.data(), gnp_angular.data(),
+      gn_radial.data(), gn_angular.data(),
 #endif
-    force.data(), force.data() + N, force.data() + N * 2, virial.data());
+      Fp.data(), sum_fxyz.data(), potential.data(), nullptr, nullptr, nullptr, false, nullptr);
+
+    find_force_radial_small_box(
+      false, paramb, annmb, N, NN_radial.data(), NL_radial.data(), type.data(), r12.data(),
+      r12.data() + size_x12, r12.data() + size_x12 * 2, Fp.data(),
+#ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
+      gnp_radial.data(),
+#endif
+      force.data(), force.data() + N, force.data() + N * 2, virial.data());
+
+    find_force_angular_small_box(
+      false, paramb, annmb, N, NN_angular.data(), NL_angular.data(), type.data(),
+      r12.data() + size_x12 * 3, r12.data() + size_x12 * 4, r12.data() + size_x12 * 5, Fp.data(),
+      sum_fxyz.data(),
+#ifdef USE_TABLE_FOR_RADIAL_FUNCTIONS
+      gn_angular.data(), gnp_angular.data(),
+#endif
+      force.data(), force.data() + N, force.data() + N * 2, virial.data());
+  }
 
   if (zbl.enabled) {
     find_force_ZBL_small_box(

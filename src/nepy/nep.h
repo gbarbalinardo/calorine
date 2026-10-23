@@ -26,6 +26,7 @@ public:
     double typewise_cutoff_zbl_factor = 0.65;
 
     int charge_mode = 0;
+    int vdw = 0;        // 1 for a model with an environment-dependent dispersion term
     int model_type = 0; // 0=potential, 1=dipole, 2=polarizability
     int version = 4;
     double rc_radial_max = 0.0;
@@ -50,6 +51,7 @@ public:
     std::size_t num_types = 0;
     double q_scaler[140];
     int atomic_numbers[94];
+    double c6_ref_sqrt[94]; // free-atom sqrt(C6) per type, in sqrt(eV * Angstrom^6)
   };
 
   struct ANN {
@@ -225,6 +227,9 @@ public:
   std::vector<double> sum_fxyz;
   std::vector<double> D_real;
   std::vector<double> charge_derivative;
+  std::vector<double> c6_sqrt;            // per-atom sqrt(C6)
+  std::vector<double> c6_sqrt_derivative; // derivative of sqrt(C6) with respect to the descriptor
+  std::vector<double> D_C6;               // derivative of the dispersion energy w.r.t. sqrt(C6)
   std::vector<double> parameters;
   std::vector<std::string> element_list;
   void update_potential(double* parameters, ANN& ann);
