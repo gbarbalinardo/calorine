@@ -835,6 +835,10 @@ Whether calorine works against the newest dependencies is answered separately by
 warnings summary so a coming incompatibility becomes visible before it turns into a failure.
 The `basic_tests` job runs `xdoctest calorine` before the suite, on a GPU runner.
 The documentation job runs `sphinx-build -W`, so a warning fails the build.
+`pages:branch` publishes the documentation that `test_documentation` builds for a branch whose
+name starts with `feat/`, `dev/` or `doc/`, or with `worktree-feat`, `worktree-dev` or
+`worktree-doc` followed by `/`, `-` or nothing, at `/<slug of the branch>/` beside the main
+site, as a parallel deployment of GitLab Pages.
 The tutorial notebooks run under `pytest --nbmake` on a GPU runner, as a manual job.
 
 The `test:py3XX` jobs cover the python versions declared in `pyproject.toml`.

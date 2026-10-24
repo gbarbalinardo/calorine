@@ -238,6 +238,25 @@ pages:
     - master
     - tags
 
+# Publishes the documentation of a branch beside the main site, at /<slug of the branch>/,
+# for example feat/muNEP at /feat-munep/, as a parallel deployment of GitLab Pages.
+# GitLab removes the deployment when the merge request of the branch is closed or merged,
+# and a deployment without a merge request stays until it is deleted under Deploy > Pages.
+pages:branch:
+  image: $STABLE_IMAGE
+  stage: deploy
+  tags:
+    - linux
+  needs:
+    - test_documentation
+  rules:
+    - if: '$CI_COMMIT_REF_NAME =~ /^(feat|dev|doc)\/|^worktree-(feat|dev|doc)([\/-]|$)/'
+  script:
+    - ls -l public/
+  pages:
+    path_prefix: "$CI_COMMIT_REF_SLUG"
+    expire_in: never
+
 pypi:
   image: $STABLE_IMAGE
   stage: deploy
