@@ -40,7 +40,7 @@ class CPUNEP(Calculator):
     atoms : Atoms
         Atoms to attach the calculator to
     label : str
-        Label for this calclator
+        Label for this calculator
     debug : bool, optional
         Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
     dftd3 : dict, optional
@@ -66,13 +66,15 @@ class CPUNEP(Calculator):
     FileNotFoundError
         Raises :class:`FileNotFoundError` if :attr:`model_filename` does not point to a valid file.
     ValueError
-        Raises :class:`ValueError` atoms are not defined when trying to get energies and forces.
+        Raises :class:`ValueError` if no atoms are attached when energies and forces are
+        requested.
         Raises :class:`ValueError` for a temperature model, a model with two hidden layers and
         a combined charge and van der Waals model.
     RuntimeError
         Raises :class:`RuntimeError` on the first calculation if the model file is malformed
         or of an unsupported kind, or if a van der Waals model names an element outside the
         range H to Pu.
+
     Example
     -------
 

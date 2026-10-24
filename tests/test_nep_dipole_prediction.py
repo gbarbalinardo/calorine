@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 from ase.build import bulk
@@ -47,7 +49,7 @@ def _PbTe_without_four_body_term(directory):
 
 
 def _PbTe_with_four_body_flag_1(directory):
-    text = open('tests/nep_models/nep4_PbTe.txt').read()
+    text = Path('tests/nep_models/nep4_PbTe.txt').read_text()
     filename = directory / 'potential.txt'
     filename.write_text(text.replace('l_max 4 2 0', 'l_max 4 1 0', 1))
     return str(filename)
@@ -69,7 +71,7 @@ def test_dipole_prediction_through_nep_agrees_with_nep_cpu(
         tmp_path, get_model_filename, get_structure):
     """A potential model retagged as a dipole model predicts through the NEP executable the
     dipole that NEP_CPU gives."""
-    lines = open(get_model_filename(tmp_path)).read().split('\n')
+    lines = Path(get_model_filename(tmp_path)).read_text().split('\n')
     lines[0] = lines[0].replace('nep4 ', 'nep4_dipole ', 1)
     model = tmp_path / 'nep.txt'
     model.write_text('\n'.join(lines))

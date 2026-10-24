@@ -90,7 +90,10 @@ def test_get_force_constants_with_phonopy_kwargs():
     structure = bulk('Al', a=4.05, crystalstructure='fcc')
     repeat = [2, 2, 2]
     calculator = EMT()
-    get_force_constants(structure, calculator, repeat,  kwargs_phonopy=dict(symprec=1e-3))
+    phonon = get_force_constants(
+        structure, calculator, repeat, kwargs_phonopy=dict(symprec=1e-3))
+    assert phonon.symmetry.tolerance == 1e-3
+    assert phonon.force_constants.shape == (8, 8, 3, 3)
 
 
 @pytest.mark.parametrize(

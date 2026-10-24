@@ -104,10 +104,9 @@ correctness](https://isocpp.org/wiki/faq/const-correctness).
 Python
 ------
 
-Code should be [pep8](https://www.Python.org/dev/peps/pep-0008/) compliant and
-pass [pyflakes](https://pypi.Python.org/pypi/pyflakes). (Eventually,
-pep8/pyflakes will be added to the CI, at which point code *must* be
-compliant.)
+Code must pass [flake8](https://flake8.pycqa.org/) with the
+[flake8-quotes](https://pypi.org/project/flake8-quotes/) plugin, using the
+settings in `.flake8`. The CI pipeline runs `flake8 calorine/ tests/ doc/`.
 
 Any functions/functionality *must* be properly documented. This includes
 [docstrings](https://en.wikipedia.org/wiki/Docstring) for functions, classes,

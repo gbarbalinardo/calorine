@@ -26,7 +26,6 @@ When using :program:`calorine` in your research, including packages that you bui
 To support the development of free-and-open-source-software, please make sure to give proper credit to these packages when citing :program:`calorine` as well.
 
 * `ase <https://docs.ase-lib.org/>`_
-* `Matplotlib <https://matplotlib.org/>`_
 * `NumPy <https://www.numpy.org/>`_
 * `pandas <https://pandas.pydata.org/>`_
 * `phonopy <https://phonopy.github.io/phonopy/>`_

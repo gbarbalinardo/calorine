@@ -21,11 +21,14 @@ def has_flag(compiler, flagname):
     Returns a boolean indicating whether a flag name is supported on
     the specified compiler.
     """
+    import os
     import tempfile
-    with tempfile.NamedTemporaryFile('w', suffix='.cpp') as f:
-        f.write('int main (int argc, char **argv) { return 0; }')
+    with tempfile.TemporaryDirectory() as directory:
+        source = os.path.join(directory, 'flag_check.cpp')
+        with open(source, 'w') as f:
+            f.write('int main (int argc, char **argv) { return 0; }')
         try:
-            compiler.compile([f.name], extra_postargs=[flagname])
+            compiler.compile([source], output_dir=directory, extra_postargs=[flagname])
         except CompileError:
             return False
     return True

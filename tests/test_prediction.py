@@ -1,5 +1,6 @@
 import os
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -74,7 +75,7 @@ def test_model_with_four_body_flag_1_matches_cpunep(
     """A model whose nep.txt writes the four-body term as 1 predicts through the NEP
     executable the energies that CPUNEP gives, passed as a model or as a file name."""
     filename = tmp_path / 'nep.txt'
-    text = open('tests/nep_models/nep4_PbTe.txt').read()
+    text = Path('tests/nep_models/nep4_PbTe.txt').read_text()
     filename.write_text(text.replace('l_max 4 2 0', 'l_max 4 1 0', 1))
     model = read_model(str(filename)) if pass_model_object else str(filename)
     results = batch_predict_properties(PbTe_structures, model)
@@ -290,7 +291,7 @@ def test_directory_argument_does_not_warn_for_unrelated_files(
 def test_model_file_in_the_run_directory_is_refused(tmp_path, PbTe_structures):
     """A model file that is the nep.txt of the run directory is refused and left as is."""
     filename = tmp_path / 'nep.txt'
-    filename.write_text(open('tests/nep_models/nep4_PbTe.txt').read())
+    filename.write_text(Path('tests/nep_models/nep4_PbTe.txt').read_text())
     original = filename.read_text()
     with pytest.raises(ValueError, match='run directory'):
         batch_predict_properties(PbTe_structures, str(filename), directory=str(tmp_path))

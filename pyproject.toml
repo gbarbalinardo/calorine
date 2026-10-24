@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-    "setuptools>=61.0",
+    "setuptools>=77.0",
     "pybind11>=2.10.0",
 ]
 build-backend = "setuptools.build_meta"
@@ -23,7 +23,8 @@ authors = [
 maintainers = [
   {name = "The calorine developers team"}
 ]
-license = { file = "LICENSE" }
+license = "MPL-2.0"
+license-files = ["LICENSE"]
 readme = "README.rst"
 keywords = ["chemistry", "physics", "scientific"]
 classifiers = [

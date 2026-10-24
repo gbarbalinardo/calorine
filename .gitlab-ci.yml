@@ -256,7 +256,7 @@ pypi:
     - echo "tag= $tag"
     - git checkout $tag
     # create source distribution and push to PyPI
-    - python3 setup.py sdist
+    - python3 -m build --sdist
     - ls -l dist/
     - twine check dist/*
     - twine upload dist/* -u __token__ -p "$PYPI_TOKEN"
