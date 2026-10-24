@@ -530,7 +530,7 @@ def test_write_reproduces_nep_txt(tmp_path, nep_file):
     written = tmp_path / 'nep.txt'
     read_model(nep_file).write(written)
 
-    original = [line.rstrip() for line in open(nep_file).read().splitlines()]
+    original = [line.rstrip() for line in Path(nep_file).read_text().splitlines()]
     new = [line.rstrip() for line in written.read_text().splitlines()]
     assert len(new) == len(original), (
         f'wrote {len(new)} lines, the original has {len(original)}'
@@ -4160,7 +4160,7 @@ def test_polarizability_restart_round_trip(tmp_path, filename):
     path = tmp_path / 'nep.restart'
     model.write_restart(str(path))
 
-    rows = [line for line in open(path) if line.strip()]
+    rows = [line for line in path.read_text().splitlines() if line.strip()]
     # n_ann_parameters counts a single network pass, and a polarizability model has two
     assert len(rows) == 2 * model.n_ann_parameters + model.n_descriptor_parameters
 

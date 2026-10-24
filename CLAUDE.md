@@ -136,8 +136,8 @@ Point `CALORINE_GPUMD_COMMAND` and `CALORINE_NEP_COMMAND` at a GPUMD build to ru
 Those tests need a GPU as well.
 `pytest -m 'not gpumd'` deselects them, which is what the python version matrix in
 `.gitlab-ci.yml` runs.
-With neither binary available the suite reports 60 failed and 1020 passed, while
-`pytest -m 'not gpumd'` deselects 61 and reports 1019 passed (3 October 2026).
+With neither binary available the suite reports 78 failed and 1505 passed, while
+`pytest -m 'not gpumd'` deselects 79 and reports 1504 passed (24 October 2026).
 A new test that drives either executable has to carry the marker, since nothing checks for a
 missing one.
 
@@ -289,7 +289,7 @@ ase, numpy, pandas, scikit-learn and scipy are required.
 The `additional_features` extra carries phonopy and spglib, used by the phonon and structure
 tools, and torch and tqdm, used by `calorine.tools.entropy`.
 `entropy.py` substitutes placeholder objects for a missing torch, so importing `calorine.tools`
-works without it and only the entropy call itself needs torch.
+works without it, and `get_entropy` then computes with NumPy on the CPU.
 
 ### Calculators
 

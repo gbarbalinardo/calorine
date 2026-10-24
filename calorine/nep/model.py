@@ -179,7 +179,7 @@ def _format_nepfile_value(value: Any) -> str:
 def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
     """Parses a ``nep.restart`` file, and returns an unformatted list of the
     mean and standard deviation for all model parameters.
-    Intended to be used by the py:meth:`~Model.read_restart` function.
+    Intended to be used by the :py:meth:`~Model.read_restart` function.
 
     Parameters
     ----------
@@ -1375,7 +1375,7 @@ class Model:
     restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
-        py:meth:`~Model.read_restart` method. Defaults to None.
+        :py:meth:`~Model.read_restart` method. Defaults to None.
         The state of the sigma values is summarized by the
         :attr:`~Model.n_frozen_parameters` and :attr:`~Model.n_unset_parameters`
         properties, and broken down per category by :attr:`~Model.parameter_counts`.
@@ -3025,9 +3025,9 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     Raises
     ------
     ValueError
-        If the file is malformed, if it holds a model with charges and two hidden layers, which
-        ``nep`` does not train, or if it holds a temperature model with two hidden layers, which
-        ``nep`` evaluates with one.
+        If the file is malformed, if it holds a model with charges or a van der Waals term and
+        two hidden layers, which ``nep`` does not train, or if it holds a temperature model with
+        two hidden layers, which ``nep`` evaluates with one.
     """
     data, parameters = _get_nep_contents(filename)
 

@@ -313,11 +313,13 @@ def test_get_dipole_gradient(nep4_dipole):
 
     assert gradient_forward_nep.shape == (N, 3, 3)
     assert gradient_central_nep.shape == (N, 3, 3)
+    # nep evaluates in single precision, and the finite difference divides its rounding error
+    # by the displacement. The deviation is at most 8e-3 for gradients of up to 2.2.
     assert np.allclose(
-        gradient_forward_nep, gradient_forward_python, atol=1e-1, rtol=1e-6
+        gradient_forward_nep, gradient_forward_python, atol=2e-2, rtol=1e-6
     )
     assert np.allclose(
-        gradient_central_nep, gradient_central_python, atol=1e-1, rtol=1e-6
+        gradient_central_nep, gradient_central_python, atol=2e-2, rtol=1e-6
     )
 
     # Test CPU implementation

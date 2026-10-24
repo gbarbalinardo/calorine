@@ -1507,10 +1507,9 @@ def test_get_dipole_gradient_defaults(DipoleCPUNEP, DipoleFile):
 
     DipoleCPUNEP.atoms = structure
     gradient_central = DipoleCPUNEP.get_dipole_gradient(
-        displacement=0.01, method='central difference'
+        displacement=0.01, method='central difference', charge=1.0
     )
 
-    assert np.allclose(gradient_default, gradient_central, atol=1e-12, rtol=1e-6)
     assert np.allclose(gradient_default, gradient_central, atol=1e-12, rtol=1e-6)
 
 
