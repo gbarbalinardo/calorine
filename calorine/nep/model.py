@@ -8,6 +8,7 @@ from typing import Any
 from warnings import warn
 
 import numpy as np
+from ase.data import chemical_symbols
 
 from calorine.nep.io import write_nepfile as _write_nepfile
 
@@ -176,10 +177,16 @@ def _format_nepfile_value(value: Any) -> str:
     return ' '.join(_nepfile_tokens(value))
 
 
-def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
+def _get_restart_contents(filename: str) -> tuple[list[float], list[float],
+                                                  list[float] | None]:
     """Parses a ``nep.restart`` file, and returns an unformatted list of the
-    mean and standard deviation for all model parameters.
+    mean and standard deviation for all model parameters, and the energy references.
     Intended to be used by the :py:meth:`~Model.read_restart` function.
+
+    A file in format 1 holds the tokens ``nep_restart``, ``energy_reference <count>
+    <values>``, ``parameters <count>`` and the pairs of mean and standard deviation, which are
+    read as tokens regardless of the lines, as ``read_nep_restart_file`` of GPUMD reads them.
+    The energy references are ``None`` for a legacy file, which has no header.
 
     Parameters
     ----------
@@ -189,16 +196,61 @@ def _get_restart_contents(filename: str) -> tuple[list[float], list[float]]:
     mu = []     # Mean
     sigma = []  # Standard deviation
     with open(filename) as f:
-        for k, line in enumerate(f.readlines()):
-            flds = line.split()
-            if len(flds) == 0:
-                raise IOError(f'Empty line number {k}')
-            if len(flds) == 2:
-                mu.append(float(flds[0]))
-                sigma.append(float(flds[1]))
-            else:
-                raise IOError(f'Failed to parse line {k} from {filename}')
-    return mu, sigma
+        text = f.read()
+    if text.split(maxsplit=1)[:1] == ['nep_restart']:
+        return _get_format_1_restart_contents(filename, text.split())
+    lines = text.splitlines()
+    energy_reference = None
+    for k, line in enumerate(lines):
+        flds = line.split()
+        if len(flds) == 0:
+            raise IOError(f'Empty line number {k}')
+        if len(flds) == 2:
+            mu.append(float(flds[0]))
+            sigma.append(float(flds[1]))
+        else:
+            raise IOError(f'Failed to parse line {k} from {filename}')
+    return mu, sigma, energy_reference
+
+
+def _get_format_1_restart_contents(filename: str, tokens: list[str]
+                                   ) -> tuple[list[float], list[float], list[float]]:
+    """Returns the mean and standard deviation of the parameters and the energy references
+    from the tokens of a ``nep.restart`` file in format 1, see :func:`_get_restart_contents`.
+    """
+    def fail(problem):
+        raise IOError(f'Failed to parse {filename}; {problem}')
+
+    def get_count(index, name):
+        if len(tokens) < index + 2 or tokens[index] != name or not tokens[index + 1].isdigit():
+            fail(f'expected "{name} <count>"')
+        return int(tokens[index + 1])
+
+    n_references = get_count(1, 'energy_reference')
+    references = tokens[3:3 + n_references]
+    if len(references) != n_references or not all(
+            _DECIMAL_NUMBER.fullmatch(value) and np.isfinite(float(value))
+            for value in references):
+        fail(f'expected {n_references} finite energy references')
+    energy_reference = [float(value) for value in references]
+    start = 3 + n_references
+    n_parameters = get_count(start, 'parameters')
+    values = tokens[start + 2:]
+    if len(values) != 2 * n_parameters:
+        fail(f'expected {n_parameters} pairs of mean and standard deviation, found '
+             f'{len(values)} values')
+    if not all(_is_block_value(value) for value in values):
+        fail('expected finite decimal values of the mean and standard deviation')
+    mu, sigma = [float(value) for value in values[::2]], [float(value) for value in values[1::2]]
+    if min(sigma, default=0) < 0:
+        fail('the standard deviation must be non-negative')
+    return mu, sigma, energy_reference
+
+
+def _write_lines(filename: str, lines: list[str]) -> None:
+    """Writes `lines` to `filename`, each followed by a line break."""
+    with open(filename, 'w') as f:
+        f.write(''.join(f'{line}\n' for line in lines))
 
 
 def _get_model_type(first_row: list[str]) -> str:
@@ -281,6 +333,9 @@ def _get_network_architecture(filename: str) -> tuple[str, int]:
     filename
         Name of a file in ``nep.txt`` format.
     """
+    if _is_format_1(filename):
+        header = _get_nep_header(filename)
+        return header['model_type'], header['ANN'][1]
     with open(filename) as f:
         model_type = _get_model_type(f.readline().split() or [''])
         for line in f:
@@ -318,17 +373,414 @@ def _get_nep_header(filename: str) -> dict:
     dict that it determines.
     Cheaper than :func:`_get_nep_contents`, which parses every parameter.
 
+    A file in format 1 identifies the model by its ``model`` field, which
+    :func:`_get_format_1_header` reads.
+
     Parameters
     ----------
     filename
         input file name
     """
+    if _is_format_1(filename):
+        return _get_format_1_header(filename)
     with open(filename) as f:
         first_line = f.readline()
     flds = first_line.split()
     if not flds or not flds[0].startswith('nep'):
         raise ValueError(f'Invalid model file: {filename}')
     return _parse_first_line(flds)
+
+
+# the model types of the `model` field of format 1, with the model type, the charge mode and
+# the van der Waals flag of `Model`
+_FORMAT_1_MODELS = {
+    'nep': ('potential', 0, False),
+    'nep_temperature': ('temperature', 0, False),
+    'qnep1': ('potential_with_charges', 1, False),
+    'qnep2': ('potential_with_charges', 2, False),
+    'nep_dipole': ('dipole', 0, False),
+    'nep_polarizability': ('polarizability', 0, False),
+    'nep_vdw': ('potential', 0, True),
+    'qnep2_vdw': ('potential_with_charges', 2, True),
+}
+
+# the fields and blocks of format 1, which `nep_model_format.md` in `potentials/nep/` of GPUMD
+# describes
+_FORMAT_1_FIELDS = ('format_version', 'model', 'cutoff', 'n_max', 'basis_size', 'l_max', 'ann',
+                    'energy_reference', 'zbl')
+_FORMAT_1_BLOCKS = ('parameters', 'q_scaler', 'zbl_parameters')
+
+
+# the elements of format 1, which GPUMD takes from H to Pu
+_N_FORMAT_1_ELEMENTS = 94
+
+# a decimal number as GPUMD reads the numbers of format 1
+_DECIMAL_NUMBER = re.compile(r'[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?')
+
+# the largest value in single precision, compared in double precision as GPUMD compares it
+_FLOAT32_MAX = float(np.finfo(np.float32).max)
+
+
+def _parse_double(token: str) -> float | None:
+    """Returns the value of `token` as ``NEP_File::parse_double`` of GPUMD reads it, a finite
+    decimal number that does not round to zero unless it is zero, or ``None``."""
+    if not _DECIMAL_NUMBER.fullmatch(token):
+        return None
+    value = float(token)
+    is_nonzero = any(digit in '123456789' for digit in re.split('[eE]', token)[0])
+    if not np.isfinite(value) or (value == 0 and is_nonzero):
+        return None
+    return value
+
+
+def _is_float_value(value: float) -> bool:
+    """Returns whether `value` converts to single precision as ``to_float`` of GPUMD requires,
+    in range and not rounding to zero unless it is zero."""
+    return abs(value) <= _FLOAT32_MAX and (value == 0 or np.float32(value) != 0)
+
+
+def _is_block_value(token: str) -> bool:
+    """Returns whether `token` is a value of a block of format 1, a decimal number that GPUMD
+    reads in single precision."""
+    value = _parse_double(token)
+    return value is not None and _is_float_value(value)
+
+
+def _is_format_1(filename: str) -> bool:
+    """Returns whether ``filename`` holds a ``nep.txt`` file in format 1, whose first token is
+    ``nep`` instead of a legacy token such as ``nep4_zbl``.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    """
+    with open(filename) as f:
+        flds = f.readline().split()
+    return bool(flds) and flds[0].lower() == 'nep'
+
+
+def _read_format_1_types(filename: str, first_line: str) -> tuple[str, ...]:
+    """Returns the species of the first line of a file in format 1,
+    ``nep <number of species> <species>``, with the symbols of the elements.
+
+    Parameters
+    ----------
+    filename
+        input file name, for the messages
+    first_line
+        first line of the file
+    """
+    flds = first_line.split('#')[0].split()
+    if len(flds) < 3 or flds[0].lower() != 'nep':
+        raise ValueError(f'Invalid model file {filename}; the first line must be '
+                         '"nep <number of species> <species>"')
+    elements = {symbol.lower(): symbol for symbol in chemical_symbols[1:_N_FORMAT_1_ELEMENTS + 1]}
+    types = tuple(elements.get(token.lower(), token) for token in flds[2:])
+    unknown = [symbol for symbol in types if symbol not in elements.values()]
+    if unknown:
+        raise ValueError(f'Invalid model file {filename}; unknown elements {unknown}')
+    if (not flds[1].isdigit() or int(flds[1]) != len(types)
+            or len(set(types)) != len(types)):
+        raise ValueError(f'Invalid model file {filename}; the first line must list '
+                         f'{flds[1]} distinct species, got {" ".join(types)}')
+    return types
+
+
+def _get_format_1_header(filename: str) -> dict:
+    """Returns the entries of the header dict that the first line and the fields ``model`` and
+    ``ann`` of a file in format 1 determine, as :func:`_get_nep_header` does.
+
+    The fields are read up to the first block.
+    A file without both fields there is read in full, which finds a field that follows the
+    blocks and reports a malformed one.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    """
+    fields = {}
+    with open(filename) as f:
+        types = _read_format_1_types(filename, f.readline())
+        for line in f:
+            flds = line.split('#')[0].split()
+            if not flds:
+                continue
+            if flds[0] == '@':
+                break
+            fields.setdefault(flds[0].lower(), flds[1:])
+            if 'model' in fields and 'ann' in fields:
+                break
+    model = ' '.join(fields.get('model', [])).lower()
+    ann = fields.get('ann', [])
+    if (model not in _FORMAT_1_MODELS or len(ann) != 2
+            or not all(re.fullmatch('[0-9]+', value) for value in ann)):
+        return _get_format_1_contents(filename)[0]
+    model_type, charge_mode, vdw = _FORMAT_1_MODELS[model]
+    return dict(version=4, types=types, model_type=model_type, charge_mode=charge_mode,
+                vdw=vdw, model_token=model, ANN=tuple(map(int, ann)))
+
+
+def _get_block_values(filename: str, block: str, count: int, tokens: list[str],
+                      line_numbers: list[int]) -> list[float]:
+    """Returns the values of a block of format 1, which must satisfy :func:`_is_block_value`.
+
+    The values are checked together, and one by one only to report the first value that fails.
+
+    Parameters
+    ----------
+    filename
+        input file name, for the messages
+    block
+        name of the block
+    count
+        number of values of the block
+    tokens
+        values of the block as read from the file
+    line_numbers
+        line number of each token
+    """
+    if all(map(_DECIMAL_NUMBER.fullmatch, tokens)):
+        values = np.array(tokens, dtype=float)
+        is_in_range = np.abs(values) <= _FLOAT32_MAX
+        rounds_to_zero = np.where(is_in_range, values, 1).astype(np.float32) == 0
+        if is_in_range.all() and all(
+                _is_block_value(tokens[index]) for index in np.flatnonzero(rounds_to_zero)):
+            return values.tolist()
+    index = next(index for index, token in enumerate(tokens) if not _is_block_value(token))
+    raise ValueError(f'Invalid model file {filename}; block {block} holds {index} instead of '
+                     f'{count} values, followed by "{tokens[index]}" (line '
+                     f'{line_numbers[index]})')
+
+
+def _read_format_1_records(filename: str, lines: list[str] | None = None
+                           ) -> tuple[tuple[str, ...], dict[str, list[str]],
+                                      dict[str, list[float]]]:
+    """Reads a ``nep.txt`` file in format 1 and returns the species, the fields and the blocks.
+
+    The first line is ``nep <number of species> <species>``.
+    Every other line holds a field, ``<name> <values>``, a block marker, ``@ <name> <count>``,
+    or values of the block that precedes it.
+    Names and species are case-insensitive, and ``#`` starts a comment.
+    The species are returned with the symbols of the elements, which GPUMD takes from H to Pu,
+    and the values of the blocks must be finite decimal numbers in the range of single
+    precision, as GPUMD reads them.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    lines
+        lines of the file, which are read from ``filename`` if not given
+    """
+    if lines is None:
+        with open(filename) as f:
+            lines = f.read().splitlines()
+    types = _read_format_1_types(filename, lines[0] if lines else '')
+    fields, blocks = {}, {}
+    block, count, tokens, line_numbers = None, 0, [], []
+    for k, line in enumerate(lines[1:], start=2):
+        flds = line.split('#')[0].split()
+        if not flds:
+            continue
+        if block is not None and len(tokens) < count:
+            tokens.extend(flds)
+            line_numbers.extend([k] * len(flds))
+            if len(tokens) >= count:
+                blocks[block] = _get_block_values(filename, block, count, tokens, line_numbers)
+                if len(tokens) > count:
+                    raise ValueError(f'Invalid model file {filename}; block {block} holds more '
+                                     f'than {count} values (line {k})')
+            continue
+        name = (flds[1] if flds[0] == '@' and len(flds) > 1 else flds[0]).lower()
+        if name in fields or name in blocks:
+            raise ValueError(f'Invalid model file {filename}; {name} appears twice (line {k})')
+        if flds[0] == '@':
+            if len(flds) != 3 or name not in _FORMAT_1_BLOCKS or not flds[2].isdigit():
+                raise ValueError(f'Invalid model file {filename}; malformed block marker '
+                                 f'"{line.strip()}" (line {k})')
+            block, count, tokens, line_numbers = name, int(flds[2]), [], []
+            blocks[block] = []
+        elif name in _FORMAT_1_FIELDS:
+            fields[name] = flds[1:]
+        else:
+            raise ValueError(f'Invalid model file {filename}; unknown field {flds[0]} '
+                             f'(line {k})')
+    if block is not None and len(tokens) < count:
+        _get_block_values(filename, block, count, tokens, line_numbers)
+        raise ValueError(f'Invalid model file {filename}; block {block} holds '
+                         f'{len(tokens)} instead of {count} values')
+    return types, fields, blocks
+
+
+def _check_format_1_zbl(filename: str, zbl: tuple[float, ...], table: list[float]) -> None:
+    """Raises a ValueError for ZBL cutoffs that format 1 does not allow.
+
+    Each pair requires ``0 <= inner < outer``, the cutoffs ``0 0`` of a flexible ZBL potential
+    take no factor, and a typewise factor is at least 0.5, as ``NEP_Model_File::read_zbl`` of
+    GPUMD checks after the conversion to single precision.
+    """
+    zbl = np.float32(zbl)
+    if _is_flexible_zbl(zbl):
+        if len(zbl) == 3:
+            raise ValueError(f'Invalid model file {filename}; flexible ZBL takes no cutoff '
+                             'factor')
+        # read_model reports a table of another size
+        rows = np.reshape(table[:len(table) - len(table) % _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR],
+                          (-1, _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR)).astype(np.float32)
+        if np.any((rows[:, 0] < 0) | (rows[:, 1] <= rows[:, 0])):
+            raise ValueError(f'Invalid model file {filename}; each row of zbl_parameters '
+                             'requires 0 <= inner < outer')
+    elif not 0 <= zbl[0] < zbl[1]:
+        raise ValueError(f'Invalid model file {filename}; zbl requires 0 <= inner < outer')
+    elif len(zbl) == 3 and zbl[2] < 0.5:
+        raise ValueError(f'Invalid model file {filename}; the zbl cutoff factor must be at '
+                         'least 0.5')
+
+
+# the largest neighbor count that GPUMD reads
+_INT_MAX = 2**31 - 1
+
+
+def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: int) -> dict:
+    """Returns the cutoffs, the descriptor and network sizes, the energy references and the ZBL
+    cutoffs of a file in format 1, which ``NEP_Model_File`` of GPUMD reads with the ranges and
+    the precision checked here.
+
+    Parameters
+    ----------
+    filename
+        input file name, for the messages
+    fields
+        fields of the file as returned by :func:`_read_format_1_records`
+    n_types
+        number of species
+    """
+    def fail(problem):
+        raise ValueError(f'Invalid model file {filename}; {problem}')
+
+    def get_values(name, minimum, maximum):
+        values = fields[name]
+        if not minimum <= len(values) <= maximum:
+            expected = (str(minimum) if minimum == maximum
+                        else f'{minimum} or {maximum}' if maximum == minimum + 1
+                        else f'{minimum} to {maximum}')
+            fail(f'{name} line must have {expected} entries, got {len(values)}')
+        return values
+
+    def read_integer(name, index, minimum, maximum):
+        token = fields[name][index]
+        if not re.fullmatch('[0-9]+', token) or not minimum <= int(token) <= maximum:
+            fail(f'{name} requires an integer in [{minimum}, {maximum}], got {token}')
+        return int(token)
+
+    def read_float(name, index):
+        value = _parse_double(fields[name][index])
+        if value is None or not _is_float_value(value):
+            fail(f'invalid float value in {name}, got {fields[name][index]}')
+        return value
+
+    cutoff = get_values('cutoff', 4, 2 * n_types + 2)
+    n_cutoffs = 1 if len(cutoff) == 4 else n_types
+    if len(cutoff) != 2 * n_cutoffs + 2:
+        fail('cutoff requires two radii or one pair per species, followed by two neighbor '
+             'counts')
+    radii = [read_float('cutoff', index) for index in range(2 * n_cutoffs)]
+    for radial, angular in np.float32(radii).reshape(-1, 2):
+        if not 3 <= angular <= radial <= 100:
+            fail('cutoff requires 3 <= angular <= radial <= 100 Å')
+    counts = [read_integer('cutoff', index, 0, _INT_MAX)
+              for index in range(2 * n_cutoffs, 2 * n_cutoffs + 2)]
+    get_values('n_max', 2, 2)
+    get_values('basis_size', 2, 2)
+    l_max = get_values('l_max', 3, 7)
+    get_values('ann', 2, 2)
+    values = dict(
+        cutoff=tuple(radii) + tuple(map(float, counts)),
+        n_max=(read_integer('n_max', 0, 0, 15), read_integer('n_max', 1, 0, 12)),
+        basis_size=(read_integer('basis_size', 0, 0, 16), read_integer('basis_size', 1, 0, 12)),
+        l_max=(read_integer('l_max', 0, 2, 8),) + tuple(
+            read_integer('l_max', index, 0, 2 if index == 1 else 1)
+            for index in range(1, len(l_max))),
+        ANN=(read_integer('ann', 0, 1, 120), read_integer('ann', 1, 0, 120)),
+    )
+    if values['l_max'][1] == 1:
+        fail('the q_222 value in l_max must be 0 or 2')
+    if 'energy_reference' in fields:
+        energy_reference = get_values('energy_reference', n_types, n_types)
+        values['energy_reference'] = [_parse_double(token) for token in energy_reference]
+        if None in values['energy_reference']:
+            fail(f'invalid double value in energy_reference, got {" ".join(energy_reference)}')
+    if 'zbl' in fields:
+        get_values('zbl', 2, 3)
+        values['zbl'] = tuple(read_float('zbl', index) for index in range(len(fields['zbl'])))
+    return values
+
+
+def _get_format_1_contents(filename: str, lines: list[str] | None = None
+                           ) -> tuple[dict, list[float]]:
+    """Parses a ``nep.txt`` file in format 1 and returns the header dict and the parameters,
+    as :func:`_get_nep_contents` does.
+
+    The parameters are the values of the blocks ``parameters``, ``q_scaler`` and
+    ``zbl_parameters`` in this order, whose numbers of values the entry ``block_sizes`` of the
+    header holds.
+
+    Parameters
+    ----------
+    filename
+        input file name
+    lines
+        lines of the file, which are read from ``filename`` if not given
+    """
+    types, fields, blocks = _read_format_1_records(filename, lines)
+    for name in ('format_version', 'model', 'cutoff', 'n_max', 'basis_size', 'l_max', 'ann'):
+        if name not in fields:
+            raise ValueError(f'Invalid model file {filename}; {name} line is missing')
+    if fields['format_version'] != ['1']:
+        raise ValueError(f'Invalid model file {filename}; unsupported format_version '
+                         f'{" ".join(fields["format_version"])}')
+    model = ' '.join(fields['model']).lower()
+    if len(fields['model']) != 1 or model not in _FORMAT_1_MODELS:
+        raise ValueError(f'Invalid model file {filename}; unsupported model {model}')
+    model_type, charge_mode, vdw = _FORMAT_1_MODELS[model]
+    values = _read_format_1_fields(filename, fields, len(types))
+    data = dict(
+        version=4,
+        types=types,
+        model_type=model_type,
+        charge_mode=charge_mode,
+        vdw=vdw,
+        model_token=model,
+        **{name: values[name] for name in ('cutoff', 'n_max', 'basis_size', 'l_max', 'ANN')},
+    )
+    is_tensor_model = model_type in ('dipole', 'polarizability')
+    if model in ('qnep1', 'qnep2') and len(data['cutoff']) != 4:
+        raise ValueError(f'Invalid model file {filename}; a {model} model requires uniform '
+                         'cutoffs')
+    if 'zbl' in fields:
+        if is_tensor_model:
+            raise ValueError(f'Invalid model file {filename}; a {model_type} model has no zbl')
+        data['zbl'] = values['zbl']
+        _check_format_1_zbl(filename, data['zbl'], blocks.get('zbl_parameters', []))
+    if 'zbl_parameters' in blocks and not _is_flexible_zbl(data.get('zbl')):
+        raise ValueError(f'Invalid model file {filename}; block zbl_parameters requires flexible '
+                         'ZBL')
+    if is_tensor_model:
+        if 'energy_reference' in fields:
+            raise ValueError(f'Invalid model file {filename}; a {model_type} model has no '
+                             'energy_reference')
+    else:
+        if 'energy_reference' not in fields:
+            raise ValueError(f'Invalid model file {filename}; energy_reference line is missing')
+        data['energy_reference'] = dict(zip(types, values['energy_reference']))
+    for name in ('parameters', 'q_scaler'):
+        if name not in blocks:
+            raise ValueError(f'Invalid model file {filename}; block {name} is missing')
+    data['block_sizes'] = {name: len(blocks.get(name, [])) for name in _FORMAT_1_BLOCKS}
+    parameters = [value for name in _FORMAT_1_BLOCKS for value in blocks.get(name, [])]
+    return data, parameters
 
 
 def _parse_first_line(flds: list[str]) -> dict:
@@ -363,8 +815,9 @@ def _check_model_is_supported(header: dict) -> None:
     """
     if header['vdw'] and header['charge_mode'] != 0:
         raise ValueError(
-            'Combined charge and van der Waals NEP models (``nep4_charge_vdw``, '
-            '``nep4_zbl_charge_vdw``) are not supported.'
+            'Combined charge and van der Waals NEP models (``model qnep2_vdw`` in format 1, '
+            '``nep4_charge_vdw`` and ``nep4_zbl_charge_vdw`` in the legacy format) are not '
+            'supported.'
         )
 
 
@@ -390,6 +843,8 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
     filename
         input file name
     """
+    if _is_format_1(filename):
+        return _get_format_1_contents(filename)
     # parse file and split header and parameters
     header = []
     parameters = []
@@ -426,14 +881,28 @@ def _sort_descriptor_parameters(parameters: list[float],
                                 n_max_radial: int,
                                 n_basis_radial: int,
                                 n_max_angular: int,
-                                n_basis_angular: int) -> tuple[DescriptorWeights,
-                                                               DescriptorWeights]:
+                                n_basis_angular: int,
+                                pair_major: bool = False) -> tuple[DescriptorWeights,
+                                                                   DescriptorWeights]:
     """Reads a list of descriptors parameters and sorts them into two
     appropriately structured `dicts`, one for radial and one for angular descriptor weights.
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function.
+
+    Format 1 stores the radial and then the angular parameters with the pair of species first
+    (`pair_major`), as arrays of shape ``(n_types, n_types, n_max + 1, n_basis + 1)``.
+    The legacy format stores them with the pair of species last.
     """
-    # split up descriptor by chemical species and radial/angular
     n_types = len(types)
+    if pair_major:
+        n_radial = n_types**2 * (n_max_radial + 1) * (n_basis_radial + 1)
+        radial = np.reshape(parameters[:n_radial],
+                            (n_types, n_types, n_max_radial + 1, n_basis_radial + 1))
+        angular = np.reshape(parameters[n_radial:],
+                             (n_types, n_types, n_max_angular + 1, n_basis_angular + 1))
+        pairs = list(product(range(n_types), repeat=2))
+        return ({(types[i], types[j]): radial[i, j] for i, j in pairs},
+                {(types[i], types[j]): angular[i, j] for i, j in pairs})
+    # split up descriptor by chemical species and radial/angular
     n = len(parameters) // (n_types * n_types)
 
     m = (n_max_radial + 1) * (n_basis_radial + 1)
@@ -814,16 +1283,29 @@ def _adaptive_sigma(mu_arr, sigma_factor: float, sigma_floor: float) -> np.ndarr
 
 
 def _format_header_float(value: float) -> str:
-    """Format *value* the way GPUMD writes the float-valued header fields of ``nep.txt``, which
-    it does with ``%g`` (see ``write_nep_txt`` in ``src/main_nep/fitness.cu``). A cutoff of 6 is
-    therefore written as ``6`` rather than ``6.0``.
+    """Format *value* the way GPUMD writes the float-valued fields and the values of the blocks
+    of ``nep.txt`` and ``nep.restart``, which it does with ``%.9g`` (see ``write_nep_header`` and
+    ``write_nep_block`` in ``src/main_nep/common/nep_io.cu``). A cutoff of 6 is therefore written
+    as ``6`` rather than ``6.0``.
 
-    ``%g`` keeps six significant digits, so it is used only where it reproduces the value exactly.
-    Anything carrying more digits than GPUMD would have written is emitted in full rather than
-    truncated, which matters for a file that came from somewhere else.
+    ``%.9g`` is used only where it reproduces the value exactly.
+    A value with more digits is written in full, which matters for a file that came from
+    somewhere else.
     """
-    text = f'{float(value):g}'
+    text = f'{float(value):.9g}'
     return text if float(text) == float(value) else repr(float(value))
+
+
+def _descriptor_parameter_values(radial_descriptor_weights: DescriptorWeights,
+                                 angular_descriptor_weights: DescriptorWeights,
+                                 types: Sequence[str]) -> list[float]:
+    """Returns the descriptor parameters in the order of format 1 of ``nep.txt`` and
+    ``nep.restart``, the radial and then the angular parameters, each with the pair of species
+    first."""
+    return [value
+            for weights in (radial_descriptor_weights, angular_descriptor_weights)
+            for s1, s2 in product(types, repeat=2)
+            for value in np.ravel(weights[(s1, s2)])]
 
 
 _RESTART_COMPONENTS = ('network_weights', 'descriptor', 'charge_head')
@@ -1372,6 +1854,11 @@ class Model:
         as ``ann_parameters[symbol]['w1_vdw']``.
         A ``potential`` model with this term corresponds to ``vdw 1`` in ``nep.in``, and a
         ``potential_with_charges`` model with it to ``charge_vdw 1``.
+    energy_reference : dict[str, float] | None
+        Reference energy of each species in eV, which is added to the energy of each atom of
+        the species.
+        ``None`` for a dipole or polarizability model, and the same as zero for every species
+        for a model with an energy.
     restart_parameters :  dict[str, dict[str, dict[str, np.ndarray]]]
         NEP restart parameters. A nested dictionary that contains the mean (mu) and standard
         deviation (sigma) for the ANN and descriptor parameters. Is set using the
@@ -1414,6 +1901,7 @@ class Model:
     charge_mode: int = 0
     vdw: bool = False
     n_neuron_second_layer: int = 0
+    energy_reference: dict[str, float] = None
     restart_parameters: RestartParameters = None
 
     zbl: tuple[float, float] = None
@@ -1759,6 +2247,26 @@ class Model:
                 counts[component] = component_counts
         return counts
 
+    def _energy_reference_values(self) -> list[float]:
+        """Returns the energy references in the order of :attr:`types`, as the files hold them,
+        zero for every species if :attr:`energy_reference` is ``None``, and an empty list for a
+        dipole or polarizability model.
+
+        Raises
+        ------
+        ValueError
+            If :attr:`energy_reference` does not hold exactly the species of the model.
+        """
+        if self.model_type in ('dipole', 'polarizability'):
+            return []
+        if self.energy_reference is None:
+            return [0.0] * len(self.types)
+        if set(self.energy_reference) != set(self.types):
+            raise ValueError(f'energy_reference holds the species '
+                             f'{sorted(self.energy_reference)}, and the model has the species '
+                             f'{list(self.types)}')
+        return [float(self.energy_reference[symbol]) for symbol in self.types]
+
     def _restart_availability(self) -> str:
         """Return the one-line summary of the restart-parameter state used by
         :meth:`__str__` and :meth:`_repr_html_`."""
@@ -1834,6 +2342,10 @@ class Model:
             new.zbl_parameters = {
                 key: value for key, value in new.zbl_parameters.items()
                 if key[0] in types_to_keep and key[1] in types_to_keep
+            }
+        if new.energy_reference is not None:
+            new.energy_reference = {
+                key: value for key, value in new.energy_reference.items() if key in types_to_keep
             }
 
         # Prune typewise cutoff lists so remaining species map to correct cutoffs
@@ -1966,7 +2478,10 @@ class Model:
         (``w1_charge``) are kept at ``mu = 0`` to preserve stability, also
         matching GPUMD. The C6 head (``w1_vdw``) of a van der Waals model is drawn
         like the energy weights, and kept at ``mu = 0`` in a model that also has charges,
-        as GPUMD initializes the two. Existing parameters (``mu`` and ``sigma``) are left
+        as GPUMD initializes the two. The energy reference of a new species is zero.
+        ``nep`` keeps the energy references of a restart fixed in continued training, so set
+        :attr:`energy_reference` of a new species before :meth:`write_restart`.
+        Existing parameters (``mu`` and ``sigma``) are left
         untouched. Call :meth:`initialize_parameters` to draw the new values from
         a different distribution instead, or to give ``w1_charge`` a non-zero start.
 
@@ -2086,6 +2601,8 @@ class Model:
 
         # Step 3: Update types and typewise cutoffs
         new.types = tuple(all_types_after)
+        if new.energy_reference is not None:
+            new.energy_reference.update({s_new: 0.0 for s_new in species})
         if uses_typewise:
             new.radial_cutoff = list(self.radial_cutoff) + rc_list
             new.angular_cutoff = list(self.angular_cutoff) + ac_list
@@ -2097,6 +2614,8 @@ class Model:
 
     def write(self, filename: str, restart_file: str = None) -> None:
         """Write NEP model to file in `nep.txt` format.
+
+        The file is in format 1 of GPUMD, as ``nep`` writes it.
 
         Parameters
         ----------
@@ -2110,85 +2629,76 @@ class Model:
         ------
         ValueError
             If the network weights or ``q_scaler`` do not match the architecture that
-            :attr:`model_type`, :attr:`n_neuron` and :attr:`n_neuron_second_layer` describe.
+            :attr:`model_type`, :attr:`n_neuron` and :attr:`n_neuron_second_layer` describe,
+            if a model with charges has typewise cutoffs, which format 1 does not allow, or if
+            the file would hold a value that GPUMD does not read, such as a parameter outside
+            the range of single precision.
+            Neither file is written then.
+            The restart is refused for the reasons given in :meth:`write_restart`.
         """
         _require_nep4(self.version)
         _check_network_architecture(self, self.ann_parameters)
+        model_name = self._format_1_model_name()
+        has_typewise_cutoffs = np.ndim(self.radial_cutoff) > 0
+        if model_name in ('qnep1', 'qnep2') and has_typewise_cutoffs:
+            raise ValueError(f'A {model_name} model cannot have typewise cutoffs.')
         zbl_rows = []
         if _is_flexible_zbl(self.zbl):
             zbl_rows = _flexible_zbl_rows(self.types, self.zbl_parameters)
-        with open(filename, 'w') as f:
-            # header
-            version_name = f'nep{self.version}'
-            if self.zbl is not None:
-                version_name += '_zbl'
-            if self.model_type == 'potential_with_charges':
-                version_name += '_charge_vdw' if self.vdw else f'_charge{self.charge_mode}'
-            elif self.model_type != 'potential':
-                version_name += f'_{self.model_type}'
-            elif self.vdw:
-                version_name += '_vdw'
-            f.write(f'{version_name} {len(self.types)} {" ".join(self.types)}\n')
-            if self.zbl is not None:
-                zbl_tokens = list(self.zbl)
-                if self.zbl_typewise_cutoff_factor is not None:
-                    zbl_tokens.append(self.zbl_typewise_cutoff_factor)
-                f.write(f'zbl {" ".join(map(_format_header_float, zbl_tokens))}\n')
-            f.write('cutoff')
-            if isinstance(self.radial_cutoff, float) and isinstance(self.angular_cutoff, float):
-                f.write(f' {_format_header_float(self.radial_cutoff)}'
-                        f' {_format_header_float(self.angular_cutoff)}')
-            else:
-                # Typewise cutoffs: one set of cutoffs per type
-                for i in range(len(self.types)):
-                    f.write(f' {_format_header_float(self.radial_cutoff[i])}'
-                            f' {_format_header_float(self.angular_cutoff[i])}')
-            f.write(f' {self.max_neighbors_radial} {self.max_neighbors_angular}')
-            f.write('\n')
-            f.write(f'n_max {self.n_max_radial} {self.n_max_angular}\n')
-            f.write(f'basis_size {self.n_basis_radial} {self.n_basis_angular}\n')
-            l_max_line = f'l_max {self.l_max_3b} {self.l_max_4b} {self.l_max_5b}'
-            if self.has_q_112 or self.has_q_123 or self.has_q_233 or self.has_q_134:
-                l_max_line += f' {self.has_q_112}'
-            if self.has_q_123 or self.has_q_233 or self.has_q_134:
-                l_max_line += f' {self.has_q_123}'
-            if self.has_q_233 or self.has_q_134:
-                l_max_line += f' {self.has_q_233}'
-            if self.has_q_134:
-                l_max_line += f' {self.has_q_134}'
-            f.write(l_max_line + '\n')
-            f.write(f'ANN {self.n_neuron} {self.n_neuron_second_layer}\n')
+        cutoffs = (zip(self.radial_cutoff, self.angular_cutoff) if has_typewise_cutoffs
+                   else [(self.radial_cutoff, self.angular_cutoff)])
+        l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b, self.has_q_112, self.has_q_123,
+                 self.has_q_233, self.has_q_134]
+        # the fields in the order of write_nep_header in src/main_nep/common/nep_io.cu of GPUMD
+        header = [
+            f'nep {len(self.types)} {" ".join(self.types)}',
+            'format_version 1',
+            f'model {model_name}',
+            ' '.join(['cutoff'] + [_format_header_float(rc) for pair in cutoffs for rc in pair]
+                     + [str(self.max_neighbors_radial), str(self.max_neighbors_angular)]),
+            f'n_max {self.n_max_radial} {self.n_max_angular}',
+            f'basis_size {self.n_basis_radial} {self.n_basis_angular}',
+            ' '.join(['l_max'] + [str(value) for value in l_max]),
+            f'ann {self.n_neuron} {self.n_neuron_second_layer}',
+        ]
+        if self.model_type not in ('dipole', 'polarizability'):
+            header.append(' '.join(['energy_reference']
+                                   + [f'{v:.17g}' for v in self._energy_reference_values()]))
+        if self.zbl is not None:
+            zbl_tokens = list(self.zbl)
+            if self.zbl_typewise_cutoff_factor is not None:
+                zbl_tokens.append(self.zbl_typewise_cutoff_factor)
+            header.append(f'zbl {" ".join(map(_format_header_float, zbl_tokens))}')
+        parameters = _network_parameter_values(
+            self.ann_parameters, self.types, self.model_type, self.n_neuron_second_layer,
+            self.sqrt_epsilon_infinity)
+        parameters += _descriptor_parameter_values(
+            self.radial_descriptor_weights, self.angular_descriptor_weights, self.types)
+        blocks = [('parameters', parameters), ('q_scaler', self.q_scaler)]
+        if zbl_rows:
+            blocks.append(('zbl_parameters', np.concatenate(zbl_rows)))
+        lines = header
+        for name, values in blocks:
+            lines.append(f'@ {name} {len(values)}')
+            lines.extend(_format_header_float(v) for v in values)
+        try:
+            _get_format_1_contents(filename, lines)
+        except ValueError as error:
+            raise ValueError(f'{filename} is not written, since it could not be read back: '
+                             f'{error}') from error
+        restart_lines = None if restart_file is None else self._restart_lines(restart_file)
 
-            # neural network weights
-            for v in _network_parameter_values(self.ann_parameters, self.types, self.model_type,
-                                               self.n_neuron_second_layer,
-                                               self.sqrt_epsilon_infinity):
-                f.write(f'{v:15.7e}\n')
+        _write_lines(filename, lines)
+        if restart_lines is not None:
+            _write_lines(restart_file, restart_lines)
 
-            # descriptor weights
-            mat = np.concatenate([
-                weights[(s1, s2)].flatten()
-                for s1 in self.types
-                for s2 in self.types
-                for weights in (self.radial_descriptor_weights,
-                                self.angular_descriptor_weights)
-            ])
-            n_types = len(self.types)
-            n = int(len(mat) / (n_types * n_types))
-            mat = mat.reshape((n_types * n_types, n)).T
-            for v in mat.flatten():
-                f.write(f'{v:15.7e}\n')
-
-            # scaler
-            for v in self.q_scaler:
-                f.write(f'{v:15.7e}\n')
-
-            for row in zbl_rows:
-                for v in row:
-                    f.write(f'{v:15.7e}\n')
-
-        if restart_file is not None:
-            self.write_restart(restart_file)
+    def _format_1_model_name(self) -> str:
+        """Returns the value of the field ``model`` of format 1 for this model."""
+        if self.model_type == 'potential_with_charges':
+            return 'qnep2_vdw' if self.vdw else f'qnep{self.charge_mode}'
+        if self.model_type == 'potential':
+            return 'nep_vdw' if self.vdw else 'nep'
+        return f'nep_{self.model_type}'
 
     def read_restart(self, filename: str):
         """Parses a file in `nep.restart` format and saves the
@@ -2203,10 +2713,15 @@ class Model:
         Raises
         ------
         ValueError
-            If the file does not hold one row per parameter of the model.
+            If the file does not hold one row per parameter of the model, or if a file in
+            format 1 holds energy references that differ from :attr:`energy_reference`.
         """
-        mu, sigma = _get_restart_contents(filename)
+        mu, sigma, energy_reference = _get_restart_contents(filename)
         restart_parameters = np.array([mu, sigma]).T
+        if energy_reference is not None and energy_reference != self._energy_reference_values():
+            raise ValueError(f'Invalid restart file; the energy references {energy_reference} '
+                             'differ from those of the model, '
+                             f'{self._energy_reference_values()}')
 
         n_network_passes = _number_of_network_passes(self.model_type)
         is_charged_model = self.model_type == 'potential_with_charges'
@@ -2244,7 +2759,8 @@ class Model:
                                                           self.n_max_radial,
                                                           self.n_basis_radial,
                                                           self.n_max_angular,
-                                                          self.n_basis_angular)
+                                                          self.n_basis_angular,
+                                                          pair_major=energy_reference is not None)
 
             restart[f'ann_{content_type}'] = ann
             restart[f'radial_descriptor_{content_type}'] = radial
@@ -2253,6 +2769,8 @@ class Model:
 
     def write_restart(self, filename: str):
         """Write the restart parameters to file in `nep.restart` format.
+
+        The file is in format 1 of GPUMD, as ``nep`` writes it.
 
         Parameters
         ----------
@@ -2266,8 +2784,21 @@ class Model:
             value is unset (``NaN``), e.g. because :meth:`add_species` or
             :meth:`augment` were called without a follow-up
             :meth:`set_restart_sigma` to initialize the sigma of the newly
-            created parameters, or if the restart network weights or ``q_scaler`` do not
-            match the architecture of the model.
+            created parameters, if the restart network weights or ``q_scaler`` do not
+            match the architecture of the model, or if the file would hold a value that GPUMD
+            does not read, such as a mean outside the range of single precision.
+            The file is not written then.
+        """
+        _write_lines(filename, self._restart_lines(filename))
+
+    def _restart_lines(self, filename: str) -> list[str]:
+        """Returns the lines of ``nep.restart`` in format 1, refused for the reasons given in
+        :meth:`write_restart`.
+
+        Parameters
+        ----------
+        filename
+            Output file name, for the messages.
         """
         if self.restart_parameters is None:
             raise ValueError(
@@ -2286,38 +2817,30 @@ class Model:
         for parameter in ['mu', 'sigma']:
             _check_network_architecture(self, self.restart_parameters[f'ann_{parameter}'])
         columns = []
-        for i, parameter in enumerate(['mu', 'sigma']):
-            # neural network weights
+        for parameter in ['mu', 'sigma']:
             ann_parameters = self.restart_parameters[f'ann_{parameter}']
-            column = [f'{v:15.7e}' for v in _network_parameter_values(
+            column = _network_parameter_values(
                 ann_parameters, self.types, self.model_type, self.n_neuron_second_layer,
-                ann_parameters.get('sqrt_epsilon_infinity'))]
+                ann_parameters.get('sqrt_epsilon_infinity'))
+            column += _descriptor_parameter_values(
+                self.restart_parameters[f'radial_descriptor_{parameter}'],
+                self.restart_parameters[f'angular_descriptor_{parameter}'], self.types)
             columns.append(column)
 
-            # descriptor weights
-            radial_descriptor_parameters = self.restart_parameters[f'radial_descriptor_{parameter}']
-            angular_descriptor_parameters = self.restart_parameters[
-                    f'angular_descriptor_{parameter}']
-            mat = []
-            for s1 in self.types:
-                for s2 in self.types:
-                    mat = np.hstack(
-                        [mat, radial_descriptor_parameters[(s1, s2)].flatten()]
-                    )
-                    mat = np.hstack(
-                        [mat, angular_descriptor_parameters[(s1, s2)].flatten()]
-                    )
-            n_types = len(self.types)
-            n = int(len(mat) / (n_types * n_types))
-            mat = mat.reshape((n_types * n_types, n)).T
-            for v in mat.flatten():
-                column.append(f'{v:15.7e}')
-
-        # Join the mean and standard deviation columns
-        assert len(columns[0]) == len(columns[1]), 'Length of means must match standard deviation'
-        joined = [f'{s1} {s2}\n' for s1, s2 in zip(*columns)]
-        with open(filename, 'w') as f:
-            f.writelines(joined)
+        energy_reference = self._energy_reference_values()
+        # the records in the order of write_nep_restart in src/main_nep/common/nep_io.cu of GPUMD
+        lines = ['nep_restart',
+                 ' '.join(['energy_reference', str(len(energy_reference))]
+                          + [f'{v:.17g}' for v in energy_reference]),
+                 f'parameters {len(columns[0])}']
+        lines.extend(f'{_format_header_float(mu)} {_format_header_float(sigma)}'
+                     for mu, sigma in zip(*columns))
+        try:
+            _get_format_1_restart_contents(filename, ' '.join(lines).split())
+        except IOError as error:
+            raise ValueError(f'{filename} is not written, since it could not be read back: '
+                             f'{error}') from error
+        return lines
 
     def initialize_parameters(self,
                               strategy: str = 'uniform',
@@ -3013,6 +3536,11 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     content in the form of a :class:`Model <calorine.nep.model.Model>`
     object.
 
+    The file can be in format 1 of GPUMD, whose first line is ``nep <number of species>
+    <species>``, or in the legacy format, whose first line starts with a token such as
+    ``nep4_zbl``.
+    A model in the legacy format has energy references of zero.
+
     Parameters
     ----------
     filename
@@ -3037,6 +3565,11 @@ def read_model(filename: str, restart_file: str = None) -> Model:
             raise ValueError(f'Invalid model file; {fld} line is missing')
     # Model has no field for the token, which the other fields describe
     del data['model_token']
+    # the sizes of the blocks of format 1, and None for the legacy format
+    block_sizes = data.pop('block_sizes', None)
+    if block_sizes is None and data['model_type'] not in ('dipole', 'polarizability'):
+        # the legacy format has no energy references, which is the same as references of zero
+        data['energy_reference'] = {symbol: 0.0 for symbol in data['types']}
 
     # split up zbl tuple (optional typewise cutoff factor as a third entry)
     if 'zbl' in data:
@@ -3154,6 +3687,12 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     if is_flexible_zbl:
         n_zbl_parameters = _N_FLEXIBLE_ZBL_PARAMETERS_PER_PAIR * n_types * (n_types + 1) // 2
     n_values = len(parameters) - n_zbl_parameters
+    if block_sizes is not None:
+        for name, expected in [('parameters', data['n_parameters'] - n_input),
+                               ('q_scaler', n_input), ('zbl_parameters', n_zbl_parameters)]:
+            if block_sizes[name] != expected:
+                raise ValueError(f'Invalid model file; expected {expected} values in block '
+                                 f'{name}, found {block_sizes[name]}')
     if (data['model_type'] != 'polarizability'
             and data['n_parameters'] + n_ann_parameters == n_values):
         raise ValueError(
@@ -3211,7 +3750,8 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                                                   data['n_max_radial'],
                                                   data['n_basis_radial'],
                                                   data['n_max_angular'],
-                                                  data['n_basis_angular'])
+                                                  data['n_basis_angular'],
+                                                  pair_major=block_sizes is not None)
     data['radial_descriptor_weights'] = radial
     data['angular_descriptor_weights'] = angular
 

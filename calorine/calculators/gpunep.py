@@ -210,9 +210,9 @@ class GPUNEP(FileIOCalculator):
 
         # Get model type from first row in nep.txt
         header, _ = _get_nep_contents(self.model_filename)
-        # The NEP class of gpumd (src/force/nep.cu) reads the first value of the ANN line, and
-        # takes the temperature input of a temperature model from the ensemble, which the
-        # single point runs as nve.
+        # gpumd reads the first value of the ANN line of a legacy file (src/force/nep.cu) and
+        # rejects two hidden layers in format 1. It takes the temperature input of a
+        # temperature model from the ensemble, which the single point runs as nve.
         description = _describe_unsupported_architecture(
             *_get_network_architecture(self.model_filename))
         if description is not None:

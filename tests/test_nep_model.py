@@ -24,12 +24,45 @@ from calorine.nep.model import (
     _number_of_network_passes,
     _number_of_output_biases,
     _parse_nep_version,
+    _read_format_1_records,
     _restart_leaf_for,
     _restart_leaves,
     _same_nepfile_value,
 )
 
 from warning_utils import get_warning_messages
+
+
+def _format_1_file(nep_file):
+    """Returns the copy in format 1 of a file of tests/nep_models/, which the converter of GPUMD
+    wrote."""
+    return f'tests/nep_models/format_1/{Path(nep_file).name}'
+
+
+def _format_1_parameters(nep_file):
+    """Returns the values of the block parameters of a file in format 1."""
+    header, values = _get_nep_contents(str(nep_file))
+    return values[:header['block_sizes']['parameters']]
+
+
+def _assert_same_records(written, expected):
+    """Asserts that two files in format 1 hold the same species, fields and blocks.
+
+    Numbers are compared by value, since the converter of GPUMD keeps the digits of the legacy
+    file, and l_max is padded with the flags that may be left out.
+    """
+    types, fields, blocks = _read_format_1_records(str(written))
+    expected_types, expected_fields, expected_blocks = _read_format_1_records(str(expected))
+    assert types == expected_types
+    for record in (fields, expected_fields):
+        record['l_max'] = record['l_max'] + ['0'] * (7 - len(record['l_max']))
+    assert fields.keys() == expected_fields.keys()
+    for name, values in fields.items():
+        if name == 'model':
+            assert values == expected_fields[name]
+        else:
+            assert list(map(float, values)) == list(map(float, expected_fields[name])), name
+    assert blocks == expected_blocks
 
 
 def test_read_potential_zbl_typewise_cutoff_factor():
@@ -142,10 +175,11 @@ def test_write_invalid_flexible_zbl_table_raises(tmp_path, change, message):
 def test_write_flexible_zbl_with_list_cutoffs(tmp_path):
     """The table is written whether zbl is held as a tuple or as a list."""
     model = read_model(FLEXIBLE_ZBL_FILE)
+    model.write(str(tmp_path / 'tuple.txt'))
     model.zbl = [0.0, 0.0]
     model.write(str(tmp_path / 'nep.txt'))
-    assert (tmp_path / 'nep.txt').read_text() == Path(FLEXIBLE_ZBL_FILE).read_text().replace(
-        'nep4_zbl 2 C H \n', 'nep4_zbl 2 C H\n')
+    assert (tmp_path / 'nep.txt').read_text() == (tmp_path / 'tuple.txt').read_text()
+    assert '@ zbl_parameters 30' in (tmp_path / 'nep.txt').read_text().splitlines()
 
 
 def test_write_nepfile_writes_zblfile(tmp_path):
@@ -495,13 +529,8 @@ def test_write_nep_restart(tmp_path, nep_file, nep_restart):
     new_nep = tmp_path / 'nep.txt'
     new_restart = tmp_path / 'nep.restart'
     potential.write(new_nep, restart_file=new_restart)
-    with open(nep_restart, 'r') as f:
-        with open(new_restart, 'r') as n:
-            original_lines = f.readlines()
-            new_lines = n.readlines()
-            print(new_lines[0])
-            for l1, l2 in zip(original_lines, new_lines):
-                assert l1 == l2
+    assert (_get_restart_contents(str(new_restart))
+            == _get_restart_contents(_format_1_file(nep_restart)))
 
 
 # Every model in tests/nep_models/, collected by glob so a fixture added later is covered without
@@ -515,28 +544,27 @@ _ROUND_TRIP_MODELS = sorted(
 
 @pytest.mark.parametrize('nep_file', _ROUND_TRIP_MODELS)
 def test_write_reproduces_nep_txt(tmp_path, nep_file):
-    """read_model() followed by Model.write() must reproduce nep.txt.
+    """read_model() followed by Model.write() must give the file in format 1 that the converter
+    of GPUMD writes from the legacy file.
 
     This pins the writer against every shipped model at once, the way test_write_nep_restart does
-    for nep.restart. It covers the header formatting in particular: GPUMD writes the float-valued
-    fields (cutoff and zbl) with %g, so a cutoff of 6 has to come back as `6` and not as
-    `6.0`.
-
-    Lines are compared after rstrip. GPUMD writes a trailing space on the type line, after the last
-    element name, and calorine deliberately does not reproduce it: emitting trailing whitespace to
-    match a quirk of the writer is not worth it, and it would become wrong if GPUMD dropped it. That
-    is the only difference the normalization hides.
+    for nep.restart.
     """
     written = tmp_path / 'nep.txt'
     read_model(nep_file).write(written)
+    _assert_same_records(written, _format_1_file(nep_file))
 
-    original = [line.rstrip() for line in Path(nep_file).read_text().splitlines()]
-    new = [line.rstrip() for line in written.read_text().splitlines()]
-    assert len(new) == len(original), (
-        f'wrote {len(new)} lines, the original has {len(original)}'
-    )
-    for index, (expected, actual) in enumerate(zip(original, new)):
-        assert actual == expected, f'line {index} differs: {actual!r} != {expected!r}'
+
+@pytest.mark.parametrize('stem', ['nep_PbTe_energy_reference', 'qnep_PbTe_energy_reference'])
+def test_write_reproduces_files_of_gpumd(tmp_path, stem):
+    """read_model() followed by Model.write() reproduces nep.txt and nep.restart as nep of GPUMD
+    writes them."""
+    model_file = Path(f'tests/nep_models/format_1/{stem}.txt')
+    restart_file = model_file.with_suffix('.restart')
+    read_model(model_file, restart_file=restart_file).write(
+        tmp_path / 'nep.txt', restart_file=tmp_path / 'nep.restart')
+    assert (tmp_path / 'nep.txt').read_text() == model_file.read_text()
+    assert (tmp_path / 'nep.restart').read_text() == restart_file.read_text()
 
 
 @pytest.mark.parametrize('charge_mode', [1, 2])
@@ -548,11 +576,9 @@ def test_write_charge_model_header_roundtrip(tmp_path, charge_mode):
 
     new_nep = tmp_path / 'nep.txt'
     potential.write(new_nep)
-    with open(nep_file) as f:
-        original_header = f.readline()
-    with open(new_nep) as f:
-        new_header = f.readline()
-    assert new_header.split() == original_header.split()
+    expected = Path(_format_1_file(nep_file)).read_text().splitlines()[:3]
+    assert new_nep.read_text().splitlines()[:3] == expected
+    assert expected[2] == f'model qnep{charge_mode}'
 
 
 @pytest.mark.parametrize(
@@ -580,22 +606,13 @@ def test_modify_sigma_nep_restart(tmp_path, nep_file, nep_restart):
         (potential.n_max_radial + 1) * (potential.n_basis_radial + 1)
     )
     angular_start = descriptors_start + n_radial
-    with open(nep_restart, 'r') as f:
-        with open(new_restart, 'r') as n:
-            original_lines = f.readlines()
-            new_lines = n.readlines()
-            for i, (l1, l2) in enumerate(zip(original_lines, new_lines)):
-                if i >= descriptors_start and i < angular_start:
-                    # If we are looking at the radial descriptors
-                    split1 = l1.strip().split(' ')
-                    split2 = l2.strip().split(' ')
-                    mu1, sigma1 = split1[0], split1[-1]
-                    mu2, sigma2 = split2[0], split2[-1]
-                    assert mu1 == mu2
-                    assert float(sigma2) == 0.0
-                    assert float(sigma1) != 0.0
-                else:
-                    assert l1 == l2
+    original_mu, original_sigma, _ = _get_restart_contents(_format_1_file(nep_restart))
+    mu, sigma, _ = _get_restart_contents(str(new_restart))
+    assert mu == original_mu
+    assert np.all(np.array(sigma[descriptors_start:angular_start]) == 0.0)
+    assert np.all(np.array(original_sigma[descriptors_start:angular_start]) != 0.0)
+    assert sigma[:descriptors_start] == original_sigma[:descriptors_start]
+    assert sigma[angular_start:] == original_sigma[angular_start:]
 
 
 @pytest.mark.parametrize(
@@ -811,7 +828,8 @@ def test_read_polarizability_restart_with_one_network_pass(tmp_path):
     model.set_restart_sigma(strategy='constant', value=0.1).write_restart(tmp_path / 'full')
     rows = (tmp_path / 'full').read_text().splitlines()
     p = tmp_path / 'nep.restart'
-    p.write_text('\n'.join(rows[model.n_ann_parameters:]) + '\n')
+    # the rows of the parameters follow the three lines of the header
+    p.write_text('\n'.join(rows[3 + model.n_ann_parameters:]) + '\n')
     with pytest.raises(ValueError) as e:
         model.read_restart(p)
     assert 'expected 2658 parameter values, found 1637 -- file may be truncated' in str(e)
@@ -940,15 +958,15 @@ def test_read_model_charge_vdw(tmp_path, zbl):
     assert m.ann_parameters['b1'] == reference.ann_parameters['b1']
 
 
-@pytest.mark.parametrize('zbl', [False, True])
-def test_write_reproduces_charge_vdw_model(tmp_path, zbl):
-    """Writing a combined charge and van der Waals model reproduces the file it was read
-    from, including the header token."""
-    original = tmp_path / 'original.txt'
-    _write_charge_vdw_model(original, zbl)
+@pytest.mark.parametrize('nep_file', ['tests/nep_models/nep4_charge_vdw_BaTiO.txt',
+                                      'tests/nep_models/nep4_zbl_charge_vdw_BaTiO.txt'])
+def test_write_reproduces_charge_vdw_model(tmp_path, nep_file):
+    """Writing a combined charge and van der Waals model gives the model qnep2_vdw, as the
+    converter of GPUMD writes it."""
     written = tmp_path / 'nep.txt'
-    read_model(original).write(written)
-    _assert_same_lines(written, original)
+    read_model(nep_file).write(written)
+    assert 'model qnep2_vdw' in written.read_text().splitlines()
+    _assert_same_records(written, _format_1_file(nep_file))
 
 
 @pytest.mark.parametrize('kind', ['vdw', 'charge_vdw'])
@@ -963,10 +981,10 @@ def test_write_restart_vdw(tmp_path, kind):
     m = read_model(nep_file).set_restart_sigma(strategy='constant', value=0.01)
     restart = tmp_path / 'nep.restart'
     m.write_restart(restart)
+    m.write(tmp_path / 'nep.txt')
 
-    mu, sigma = _get_restart_contents(restart)
-    _, raw = _get_nep_contents(nep_file)
-    assert mu == raw[:len(raw) - len(m.q_scaler)]
+    mu, sigma, _ = _get_restart_contents(restart)
+    assert mu == _format_1_parameters(tmp_path / 'nep.txt')
     assert np.all(np.array(sigma) == 0.01)
 
     rewritten = tmp_path / 'rewritten.restart'
@@ -1273,11 +1291,11 @@ def test_potential_read_and_write_old_polarizability_model():
 @pytest.mark.parametrize(
     'has_q_112,has_q_123,has_q_233,has_q_134,expected_line',
     [
-        (0, 0, 0, 0, 'l_max 4 2 0'),
-        (1, 0, 0, 0, 'l_max 4 2 0 1'),
-        (0, 1, 0, 0, 'l_max 4 2 0 0 1'),
-        (0, 0, 1, 0, 'l_max 4 2 0 0 0 1'),
-        (1, 1, 1, 0, 'l_max 4 2 0 1 1 1'),
+        (0, 0, 0, 0, 'l_max 4 2 0 0 0 0 0'),
+        (1, 0, 0, 0, 'l_max 4 2 0 1 0 0 0'),
+        (0, 1, 0, 0, 'l_max 4 2 0 0 1 0 0'),
+        (0, 0, 1, 0, 'l_max 4 2 0 0 0 1 0'),
+        (1, 1, 1, 0, 'l_max 4 2 0 1 1 1 0'),
         (0, 0, 0, 1, 'l_max 4 2 0 0 0 0 1'),
         (1, 1, 1, 1, 'l_max 4 2 0 1 1 1 1'),
     ],
@@ -1285,7 +1303,8 @@ def test_potential_read_and_write_old_polarizability_model():
 def test_extended_l_max_write_format(
     tmp_path, has_q_112, has_q_123, has_q_233, has_q_134, expected_line
 ):
-    """Verify that has_q_* flags are written in the correct conditional format."""
+    """Verify that the has_q_* flags are written as nep writes them, with all seven values of
+    l_max."""
     model = read_model('tests/nep_models/nep4_PbTe.txt')
     model.has_q_112 = has_q_112
     model.has_q_123 = has_q_123
@@ -1631,8 +1650,7 @@ def test_augment_charge_head_charge_mode(tmp_path, charge_mode):
     aug.write(nep_out)
     m2 = read_model(nep_out)
     assert m2.charge_mode == charge_mode
-    with open(nep_out) as f:
-        assert f.readline().startswith(f'nep{aug.version}_charge{charge_mode} ')
+    assert f'model qnep{charge_mode}' in Path(nep_out).read_text().splitlines()
 
 
 def test_augment_charge_head_invalid_charge_mode_raises():
@@ -2033,12 +2051,9 @@ def test_reorder_charge_model_header_roundtrip(tmp_path, charge_mode):
     new_nep = tmp_path / 'nep.txt'
     reordered.write(new_nep)
 
-    with open(nep_file) as f:
-        original_header = f.readline()
-    with open(new_nep) as f:
-        new_header = f.readline()
-    assert new_header.split()[0] == original_header.split()[0]
-    assert new_header.split()[2:] == ['O', 'Ti', 'Ba']
+    lines = new_nep.read_text().splitlines()
+    assert lines[0] == 'nep 3 O Ti Ba'
+    assert lines[2] == f'model qnep{charge_mode}'
 
 
 # ---------------------------------------------------------------------------
@@ -4161,8 +4176,9 @@ def test_polarizability_restart_round_trip(tmp_path, filename):
     model.write_restart(str(path))
 
     rows = [line for line in path.read_text().splitlines() if line.strip()]
-    # n_ann_parameters counts a single network pass, and a polarizability model has two
-    assert len(rows) == 2 * model.n_ann_parameters + model.n_descriptor_parameters
+    # n_ann_parameters counts a single network pass, and a polarizability model has two, and
+    # the rows of the parameters follow the three lines of the header
+    assert len(rows) == 3 + 2 * model.n_ann_parameters + model.n_descriptor_parameters
 
     reloaded = read_model(filename)
     reloaded.read_restart(str(path))
@@ -4198,21 +4214,21 @@ def test_polarizability_restart_preserves_the_trained_biases(tmp_path, filename)
 
 @pytest.mark.parametrize('filename', RESTART_ORDERING_FILES)
 def test_restart_mu_reproduces_the_nep_txt_body(tmp_path, filename):
-    """The mu column of a bootstrapped restart repeats the numeric body of nep.txt.
+    """The mu column of a bootstrapped restart repeats the block parameters of nep.txt.
 
     A round trip on its own passes even when a value lands in the wrong slot, as long
-    as both sides agree on the wrong slot, so the ordering is pinned against the model
-    file instead.  ``nep.restart`` holds the ANN and descriptor parameters in the same
-    order as ``nep.txt`` and stops before the trailing scaler, which makes the two
-    comparable value for value.
+    as both sides agree on the wrong slot, so the ordering is pinned against the copy of the
+    model file that the converter of GPUMD wrote instead.  ``nep.restart`` holds the ANN and
+    descriptor parameters in the same order as the block parameters of ``nep.txt``, which
+    makes the two comparable value for value.
     """
-    _, parameters = _get_nep_contents(filename)
+    parameters = _format_1_parameters(_format_1_file(filename))
     model = _with_bootstrapped_restart(filename)
     path = tmp_path / 'nep.restart'
     model.write_restart(str(path))
-    mu, _ = _get_restart_contents(str(path))
+    mu, _, _ = _get_restart_contents(str(path))
 
-    expected = np.asarray(parameters[:len(parameters) - len(model.q_scaler)])
+    expected = np.asarray(parameters)
     assert len(mu) == len(expected)
     assert np.array_equal(np.asarray(mu), expected)
 
@@ -4339,11 +4355,12 @@ def test_two_layer_weights_follow_the_layout_of_nep():
 
 @pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
 def test_read_and_write_restart_of_temperature_and_two_layer_models(tmp_path, nep_file):
-    """write_restart reproduces the nep.restart file written by nep."""
+    """write_restart reproduces the values of the nep.restart file written by nep."""
     model = _load_with_restart(nep_file)
     written = tmp_path / 'nep.restart'
     model.write_restart(str(written))
-    assert written.read_text() == Path(_restart_file_of(nep_file)).read_text()
+    assert (_get_restart_contents(str(written))
+            == _get_restart_contents(_format_1_file(_restart_file_of(nep_file))))
 
 
 @pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
@@ -4352,7 +4369,7 @@ def test_parameter_counts_with_restart_cover_every_parameter(nep_file):
     model = _load_with_restart(nep_file)
     total = sum(category['total'] for category in model.parameter_counts.values())
     assert total + len(model.q_scaler) == model.n_parameters
-    mu, _ = _get_restart_contents(_restart_file_of(nep_file))
+    mu, _, _ = _get_restart_contents(_restart_file_of(nep_file))
     assert total == len(mu)
 
 
@@ -4364,7 +4381,7 @@ def test_set_restart_sigma_reaches_every_parameter_of_temperature_and_two_layer_
     assert model.n_unset_parameters == 0
     path = tmp_path / 'nep.restart'
     model.write_restart(str(path))
-    _, sigma = _get_restart_contents(str(path))
+    _, sigma, _ = _get_restart_contents(str(path))
     assert len(sigma) == model.n_parameters - len(model.q_scaler)
     assert np.all(np.asarray(sigma) == 0.25)
 
@@ -4378,7 +4395,7 @@ def test_initialize_parameters_reaches_every_parameter_of_temperature_and_two_la
     model.write(str(tmp_path / 'nep.txt'), restart_file=str(tmp_path / 'nep.restart'))
     _, parameters = _get_nep_contents(str(tmp_path / 'nep.txt'))
     assert np.all(np.asarray(parameters[:-len(model.q_scaler)]) == 0.5)
-    mu, _ = _get_restart_contents(str(tmp_path / 'nep.restart'))
+    mu, _, _ = _get_restart_contents(str(tmp_path / 'nep.restart'))
     assert np.all(np.asarray(mu) == 0.5)
 
 
@@ -4390,7 +4407,7 @@ def test_initialize_parameters_network_weights_of_two_layer_models(tmp_path, nep
         strategy='constant', value=0.5, component='network_weights', target='all')
     model.write(str(tmp_path / 'nep.txt'))
     _, parameters = _get_nep_contents(str(tmp_path / 'nep.txt'))
-    _, original_parameters = _get_nep_contents(nep_file)
+    _, original_parameters = _get_nep_contents(_format_1_file(nep_file))
     n_network = original.parameter_counts['network_weights']['total']
     assert np.all(np.asarray(parameters[:n_network]) == 0.5)
     assert parameters[n_network:] == original_parameters[n_network:]

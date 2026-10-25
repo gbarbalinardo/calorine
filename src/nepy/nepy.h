@@ -33,7 +33,6 @@ public:
                                         double coordination_number_cutoff);
   std::tuple<std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>, std::vector<double>>
   getPotentialForcesVirialsAndCharges();
-  std::vector<std::string> _getAtomSymbols(std::string model_filename);
   void _convertAtomTypeNEPIndex(int N, std::vector<std::string> atom_symbols,
                                 std::vector<std::string> model_atom_symbols,
                                 std::vector<int> &type);

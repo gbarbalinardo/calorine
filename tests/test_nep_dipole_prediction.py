@@ -72,7 +72,13 @@ def test_dipole_prediction_through_nep_agrees_with_nep_cpu(
     """A potential model retagged as a dipole model predicts through the NEP executable the
     dipole that NEP_CPU gives."""
     lines = Path(get_model_filename(tmp_path)).read_text().split('\n')
-    lines[0] = lines[0].replace('nep4 ', 'nep4_dipole ', 1)
+    if lines[0].startswith('nep '):
+        # Format 1 names the model in a field of its own, and a dipole model has no energy
+        # references.
+        lines = ['model nep_dipole' if line == 'model nep' else line for line in lines
+                 if not line.startswith('energy_reference')]
+    else:
+        lines[0] = lines[0].replace('nep4 ', 'nep4_dipole ', 1)
     model = tmp_path / 'nep.txt'
     model.write_text('\n'.join(lines))
     structure = get_structure()

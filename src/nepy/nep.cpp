@@ -30,6 +30,7 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -1991,6 +1992,257 @@ double get_value_from_line(
   return value;
 }
 
+// The records of nep.txt in format 1 of GPUMD (potentials/nep/nep_model_format.md), which follow
+// the first line: fields, one per line, as "<name> <values>", and blocks, a marker
+// "@ <name> <count>" followed by count values on any number of lines.
+// Names are case-insensitive, and "#" starts a comment.
+// The tokens of a field start with its name in lower case.
+struct Format1Records {
+  std::map<std::string, std::vector<std::string>> fields;
+  std::map<std::string, std::vector<double>> blocks;
+};
+
+std::string to_lower(std::string text)
+{
+  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return text;
+}
+
+Format1Records read_format_1_records(std::ifstream& input, const std::string& filename)
+{
+  const std::vector<std::string> field_names = {
+    "format_version", "model", "cutoff", "n_max", "basis_size", "l_max", "ann",
+    "energy_reference", "zbl"};
+  const std::vector<std::string> block_names = {"parameters", "q_scaler", "zbl_parameters"};
+  Format1Records records;
+  std::string block;
+  std::size_t count = 0;
+  std::string line;
+  while (std::getline(input, line)) {
+    std::istringstream iss(line.substr(0, line.find('#')));
+    std::vector<std::string> tokens{
+      std::istream_iterator<std::string>{iss}, std::istream_iterator<std::string>{}};
+    if (tokens.empty()) {
+      continue;
+    }
+    if (!block.empty() && records.blocks[block].size() < count) {
+      for (std::size_t n = 0; n < tokens.size(); ++n) {
+        const double value = get_double_from_token(tokens, n);
+        // GPUMD reads the values of the blocks in single precision and rejects a value that is
+        // out of its range or rounds to zero.
+        if (
+          std::abs(value) > std::numeric_limits<float>::max() ||
+          (value != 0 && static_cast<float>(value) == 0.0f)) {
+          throw_malformed_line(
+            tokens, "The block " + block + " of " + filename + " holds " + tokens[n] +
+                      ", which is outside the range of single precision.");
+        }
+        records.blocks[block].push_back(value);
+      }
+      if (records.blocks[block].size() > count) {
+        throw_malformed_line(
+          tokens, "The block " + block + " of " + filename + " holds more than " +
+                    std::to_string(count) + " values.");
+      }
+      continue;
+    }
+    const bool is_block = tokens[0] == "@";
+    const std::string name = to_lower(is_block && tokens.size() > 1 ? tokens[1] : tokens[0]);
+    if (records.fields.count(name) || records.blocks.count(name)) {
+      throw_malformed_line(tokens, name + " appears twice in " + filename + ".");
+    }
+    if (is_block) {
+      if (
+        tokens.size() != 3 ||
+        std::find(block_names.begin(), block_names.end(), name) == block_names.end()) {
+        throw_malformed_line(tokens, "This line should be @ <block> <count>.");
+      }
+      const int declared = get_int_from_token(tokens, 2);
+      check_range(tokens, "The number of values", declared, 0, 1 << 30);
+      block = name;
+      count = declared;
+      records.blocks[block].reserve(count);
+    } else if (std::find(field_names.begin(), field_names.end(), name) != field_names.end()) {
+      tokens[0] = name;
+      records.fields[name] = tokens;
+    } else {
+      throw_malformed_line(tokens, tokens[0] + " is an unknown field of " + filename + ".");
+    }
+  }
+  if (!block.empty() && records.blocks[block].size() < count) {
+    throw std::runtime_error(
+      "Reached the end of " + filename + " while reading the block " + block +
+      ". The file holds fewer values than its header describes.");
+  }
+  return records;
+}
+
+// Returns the values of a block of a file in format 1, which must hold count values.
+const std::vector<double>& get_block(
+  const Format1Records& records,
+  const std::string& name,
+  const std::size_t count,
+  const std::string& filename)
+{
+  static const std::vector<double> empty;
+  const auto block = records.blocks.find(name);
+  const std::vector<double>& values = block == records.blocks.end() ? empty : block->second;
+  if (values.size() != count) {
+    throw std::runtime_error(
+      "The block " + name + " of " + filename + " should hold " + std::to_string(count) +
+      " values, got " + std::to_string(values.size()) + ".");
+  }
+  return values;
+}
+
+// Reads a number as NEP_File::parse_double of GPUMD does, a finite decimal number that does not
+// round to zero unless it is zero.
+bool read_format_1_double(const std::string& token, double& value)
+{
+  std::size_t i = token.size() > 0 && (token[0] == '+' || token[0] == '-') ? 1 : 0;
+  bool has_digits = false;
+  bool is_nonzero = false;
+  bool has_point = false;
+  for (; i < token.size(); ++i) {
+    if (token[i] >= '0' && token[i] <= '9') {
+      has_digits = true;
+      is_nonzero = is_nonzero || token[i] != '0';
+    } else if (token[i] == '.' && !has_point) {
+      has_point = true;
+    } else {
+      break;
+    }
+  }
+  if (!has_digits) {
+    return false;
+  }
+  if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+    i += i + 1 < token.size() && (token[i + 1] == '+' || token[i + 1] == '-') ? 2 : 1;
+    const std::size_t start = i;
+    while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+      ++i;
+    }
+    if (i == start) {
+      return false;
+    }
+  }
+  return i == token.size() && read_number(token, value) && std::isfinite(value) &&
+         (value != 0 || !is_nonzero);
+}
+
+// Checks the fields of a file in format 1 with the counts, the ranges and the precision of
+// NEP_Model_File of GPUMD, which reads the floats in single precision.
+void check_format_1_fields(const Format1Records& records, const std::size_t num_types)
+{
+  auto get_field = [&](const std::string& name, std::size_t minimum, std::size_t maximum) {
+    const auto field = records.fields.find(name);
+    if (field == records.fields.end()) {
+      throw std::runtime_error("The file has no " + name + " line.");
+    }
+    const std::vector<std::string>& tokens = field->second;
+    if (tokens.size() < minimum + 1 || tokens.size() > maximum + 1) {
+      throw_malformed_line(
+        tokens, "This line should have " + std::to_string(minimum) + " to " +
+                  std::to_string(maximum) + " values.");
+    }
+    return tokens;
+  };
+  auto read_float = [](const std::vector<std::string>& tokens, std::size_t index) {
+    double value = 0;
+    if (
+      !read_format_1_double(tokens[index], value) ||
+      std::abs(value) > std::numeric_limits<float>::max() ||
+      (value != 0 && static_cast<float>(value) == 0.0f)) {
+      throw_malformed_line(
+        tokens, "Cannot read '" + tokens[index] + "' as a number in single precision.");
+    }
+    return static_cast<float>(value);
+  };
+  auto read_integer = [](
+                        const std::vector<std::string>& tokens, std::size_t index, int minimum,
+                        int maximum) {
+    // NEP_File::parse_size of GPUMD reads digits only.
+    const std::string& token = tokens[index];
+    long long value = 0;
+    bool is_integer = !token.empty();
+    for (const char c : token) {
+      if (c < '0' || c > '9' || value > maximum) {
+        is_integer = false;
+        break;
+      }
+      value = 10 * value + (c - '0');
+    }
+    if (!is_integer || value < minimum || value > maximum) {
+      throw_malformed_line(
+        tokens, "Cannot read '" + token + "' as an integer from " + std::to_string(minimum) +
+                  " to " + std::to_string(maximum) + ".");
+    }
+    return static_cast<int>(value);
+  };
+
+  const std::vector<std::string> cutoff = get_field("cutoff", 4, 2 * num_types + 2);
+  const std::size_t num_cutoffs = cutoff.size() == 5 ? 1 : num_types;
+  if (cutoff.size() != 2 * num_cutoffs + 3) {
+    throw_malformed_line(cutoff, "cutoff should have 4 or num_types * 2 + 2 parameters.");
+  }
+  for (std::size_t n = 0; n < num_cutoffs; ++n) {
+    const float radial = read_float(cutoff, 1 + 2 * n);
+    const float angular = read_float(cutoff, 2 + 2 * n);
+    if (angular < 3.0f || angular > radial || radial > 100.0f) {
+      throw_malformed_line(
+        cutoff, "The cutoffs should satisfy 3 <= rc_angular <= rc_radial <= 100 Angstrom.");
+    }
+  }
+  read_integer(cutoff, 2 * num_cutoffs + 1, 0, std::numeric_limits<int>::max());
+  read_integer(cutoff, 2 * num_cutoffs + 2, 0, std::numeric_limits<int>::max());
+
+  const std::vector<std::string> n_max = get_field("n_max", 2, 2);
+  read_integer(n_max, 1, 0, 15);
+  read_integer(n_max, 2, 0, 12);
+  const std::vector<std::string> basis_size = get_field("basis_size", 2, 2);
+  read_integer(basis_size, 1, 0, 16);
+  read_integer(basis_size, 2, 0, 12);
+  const std::vector<std::string> l_max = get_field("l_max", 3, 7);
+  read_integer(l_max, 1, 2, 8);
+  for (std::size_t n = 2; n < l_max.size(); ++n) {
+    if (read_integer(l_max, n, 0, n == 2 ? 2 : 1) == 1 && n == 2) {
+      throw_malformed_line(l_max, "The q_222 value in l_max must be 0 or 2.");
+    }
+  }
+  const std::vector<std::string> ann = get_field("ann", 2, 2);
+  read_integer(ann, 1, 1, 120);
+  read_integer(ann, 2, 0, 120);
+
+  const auto energy_reference = records.fields.find("energy_reference");
+  if (energy_reference != records.fields.end()) {
+    for (std::size_t n = 1; n < energy_reference->second.size(); ++n) {
+      double value = 0;
+      if (!read_format_1_double(energy_reference->second[n], value)) {
+        throw_malformed_line(
+          energy_reference->second,
+          "Cannot read '" + energy_reference->second[n] + "' as a number.");
+      }
+    }
+  }
+
+  if (records.fields.count("zbl")) {
+    const std::vector<std::string> zbl = get_field("zbl", 2, 3);
+    const float inner = read_float(zbl, 1);
+    const float outer = read_float(zbl, 2);
+    if (inner == 0.0f && outer == 0.0f) {
+      if (zbl.size() == 4) {
+        throw_malformed_line(zbl, "Flexible ZBL takes no cutoff factor.");
+      }
+    } else if (!(inner >= 0.0f && inner < outer)) {
+      throw_malformed_line(zbl, "The ZBL cutoffs should satisfy 0 <= rc_inner < rc_outer.");
+    } else if (zbl.size() == 4 && read_float(zbl, 3) < 0.5f) {
+      throw_malformed_line(zbl, "The ZBL factor should be at least 0.5.");
+    }
+  }
+}
+
 } // namespace
 
 NEP::NEP() {}
@@ -2005,10 +2257,58 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   }
 
   std::vector<std::string> tokens = get_tokens(input);
+  // A comment, which format 1 allows on the first line as well, starts with #.
+  const std::vector<std::string> first_line = tokens;
+  for (std::size_t n = 0; n < tokens.size(); ++n) {
+    if (tokens[n].find('#') != std::string::npos) {
+      tokens[n].resize(tokens[n].find('#'));
+      tokens.resize(tokens[n].empty() ? n : n + 1);
+      break;
+    }
+  }
   if (tokens.size() < 3) {
     throw_malformed_line(tokens, "The first line of nep.txt should have at least 3 items.");
   }
-  if (tokens[0] == "nep3") {
+  // Format 1 starts with the token nep, in any case, and names the model in the field model,
+  // while the legacy format names the model in the first token.
+  const bool is_format_1 = to_lower(tokens[0]) == "nep";
+  if (!is_format_1 && tokens != first_line) {
+    throw_malformed_line(
+      first_line, "The first line of nep.txt holds a comment, which only format 1 allows.");
+  }
+  Format1Records records;
+  if (is_format_1) {
+    records = read_format_1_records(input, potential_filename);
+    for (const std::string name : {"format_version", "model"}) {
+      if (!records.fields.count(name) || records.fields[name].size() != 2) {
+        throw std::runtime_error(potential_filename + " should have a line " + name + " <value>.");
+      }
+    }
+    if (records.fields["format_version"][1] != "1") {
+      throw_malformed_line(records.fields["format_version"], "Only format_version 1 is supported.");
+    }
+    const std::string model = to_lower(records.fields["model"][1]);
+    paramb.version = 4;
+    zbl.enabled = records.fields.count("zbl") > 0;
+    if (model == "nep") {
+      paramb.model_type = 0;
+    } else if (model == "qnep1" || model == "qnep2") {
+      paramb.model_type = 0;
+      paramb.charge_mode = model == "qnep1" ? 1 : 2;
+    } else if (model == "nep_dipole") {
+      paramb.model_type = 1;
+    } else if (model == "nep_polarizability") {
+      paramb.model_type = 2;
+    } else if (model == "nep_vdw") {
+      paramb.model_type = 0;
+      paramb.vdw = 1;
+    } else {
+      throw std::runtime_error(model + " is an unsupported NEP model.");
+    }
+    if (paramb.model_type != 0 && zbl.enabled) {
+      throw_malformed_line(records.fields["zbl"], "A dipole or polarizability model has no ZBL.");
+    }
+  } else if (tokens[0] == "nep3") {
     paramb.model_type = 0;
     paramb.version = 3;
     zbl.enabled = false;
@@ -2106,9 +2406,23 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     int atomic_number = 0;
     element_list[n] = tokens[2 + n];
     for (int m = 0; m < NUM_ELEMENTS; ++m) {
-      if (tokens[2 + n] == ELEMENTS[m]) {
+      // Format 1 takes the symbols in any case, as GPUMD does.
+      if (
+        tokens[2 + n] == ELEMENTS[m] ||
+        (is_format_1 && to_lower(tokens[2 + n]) == to_lower(ELEMENTS[m]))) {
         atomic_number = m;
+        element_list[n] = ELEMENTS[m];
         break;
+      }
+    }
+    if (is_format_1) {
+      if (element_list[n] != ELEMENTS[atomic_number]) {
+        throw_malformed_line(tokens, tokens[2 + n] + " is not an element from H to Pu.");
+      }
+      for (std::size_t k = 0; k < n; ++k) {
+        if (element_list[k] == element_list[n]) {
+          throw_malformed_line(tokens, element_list[n] + " is listed twice.");
+        }
       }
     }
     paramb.atomic_numbers[n] = atomic_number;
@@ -2128,9 +2442,48 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     }
   }
 
+  if (is_format_1) {
+    check_format_1_fields(records, paramb.num_types);
+  }
+
+  // A header line of the legacy format follows the line before it, while a field of format 1 is
+  // looked up by its name.
+  auto get_header_line = [&](const std::string& keyword) {
+    if (!is_format_1) {
+      return get_tokens(input);
+    }
+    const auto field = records.fields.find(to_lower(keyword));
+    if (field == records.fields.end()) {
+      throw std::runtime_error(potential_filename + " has no " + to_lower(keyword) + " line.");
+    }
+    std::vector<std::string> line = field->second;
+    line[0] = keyword;
+    return line;
+  };
+
+  // Format 1 holds the reference energy of each type for a model with an energy, which the
+  // legacy format does not have.
+  energy_reference.assign(paramb.num_types, 0.0);
+  if (is_format_1) {
+    const auto field = records.fields.find("energy_reference");
+    if ((field != records.fields.end()) != (paramb.model_type == 0)) {
+      throw std::runtime_error(
+        potential_filename + " should have an energy_reference line if and only if the model " +
+        "has an energy.");
+    }
+    if (field != records.fields.end()) {
+      if (field->second.size() != paramb.num_types + 1) {
+        throw_malformed_line(field->second, "energy_reference should have one value per type.");
+      }
+      for (std::size_t n = 0; n < paramb.num_types; ++n) {
+        energy_reference[n] = get_double_from_token(field->second, n + 1);
+      }
+    }
+  }
+
   // zbl
   if (zbl.enabled) {
-    tokens = get_tokens(input);
+    tokens = get_header_line("zbl");
     if (tokens.size() != 3 && tokens.size() != 4) {
       throw_malformed_line(tokens, "This line should be zbl rc_inner rc_outer [zbl_factor].");
     }
@@ -2142,8 +2495,14 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
       if (!(paramb.typewise_cutoff_zbl_factor > 0)) {
         throw_malformed_line(tokens, "The ZBL factor should be positive.");
       }
+      if (is_format_1 && paramb.typewise_cutoff_zbl_factor < 0.5) {
+        throw_malformed_line(tokens, "The ZBL factor should be at least 0.5.");
+      }
     }
     if (zbl.rc_inner == 0 && zbl.rc_outer == 0) {
+      if (is_format_1 && tokens.size() == 4) {
+        throw_malformed_line(tokens, "Flexible ZBL takes no cutoff factor.");
+      }
       zbl.flexibled = true;
       // zbl.para holds 10 parameters for each pair of types.
       check_range(tokens, "The number of types with flexible ZBL", num_types, 1, 10);
@@ -2156,11 +2515,14 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   }
 
   // cutoff
-  tokens = get_tokens(input);
+  tokens = get_header_line("cutoff");
   if (tokens.size() != 5 && tokens.size() != paramb.num_types * 2 + 3) {
     throw_malformed_line(tokens, "cutoff should have 4 or num_types * 2 + 2 parameters.");
   }
   check_keyword(tokens, "cutoff");
+  if (is_format_1 && paramb.charge_mode > 0 && tokens.size() != 5) {
+    throw_malformed_line(tokens, "A qnep model requires uniform cutoffs.");
+  }
   if (tokens.size() == 5) {
     paramb.rc_radial[0] = get_double_from_token(tokens, 1);
     paramb.rc_angular[0] = get_double_from_token(tokens, 2);
@@ -2189,7 +2551,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   get_double_from_token(tokens, tokens.size() - 1);
 
   // n_max 10 8
-  tokens = get_tokens(input);
+  tokens = get_header_line("n_max");
   if (tokens.size() != 3) {
     throw_malformed_line(tokens, "This line should be n_max n_max_radial n_max_angular.");
   }
@@ -2201,7 +2563,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   check_range(tokens, "n_max_angular", paramb.n_max_angular, 0, MAX_NUM_N - 1);
 
   // basis_size 10 8
-  tokens = get_tokens(input);
+  tokens = get_header_line("basis_size");
   if (tokens.size() != 3) {
     throw_malformed_line(
       tokens, "This line should be basis_size basis_size_radial basis_size_angular.");
@@ -2213,7 +2575,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   check_range(tokens, "basis_size_angular", paramb.basis_size_angular, 0, MAX_NUM_N - 1);
 
   // l_max
-  tokens = get_tokens(input);
+  tokens = get_header_line("l_max");
   if (tokens.size() < 4 || tokens.size() > 8) {
     throw_malformed_line(
       tokens, "This line should be l_max l_max_3body has_q_222 has_q_1111 [has_q_112] "
@@ -2269,7 +2631,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   }
 
   // ANN
-  tokens = get_tokens(input);
+  tokens = get_header_line("ANN");
   if (tokens.size() != 3) {
     throw_malformed_line(tokens, "This line should be ANN num_neurons 0.");
   }
@@ -2311,20 +2673,59 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
 
   // NN and descriptor parameters
   parameters.resize(annmb.num_para);
-  for (int n = 0; n < annmb.num_para; ++n) {
-    parameters[n] = get_value_from_line(input, potential_filename, "network parameters");
+  const int num_type_zbl = (paramb.num_types * (paramb.num_types + 1)) / 2;
+  if (is_format_1) {
+    const std::vector<double>& values =
+      get_block(records, "parameters", annmb.num_para, potential_filename);
+    std::copy(values.begin(), values.begin() + annmb.num_para_ann, parameters.begin());
+    // Format 1 stores the radial and then the angular descriptor parameters with the pair of
+    // types first, while the descriptor is evaluated with the pair of types last.
+    const int num_basis[2] = {
+      (paramb.n_max_radial + 1) * (paramb.basis_size_radial + 1),
+      (paramb.n_max_angular + 1) * (paramb.basis_size_angular + 1)};
+    int offset = annmb.num_para_ann;
+    for (const int num_basis_of_part : num_basis) {
+      for (std::size_t pair = 0; pair < paramb.num_types_sq; ++pair) {
+        for (int nk = 0; nk < num_basis_of_part; ++nk) {
+          parameters[offset + nk * paramb.num_types_sq + pair] =
+            values[offset + pair * num_basis_of_part + nk];
+        }
+      }
+      offset += paramb.num_types_sq * num_basis_of_part;
+    }
+    const std::vector<double>& q_scaler =
+      get_block(records, "q_scaler", annmb.dim, potential_filename);
+    std::copy(q_scaler.begin(), q_scaler.end(), paramb.q_scaler);
+    if (!zbl.flexibled && records.blocks.count("zbl_parameters")) {
+      throw std::runtime_error(
+        "The block zbl_parameters of " + potential_filename + " requires flexible ZBL.");
+    }
+    const std::vector<double>& zbl_parameters = get_block(
+      records, "zbl_parameters", zbl.flexibled ? 10 * num_type_zbl : 0, potential_filename);
+    std::copy(zbl_parameters.begin(), zbl_parameters.end(), zbl.para);
+    for (std::size_t n = 0; n < zbl_parameters.size(); n += 10) {
+      if (!(zbl_parameters[n] >= 0 && zbl_parameters[n] < zbl_parameters[n + 1])) {
+        throw std::runtime_error(
+          "Each row of the block zbl_parameters of " + potential_filename +
+          " should satisfy 0 <= rc_inner < rc_outer.");
+      }
+    }
+  } else {
+    for (int n = 0; n < annmb.num_para; ++n) {
+      parameters[n] = get_value_from_line(input, potential_filename, "network parameters");
+    }
+    for (int d = 0; d < annmb.dim; ++d) {
+      paramb.q_scaler[d] = get_value_from_line(input, potential_filename, "descriptor scaler");
+    }
+    // flexible zbl potential parameters if (zbl.flexibled)
+    if (zbl.flexibled) {
+      for (int d = 0; d < 10 * num_type_zbl; ++d) {
+        zbl.para[d] = get_value_from_line(input, potential_filename, "flexible ZBL parameters");
+      }
+    }
   }
   update_potential(parameters.data(), annmb);
-  for (int d = 0; d < annmb.dim; ++d) {
-    paramb.q_scaler[d] = get_value_from_line(input, potential_filename, "descriptor scaler");
-  }
-
-  // flexible zbl potential parameters if (zbl.flexibled)
   if (zbl.flexibled) {
-    int num_type_zbl = (paramb.num_types * (paramb.num_types + 1)) / 2;
-    for (int d = 0; d < 10 * num_type_zbl; ++d) {
-      zbl.para[d] = get_value_from_line(input, potential_filename, "flexible ZBL parameters");
-    }
     zbl.num_types = paramb.num_types;
   }
   // A header that describes fewer values than the file holds reads the values out of place and
@@ -2579,7 +2980,7 @@ void NEP::compute(
   allocate_memory(N);
 
   for (std::size_t n = 0; n < potential.size(); ++n) {
-    potential[n] = 0.0;
+    potential[n] = energy_reference[type[n]];
   }
   for (std::size_t n = 0; n < force.size(); ++n) {
     force[n] = 0.0;
@@ -2689,7 +3090,7 @@ void NEP::compute(
   allocate_memory(N);
 
   for (std::size_t n = 0; n < potential.size(); ++n) {
-    potential[n] = 0.0;
+    potential[n] = energy_reference[type[n]];
   }
   for (std::size_t n = 0; n < force.size(); ++n) {
     force[n] = 0.0;

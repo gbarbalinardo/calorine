@@ -232,6 +232,8 @@ public:
   std::vector<double> D_C6;               // derivative of the dispersion energy w.r.t. sqrt(C6)
   std::vector<double> parameters;
   std::vector<std::string> element_list;
+  // reference energy of each type, the energy of an atom before the network adds to it
+  std::vector<double> energy_reference;
   void update_potential(double* parameters, ANN& ann);
   void allocate_memory(const int N);
 
