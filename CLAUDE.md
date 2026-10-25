@@ -330,6 +330,52 @@ The `calorine.nep` module handles the NEP model file format (NEP4, QNEP and TNEP
 `get_descriptors()` and `get_potential_forces_and_virials()`.
 NEP4 is the only version calorine reads, enforced by `_require_nep4`.
 
+calorine reads `nep.txt` and `nep.restart` in format 1 of GPUMD, described in
+`potentials/nep/nep_model_format.md` of GPUMD, and in the legacy format.
+`_is_format_1` tells them apart by the first token, `nep` in format 1 and a token such as
+`nep4_zbl` in the legacy format.
+`_get_format_1_contents` returns the header dict of the legacy reader, with the model type taken
+from the `model` field, and the values of the blocks `parameters`, `q_scaler` and
+`zbl_parameters` in this order.
+The block `parameters` holds the descriptor parameters in the order of format 1.
+The reader of format 1 follows `NEP_File::read` and `NEP_Model_File` of GPUMD (`src/utilities/nep_file.cu`, `nep_model_file.cu`).
+It takes the first token and the species in any case, returns the species as the symbols of the elements from H to Pu, and accepts a comment on the first line.
+`_parse_double` reads a number as `NEP_File::parse_double` does, a finite decimal number that does not round to zero unless it is zero.
+`_is_float_value` adds the range of single precision, compared in double precision as `to_float` of GPUMD compares it.
+`_is_block_value` applies both to a single value.
+`_get_block_values` checks the values of a block together with NumPy and calls
+`_is_block_value` one value at a time only for a value that rounds to zero and to report
+the first value that fails.
+`_get_format_1_header`, which `_get_nep_header` and `_get_network_architecture` call, reads
+the first line and the fields up to the first block, and reads the whole file only when
+`model` or `ann` is not among them.
+It leaves the values to the reader that follows, which is the C++ reader in `_setup_nepy`.
+`_read_format_1_fields` reads the fields with the counts and the ranges of `NEP_Model_File`, the floats through both checks and the energy references through `_parse_double`.
+`_check_format_1_zbl` compares the ZBL cutoffs after the conversion to single precision, as GPUMD does.
+A block `zbl_parameters` is rejected unless the model uses flexible ZBL, since GPUMD reports it as an unhandled block.
+A restart in format 1 is read as tokens, as `read_nep_restart_file` of GPUMD reads it, with non-negative standard deviations.
+Format 1 stores the descriptor parameters with the pair of species first, which
+`_sort_descriptor_parameters(..., pair_major=True)` reads.
+`Model.energy_reference` holds the reference energy of each species, which format 1 holds for
+every model with an energy and GPUMD adds to the energy of each atom.
+A legacy file is read with references of zero, and a dipole or polarizability model has `None`.
+A restart in format 1 holds the energy references as well, and `read_restart` rejects one whose
+references differ from those of the model.
+`Model.write` and `Model.write_restart` write format 1 with the fields and records in the order of
+`write_nep_header` and `write_nep_restart` in `src/main_nep/common/nep_io.cu` of GPUMD.
+`Model._format_1_model_name` gives the field `model`, and `_descriptor_parameter_values` the
+descriptor parameters with the pair of species first.
+Format 1 rejects typewise cutoffs for `qnep1` and `qnep2`, and so does `Model.write`.
+`Model.write` builds the lines in memory and parses them with `_get_format_1_contents`,
+and `Model._restart_lines` parses its lines with `_get_format_1_restart_contents`, so a
+file that calorine or GPUMD would not read back is refused before any file is opened.
+`Model._energy_reference_values` raises unless `energy_reference` is `None` or holds
+exactly the species of the model.
+`tests/nep_models/format_1/` holds the models of `tests/nep_models/` converted with
+`potentials/nep/nep_model_converter.py` of GPUMD, and `nep_PbTe_energy_reference` and
+`qnep_PbTe_energy_reference`, the models and restarts of `examples/nep_train/` and
+`examples/qnep_train/` of GPUMD at commit `8be67ece`, whose references GPUMD fitted.
+
 `Model.model_type` is one of `potential`, `potential_with_charges`, `dipole`, `polarizability` and
 `temperature`.
 A temperature model (`nep4_temperature` or `nep4_zbl_temperature`, `model_type 3` in `nep.in`)
@@ -357,7 +403,10 @@ malformed `ANN` line on a second hidden layer.
 `get_potential_forces_and_virials` lets a temperature model pass its model type check, since
 `_setup_nepy` refuses it with the more specific message.
 `GPUNEP.__init__` refuses both as well.
-The NEP class of gpumd (`src/force/nep.cu`) reads only the first value of the `ANN` line.
+The NEP class of gpumd (`src/force/nep.cu`) reads only the first value of the `ANN` line of a
+legacy file.
+For a file in format 1, gpumd rejects two hidden layers with "Native MD supports only one hidden
+layer" (`src/utilities/nep_model_file_md.cu`).
 gpumd takes the temperature input of a temperature model from the target temperature of the
 ensemble (`main_gpumd/run.cu`), and the single point of `GPUNEP` runs `nve`, which sets none.
 Both checks take the header from `_get_network_architecture`, which stops at the `ANN` line.
@@ -383,8 +432,9 @@ it is set.
 There are no `radial_typewise_cutoff_factor`/`angular_typewise_cutoff_factor` counterparts, since
 `nep.txt` carries no such fields.
 
-A flexible ZBL potential is marked by `zbl 0 0` and appends a table after `q_scaler`, 10 values
-per pair of species in the order 1-1, 1-2, ..., n-n.
+A flexible ZBL potential is marked by `zbl 0 0` and holds a table, 10 values per pair of species in
+the order 1-1, 1-2, ..., n-n, in the block `zbl_parameters` of format 1 and after `q_scaler` in
+the legacy format.
 `read_model()` reads it into `Model.zbl_parameters`, keyed by pair, and `Model.write()` writes it
 back, with `_flexible_zbl_pairs` as the one definition of the pair order.
 `_is_flexible_zbl` decides from `Model.zbl` alone whether a model is flexible, and every consumer
@@ -396,8 +446,8 @@ The table is excluded from `n_parameters`, being fixed by `zbl.in` instead of tr
 `_flexible_zbl_rows` takes each pair in either order of its species, so `reorder` leaves the table
 as it is, while `remove_species` drops the pairs of the removed species and `add_species` refuses
 such a model.
-`nep` reads the table from `zbl.in` instead of `nep.txt`, which `Model.write_nepfile` writes next
-to `nep.in`.
+`nep` trains with the table of `zbl.in`, which `Model.write_nepfile` writes next to `nep.in`, and
+predicts with the table of `nep.txt`.
 
 `Model.charge_mode` (0, 1 or 2) records which qNEP Ewald-summation variant a
 `potential_with_charges` model uses, meaning real plus reciprocal space or reciprocal space only,
@@ -405,15 +455,17 @@ and round-trips through `read_model()` and `Model.write()`.
 `augment(charge_head=True, charge_mode=...)` sets it when promoting a `potential` model to
 `potential_with_charges`, and requires a `potential` model and a `charge_mode` of 1 or 2.
 
-The float-valued header fields (`cutoff` and `zbl`) go through `_format_header_float`, which uses
-`%g` as GPUMD does, so a cutoff of 6 is written as `6` rather than `6.0`, and falls back to full
-precision where `%g` would lose digits.
-`test_write_reproduces_nep_txt` pins the whole file against every model in `tests/nep_models/`,
-collected by glob so a fixture added later is covered.
-It compares after `rstrip`, since GPUMD writes a trailing space after the last element on the type
-line that calorine deliberately does not reproduce.
+The float-valued fields (`cutoff` and `zbl`) and the values of the blocks and of `nep.restart` go
+through `_format_header_float`, which uses `%.9g` as GPUMD does, so a cutoff of 6 is written as `6`
+rather than `6.0`, and falls back to full precision where `%.9g` would lose digits.
+A model in double precision is thus written without loss, and a file of GPUMD is reproduced.
+`test_write_reproduces_nep_txt` pins the written file against the converted copy in format 1 of
+every model in `tests/nep_models/`, collected by glob so a fixture added later is covered, and
+compares the numbers by value, since the converter keeps the digits of the legacy file.
 `nep4_old_style_polarizability_header.txt` is excluded there, being the fixture for the
 polarizability header error that `read_model` raises on purpose.
+`test_write_reproduces_files_of_gpumd` pins the text of `nep.txt` and `nep.restart` against the
+files that `nep` wrote.
 
 ### Restart sigma discipline
 
@@ -459,7 +511,7 @@ BEC components by `sqrt_eps_inf`.
 `None` when no restart is loaded.
 `Model.parameter_counts` is a per-component dict whose values are `{'total', 'frozen', 'unset'}`
 with a restart loaded and `{'total'}` only without one.
-A useful invariant, which holds for all 23 readable models in `tests/nep_models/`: the
+A useful invariant, which holds for all 28 readable models in `tests/nep_models/`: the
 `parameter_counts` totals plus `len(q_scaler)` equal `n_parameters`.
 
 ### Registering a new parameter head
@@ -646,6 +698,20 @@ Nothing in `src/nepy/` calls `exit`.
 An `exit` call ends the Python interpreter without a message, since `CPUNEP` and `_setup_nepy`
 send the output of the backend to a temporary file or to `os.devnull`.
 
+`NEP::init_from_file` reads `nep.txt` in format 1 and in the legacy format.
+For format 1, `read_format_1_records` collects the fields and the blocks first, and
+`get_header_line` returns the line of a field by its name, which the legacy branch reads in
+order instead, so that both formats go through the same checks of the header values.
+The descriptor parameters of format 1 are reordered into the layout of the legacy format, with the
+pair of types last, which the evaluation indexes.
+For format 1 the C++ reader applies the same rules to the first line, the elements, the cutoffs of `qnep1` and `qnep2` and the ZBL cutoffs, and `NEPY` maps the atoms to the types through `NEP::element_list`, which holds the normalized symbols.
+It rejects a value of a block outside the range of single precision and a block `zbl_parameters` without flexible ZBL.
+`check_format_1_fields` reads the fields of format 1 with the counts, the ranges and the precision of `NEP_Model_File`, as `_read_format_1_fields` does, before the parsing that format 1 shares with the legacy format.
+`_setup_nepy` relies on it, since `_get_format_1_header` does not read the values.
+A comment on the first line is accepted in format 1 only, as in `read_model`.
+`NEP::energy_reference` holds the reference energy of each type, zero for a legacy file, and both
+`NEP::compute` methods start the energy of each atom from it.
+`compute_for_lammps` does not add it.
 `NEP::init_from_file` checks each header value against the fixed-size arrays it sizes
 (`NUM_ELEMENTS`, `MAX_NUM_N`, `MAX_DIM`, `MAX_DIM_ANGULAR`, `MAX_NEURON`, `NUM_OF_ABC` and
 `zbl.para`), since a larger value overruns them without an error.
@@ -661,6 +727,9 @@ matplotlib may set for the process.
 calculator and NEP module tests.
 The charge-model files are `nep_cm0.txt` (standard NEP4), `nep_cm1.txt` (`nep4_charge1`),
 `nep_cm2.txt` (`nep4_charge2`) and `qnep_BTO.txt` (also `nep4_charge1`).
+`nep4_charge_vdw_BaTiO.txt` and `nep4_zbl_charge_vdw_BaTiO.txt` are the combined charge and van der
+Waals models that `_write_charge_vdw_model` in `tests/test_nep_model.py` builds from `nep_cm2.txt`.
+Their copies in `format_1/` were written by `nep_model_converter.py` of GPUMD.
 `nep4_old_style_polarizability_header.txt` is the fixture for a header `read_model` rejects, and is
 the only unreadable one.
 
@@ -802,10 +871,13 @@ Re-check the commit before relying on this, since it is a snapshot of a reposito
 
 - `charge_mode` accepts 0, 1 or 2 only, mode 3 having been removed in May 2026.
   Both modes 1 and 2 use `NEP_Charge` (Ewald summation, `nep_charge.cu`).
-- `nep` checks that the hyperparameters `nep.in` implies, defaults included, agree with a `nep.txt`
-  supplied alongside it, and reports a disagreement naming the keyword (`d7bc26d3`, guarded by
-  `tests_pytest/test_nep_model_consistency.py`).
-- `nep` writes `nep4_charge1`/`nep4_charge2` headers, plus an optional `_zbl`, to `nep.txt`.
+- In prediction mode and with `import_q_scaler`, `nep` checks that the hyperparameters `nep.in`
+  implies, defaults included, agree with the `nep.txt` supplied alongside it, and reports a
+  disagreement naming the keyword (guarded by `tests_pytest/test_nep_model_consistency.py`).
+  Training ignores a `nep.txt` in its directory (`8be67ece`).
+- `nep` writes `nep.txt` and `nep.restart` in format 1, with `model qnep1` or `model qnep2` for a
+  charge model (`8be67ece`).
+  `nep` reads format 1 only, while `gpumd` reads both formats (`src/main_nep/common/nep_io.cu`).
 - An optional second parameter `flip_charge` (0 or 1) may follow the mode number in `nep.in`.
 - `l_max` in `nep.in` accepts up to 7 values:
   `L_max [has_q_222] [has_q_1111] [has_q_112] [has_q_123] [has_q_233] [has_q_134]`.
@@ -840,6 +912,14 @@ name starts with `feat/`, `dev/` or `doc/`, or with `worktree-feat`, `worktree-d
 `worktree-doc` followed by `/`, `-` or nothing, at `/<slug of the branch>/` beside the main
 site, as a parallel deployment of GitLab Pages.
 The tutorial notebooks run under `pytest --nbmake` on a GPU runner, as a manual job.
+
+The jobs on `$STABLE_IMAGE` run the `gpumd` and `nep` executables built into that image from
+`Dockerfile`.
+No job builds that image, so it is built and pushed by hand, and a change of the GPUMD checkout
+in `Dockerfile` takes effect only after that.
+The registry keeps one such image, which every branch uses, since the images are large.
+`Dockerfile` checks out a commit of GPUMD, since no release of GPUMD reads `nep.txt` in format 1.
+`scheduled:build-gpumd` builds `$SCHEDULED_IMAGE` from `Dockerfile.scheduled` with GPUMD master.
 
 The `test:py3XX` jobs cover the python versions declared in `pyproject.toml`.
 They install from source in a plain `python:$PYTHON_VERSION` image, so the C++ extension is

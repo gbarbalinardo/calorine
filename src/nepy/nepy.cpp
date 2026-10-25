@@ -66,9 +66,8 @@ NEPY::NEPY(const std::string &model_filename, int N_atoms,
   atom.cell = cell;
   atom.type.resize(atom.N);
 
-  std::vector<std::string> model_atom_symbols =
-      _getAtomSymbols(model_filename); // load atom symbols used in model
-  _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
+  // the symbols of the model as its reader normalized them
+  _convertAtomTypeNEPIndex(atom.N, atom_symbols, nep.element_list, atom.type);
 }
 
 std::vector<double> NEPY::getDescriptors() {
@@ -489,29 +488,6 @@ NEPY::getPotentialForcesVirialsAndCharges() {
   return std::make_tuple(potential, force, virial, charge, bec);
 }
 
-std::vector<std::string> NEPY::_getAtomSymbols(std::string model_filename) {
-  /**
-   @brief Fetches atomic symbols
-   @details This function fetches the atomic symbols from the header of a NEP
-   model. These are later used to ensure consistent indices for the atom types.
-   @param model_filename Path to the NEP model (/path/nep.txt).
-   */
-  std::ifstream input_potential(model_filename);
-  if (!input_potential.is_open()) {
-    throw std::runtime_error("Cannot open " + model_filename + ".");
-  }
-  std::string potential_name;
-  input_potential >> potential_name;
-  int number_of_types;
-  input_potential >> number_of_types;
-  std::vector<std::string> atom_symbols(number_of_types);
-  for (int n = 0; n < number_of_types; ++n) {
-    input_potential >> atom_symbols[n];
-  }
-  input_potential.close();
-  return atom_symbols;
-}
-
 void NEPY::_convertAtomTypeNEPIndex(int N,
                                     std::vector<std::string> atom_symbols,
                                     std::vector<std::string> model_atom_symbols,
@@ -587,9 +563,8 @@ void NEPY::setSymbols(std::vector<std::string> atom_symbols) {
    @param atom_symbols        List of symbols.
   */
   _requireSize("atom symbols", atom_symbols.size(), (std::size_t)atom.N);
-  std::vector<std::string> model_atom_symbols =
-      _getAtomSymbols(model_filename); // load atom symbols used in model
-  _convertAtomTypeNEPIndex(atom.N, atom_symbols, model_atom_symbols, atom.type);
+  // the symbols of the model as its reader normalized them
+  _convertAtomTypeNEPIndex(atom.N, atom_symbols, nep.element_list, atom.type);
 }
 
 void checkDFTD3Functional(const std::string &functional) {

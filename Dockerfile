@@ -63,13 +63,13 @@ RUN pip3 install --no-cache-dir --break-system-packages \
     seekpath \
     git+https://gitlab.com/materials-modeling/dynasor.git
 
-# Install GPUMD
+# Install GPUMD at a commit, since no release of GPUMD reads nep.txt in format 1
 RUN \
   git clone https://github.com/brucefan1983/GPUMD.git && \
   cd GPUMD && \
-  git checkout v5.8 && \
+  git checkout 30a6db02e36494b8bba71c9fa1d1a68627604961 && \
   cd src && \
-  make CFLAGS="-std=c++17 -O3 -arch=sm_80 -DDEBUG" -j4 && \
+  make CFLAGS="-std=c++17 -O3 -arch=sm_80 -DDEBUG" -j4 gpumd nep && \
   mv gpumd nep /usr/local/bin/ && \
   cd ../.. && \
   rm -fr GPUMD

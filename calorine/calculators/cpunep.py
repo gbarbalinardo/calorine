@@ -21,8 +21,9 @@ class CPUNEP(Calculator):
     """This class provides an ASE calculator for `nep_cpu`,
     the in-memory CPU implementation of GPUMD.
 
-    Potential, dipole, polarizability and qNEP models are read, as are the van der Waals
-    models ``nep4_vdw`` and ``nep4_zbl_vdw``.
+    Potential, dipole, polarizability and qNEP models are read, as are van der Waals models,
+    ``model nep_vdw`` in format 1 of ``nep.txt`` and ``nep4_vdw`` and ``nep4_zbl_vdw`` in the
+    legacy format.
     A van der Waals model adds its dispersion term to the energy, forces and stress.
     That term is a reciprocal-space sum whose cost grows as the number of atoms times the
     volume of the cell, so it is slow for large cells and for a molecule in a large box.
