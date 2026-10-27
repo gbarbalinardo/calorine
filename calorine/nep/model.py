@@ -253,46 +253,6 @@ def _write_lines(filename: str, lines: list[str]) -> None:
         f.write(''.join(f'{line}\n' for line in lines))
 
 
-def _get_model_type(first_row: list[str]) -> str:
-    """Parses a the first row of a ``nep.txt`` file, and returns the
-    type of NEP model. Available types are `potential`, `potential_with_charges`,
-    `dipole`, `polarizability`, and `temperature`.
-
-    Parameters
-    ----------
-    first_row
-        First row of a NEP file, split by white space.
-    """
-    model_type = first_row[0]
-    if 'charge' in model_type:
-        return 'potential_with_charges'
-    elif 'dipole' in model_type:
-        return 'dipole'
-    elif 'polarizability' in model_type:
-        return 'polarizability'
-    elif 'temperature' in model_type:
-        return 'temperature'
-    return 'potential'
-
-
-def _get_charge_mode(model_type_token: str) -> int:
-    """Parses the charge_mode (0, 1, or 2) from the first token of a ``nep.txt``
-    header line, e.g. ``nep4_charge1``, ``nep4_zbl_charge2``. Returns 0 for
-    non-charge models.
-    Returns 2 for a combined charge and van der Waals model (``nep4_charge_vdw``), whose
-    electrostatics are those of charge mode 2.
-
-    Parameters
-    ----------
-    model_type_token
-        First token of the first row of a NEP file (``flds[0]``).
-    """
-    if model_type_token.endswith('_charge_vdw'):
-        return 2
-    match = re.search(r'charge(\d+)', model_type_token)
-    return int(match.group(1)) if match else 0
-
-
 def _parse_nep_version(token: str) -> int:
     """Extracts the integer NEP version from a header token such as ``nep4``."""
     return int(token.replace('nep', '').split('_')[0])
@@ -318,8 +278,9 @@ def _get_network_architecture(filename: str) -> tuple[str, int]:
     if _is_format_1(filename):
         header = _get_nep_header(filename)
         return header['model_type'], header['ANN'][1]
+    model_type = _get_nep_header(filename)['model_type']
     with open(filename) as f:
-        model_type = _get_model_type(f.readline().split() or [''])
+        f.readline()
         for line in f:
             fields = line.split()
             if len(fields) < 2:
@@ -372,6 +333,35 @@ def _get_nep_header(filename: str) -> dict:
     return _parse_first_line(flds)
 
 
+# the first tokens of the legacy format that GPUMD and the C++ backend read, with the model
+# type, the charge mode and the van der Waals flag of `Model` and whether a zbl line follows
+_LEGACY_MODELS = {
+    'nep4': ('potential', 0, False, False),
+    'nep4_zbl': ('potential', 0, False, True),
+    'nep4_temperature': ('temperature', 0, False, False),
+    'nep4_zbl_temperature': ('temperature', 0, False, True),
+    'nep4_charge1': ('potential_with_charges', 1, False, False),
+    'nep4_zbl_charge1': ('potential_with_charges', 1, False, True),
+    'nep4_charge2': ('potential_with_charges', 2, False, False),
+    'nep4_zbl_charge2': ('potential_with_charges', 2, False, True),
+    'nep4_dipole': ('dipole', 0, False, False),
+    'nep4_polarizability': ('polarizability', 0, False, False),
+    'nep4_vdw': ('potential', 0, True, False),
+    'nep4_zbl_vdw': ('potential', 0, True, True),
+    'nep4_charge_vdw': ('potential_with_charges', 2, True, False),
+    'nep4_zbl_charge_vdw': ('potential_with_charges', 2, True, True),
+}
+
+
+def _get_legacy_model(token: str) -> tuple[str, int, bool, bool]:
+    """Returns the entry of :data:`_LEGACY_MODELS` for the first token of a ``nep.txt`` file
+    in the legacy format."""
+    _require_nep4(_parse_nep_version(token))
+    if token not in _LEGACY_MODELS:
+        raise ValueError(f'{token} is an unsupported NEP model.')
+    return _LEGACY_MODELS[token]
+
+
 # the model types of the `model` field of format 1, with the model type, the charge mode and
 # the van der Waals flag of `Model`
 _FORMAT_1_MODELS = {
@@ -384,6 +374,7 @@ _FORMAT_1_MODELS = {
     'nep_vdw': ('potential', 0, True),
     'qnep2_vdw': ('potential_with_charges', 2, True),
 }
+_FORMAT_1_MODEL_NAMES = {value: name for name, value in _FORMAT_1_MODELS.items()}
 
 # the fields and blocks of format 1, which `nep_model_format.md` in `potentials/nep/` of GPUMD
 # describes
@@ -773,14 +764,13 @@ def _parse_first_line(flds: list[str]) -> dict:
     flds
         First line of a NEP file, split by white space.
     """
-    version = _parse_nep_version(flds[0])
-    _require_nep4(version)
+    model_type, charge_mode, vdw, _ = _get_legacy_model(flds[0])
     return dict(
-        version=version,
+        version=4,
         types=flds[2:],
-        model_type=_get_model_type(flds),
-        charge_mode=_get_charge_mode(flds[0]),
-        vdw=_get_vdw(flds[0]),
+        model_type=model_type,
+        charge_mode=charge_mode,
+        vdw=vdw,
         model_token=flds[0],
     )
 
@@ -800,18 +790,6 @@ def _check_model_is_supported(header: dict) -> None:
             '``nep4_charge_vdw`` and ``nep4_zbl_charge_vdw`` in the legacy format) are not '
             'supported.'
         )
-
-
-def _get_vdw(model_type_token: str) -> bool:
-    """Parses whether a model carries an environment-dependent van der Waals term from the
-    first token of a ``nep.txt`` header line, e.g. ``nep4_vdw``, ``nep4_zbl_vdw``.
-
-    Parameters
-    ----------
-    model_type_token
-        First token of the first row of a NEP file (``flds[0]``).
-    """
-    return model_type_token.endswith('_vdw')
 
 
 def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
@@ -835,7 +813,7 @@ def _get_nep_contents(filename: str) -> tuple[dict, list[float]]:
             flds = line.split()
             if len(flds) == 0:
                 raise IOError(f'Empty line number {k}')
-            if k == 0 and 'zbl' in flds[0]:
+            if k == 0 and flds[0].startswith('nep') and _get_legacy_model(flds[0])[3]:
                 nheader += 1
             if k < nheader:
                 header.append(tuple(flds))
@@ -2614,9 +2592,10 @@ class Model:
         ValueError
             If the network weights or ``q_scaler`` do not match the architecture that
             :attr:`model_type`, :attr:`n_neuron` and :attr:`n_neuron_second_layer` describe,
-            if a model with charges has typewise cutoffs, which format 1 does not allow, or if
-            the file would hold a value that GPUMD does not read, such as a parameter outside
-            the range of single precision.
+            if :attr:`model_type`, :attr:`charge_mode` and :attr:`vdw` describe no model of
+            format 1, if a model with charges has typewise cutoffs, which format 1 does not
+            allow, or if the file would hold a value that GPUMD does not read, such as a
+            parameter outside the range of single precision.
             Neither file is written then.
             The restart is refused for the reasons given in :meth:`write_restart`.
         """
@@ -2678,11 +2657,11 @@ class Model:
 
     def _format_1_model_name(self) -> str:
         """Returns the value of the field ``model`` of format 1 for this model."""
-        if self.model_type == 'potential_with_charges':
-            return 'qnep2_vdw' if self.vdw else f'qnep{self.charge_mode}'
-        if self.model_type == 'potential':
-            return 'nep_vdw' if self.vdw else 'nep'
-        return f'nep_{self.model_type}'
+        key = (self.model_type, self.charge_mode, self.vdw)
+        if key not in _FORMAT_1_MODEL_NAMES:
+            raise ValueError(f'No NEP model has model_type {self.model_type}, charge_mode '
+                             f'{self.charge_mode} and vdw {self.vdw}.')
+        return _FORMAT_1_MODEL_NAMES[key]
 
     def read_restart(self, filename: str):
         """Parses a file in `nep.restart` format and saves the

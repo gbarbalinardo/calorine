@@ -580,6 +580,29 @@ def test_invalid_zbl_line_raises(tmp_path, line, rule):
     assert rule in str(e.value)
 
 
+@pytest.mark.parametrize('header_lines', [
+    ['nep4_charge3 3 Ba Ti O'],
+    ['nep4_zbl_charge3 3 Ba Ti O', 'zbl 1 2'],
+])
+def test_charge_mode_3_raises(tmp_path, header_lines):
+    """GPUMD does not support charge mode 3, which both the backend and the Python reader of
+    the header refuse."""
+    lines = Path('tests/nep_models/nep_cm1.txt').read_text().split('\n')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(header_lines + lines[1:]))
+    positions = [[0, 0, 0], [0.5, 0.5, 0.5], [0, 0.5, 0.5], [0.5, 0, 0.5], [0.5, 0.5, 0]]
+    structure = Atoms('BaTiO3', scaled_positions=positions, pbc=True, cell=3 * [3.9])
+    token = header_lines[0].split()[0]
+    with pytest.raises(RuntimeError, match=f'{token} is an unsupported NEP model'):
+        _nepy.NEPY(str(p), len(structure), structure.cell.flatten().tolist(),
+                   structure.get_chemical_symbols(), structure.positions.T.flatten().tolist(),
+                   structure.get_masses().tolist())
+    with pytest.raises(ValueError, match=f'{token} is an unsupported NEP model'):
+        get_descriptors(structure, model_filename=str(p))
+    with pytest.raises(ValueError, match=f'{token} is an unsupported NEP model'):
+        CPUNEP(str(p), atoms=structure)
+
+
 @pytest.mark.parametrize('model, index, line', [
     ('nep4_PbTe.txt', 1, 'cutoff 8 4 74.0 10.0'),
     ('nep4_PbTe.txt', 1, 'cutoff 8 8 74 10'),
