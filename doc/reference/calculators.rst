@@ -15,7 +15,7 @@ CPU calculator
 --------------
 
 .. autoclass:: CPUNEP
-   :members: set_atoms, get_descriptors, get_dipole_gradient, get_polarizability, get_polarizability_gradient, dftd3, get_born_effective_charges
+   :members: set_atoms, get_descriptors, get_dipole_gradient, get_polarizability, get_polarizability_gradient, set, get_born_effective_charges
 
 van der Waals models
 ~~~~~~~~~~~~~~~~~~~~
@@ -35,7 +35,7 @@ GPU calculator
 --------------
 
 .. autoclass:: GPUNEP
-   :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command, dftd3, get_born_effective_charges, get_potential_energy_and_stresses_from_file, get_forces_from_file, get_charges_and_becs_from_file
+   :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command, set, get_born_effective_charges, get_potential_energy_and_stresses_from_file, get_forces_from_file, get_charges_and_becs_from_file
 
 
 Temperature models

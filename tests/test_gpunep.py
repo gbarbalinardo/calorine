@@ -1,5 +1,6 @@
 import os
 import shutil
+import tempfile
 import warnings
 from fractions import Fraction
 
@@ -8,7 +9,7 @@ import pytest
 from ase import Atoms
 from ase.io import read
 from ase.build import bulk, molecule
-from ase.calculators.calculator import CalculationFailed, PropertyNotImplementedError
+from ase.calculators.calculator import CalculationFailed, Parameters, PropertyNotImplementedError
 
 from calorine.calculators import GPUNEP, CPUNEP
 from calorine.env import calorine_getenv
@@ -1375,23 +1376,23 @@ def _dftd3_lines(directory: str) -> list[list[str]]:
 
 
 def test_init_with_dftd3(dftd3, tmpdir):
-    """The settings are reported back, and the reported dict is a copy."""
-    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
-    assert calculator.dftd3 == dftd3
-    calculator.dftd3['functional'] = 'scan'
-    assert calculator.dftd3 == dftd3
+    """The settings are stored among the parameters with the functional in lower case."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dict(dftd3, functional='PBE'))
+    assert calculator.parameters['dftd3'] == dftd3
 
 
 def test_init_without_dftd3(tmpdir):
     """The settings are None when no correction is requested."""
-    assert GPUNEP(nep4_fname, directory=tmpdir).dftd3 is None
+    assert GPUNEP(nep4_fname, directory=tmpdir).parameters['dftd3'] is None
 
 
-def test_dftd3_cannot_be_assigned(dftd3, tmpdir):
-    """The settings are fixed when the calculator is created."""
-    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
-    with pytest.raises(AttributeError):
-        calculator.dftd3 = dftd3
+def test_init_with_invalid_dftd3_creates_no_directory(monkeypatch):
+    """Invalid settings are rejected before a temporary directory is created."""
+    def mkdtemp():
+        raise AssertionError('A temporary directory was created.')
+    monkeypatch.setattr(tempfile, 'mkdtemp', mkdtemp)
+    with pytest.raises(ValueError):
+        GPUNEP(nep4_fname, dftd3='pbe')
 
 
 @pytest.mark.parametrize(
@@ -1471,32 +1472,63 @@ def test_dftd3_is_recorded_among_the_parameters(dftd3, tmpdir):
     assert 'dftd3' not in GPUNEP(nep4_fname, directory=tmpdir).todict()
 
 
-def test_dftd3_cannot_be_set(dftd3, tmpdir):
-    """The settings cannot be changed through the parameter interface of ASE."""
+@pytest.mark.parametrize('with_initial_correction', [False, True])
+def test_set_dftd3(dftd3, custom_parameters, PbTe, tmpdir, with_initial_correction):
+    """Settings set on a calculator reach run.in, and the attached structure is kept."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir,
+                        dftd3=dftd3 if with_initial_correction else None)
+    calculator.set_atoms(PbTe)
+    calculator.results = {'energy': 0.0}
+
+    changed_parameters = calculator.set(dftd3=dict(functional='SCAN', potential_cutoff=10,
+                                                   coordination_number_cutoff=5))
+    assert changed_parameters == {'dftd3': dict(functional='scan', potential_cutoff=10.0,
+                                                coordination_number_cutoff=5.0)}
+    assert calculator.results == {}
+    calculator.run_custom_md(custom_parameters, only_prepare=True)
+    assert _dftd3_lines(calculator.directory) == [['dftd3', 'scan', '10.0', '5.0']]
+
+
+def test_set_dftd3_to_none(dftd3, custom_parameters, tmpdir):
+    """Setting the settings to None removes the correction."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    assert calculator.set(dftd3=None) == {'dftd3': None}
+    calculator._write_runfile(custom_parameters)
+    assert _dftd3_lines(calculator.directory) == []
+
+
+def test_set_dftd3_in_use_keeps_the_results(dftd3, tmpdir):
+    """Settings that normalize to those in use are no change, so the results are kept."""
+    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
+    calculator.results = {'energy': 0.0}
+    assert calculator.set(**calculator.todict()) == {}
+    assert calculator.set(dftd3=dict(functional='PBE', potential_cutoff=12.0,
+                                     coordination_number_cutoff=Fraction(6))) == {}
+    assert calculator.results == {'energy': 0.0}
+
+
+def test_set_invalid_dftd3(dftd3, tmpdir):
+    """Invalid settings are rejected by set as at creation, and the settings in use are kept."""
     calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
     with pytest.raises(ValueError) as e:
-        calculator.set(dftd3=dict(functional='scan', potential_cutoff=5,
-                                  coordination_number_cutoff=3))
-    assert 'fixed when the calculator is created' in str(e.value)
-    assert calculator.dftd3 == dftd3
+        calculator.set(dftd3=dict(dftd3, coordination_number_cutoff=0.5))
+    assert 'coordination_number_cutoff must be at least 1.0 Angstrom, not 0.5.' in str(e.value)
+    assert calculator.parameters['dftd3'] == dftd3
 
 
-def test_dftd3_in_use_can_be_set(dftd3, tmpdir):
-    """Setting the settings in use is accepted, so that the parameters can be set again."""
-    calculator = GPUNEP(nep4_fname, directory=tmpdir, dftd3=dftd3)
-    calculator.set(**calculator.todict())
-    calculator.set(dftd3=dict(functional='PBE', potential_cutoff=12.0,
-                              coordination_number_cutoff=Fraction(6)))
-    assert calculator.dftd3 == dftd3
-
-
-def test_dftd3_cannot_be_set_without_a_correction(dftd3, tmpdir):
-    """A correction cannot be added to a calculator created without one."""
+def test_set_dftd3_from_a_parameters_file(dftd3, tmpdir, tmp_path):
+    """Settings read from a parameters file are checked and normalized as when passed to set."""
+    filename = tmp_path / 'parameters.ase'
     calculator = GPUNEP(nep4_fname, directory=tmpdir)
+    Parameters(dftd3=dict(dftd3, coordination_number_cutoff=0.5)).write(filename)
     with pytest.raises(ValueError) as e:
-        calculator.set(dftd3=dftd3)
-    assert 'fixed when the calculator is created' in str(e.value)
-    assert calculator.dftd3 is None
+        calculator.set(parameters=filename)
+    assert 'coordination_number_cutoff must be at least 1.0 Angstrom' in str(e.value)
+    assert calculator.parameters['dftd3'] is None
+
+    Parameters(dftd3=dict(dftd3, functional='PBE')).write(filename)
+    assert calculator.set(parameters=filename) == {
+        'dftd3': dict(functional='pbe', potential_cutoff=12.0, coordination_number_cutoff=6.0)}
 
 
 def test_dftd3_functional_is_written_in_lower_case(custom_parameters, tmpdir):

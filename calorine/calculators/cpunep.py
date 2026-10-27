@@ -15,10 +15,10 @@ from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3, _require_temperature_model, _resolve_temperature, \
         _temperature_system_changes
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
-from ._dftd3 import DFTD3_KEYS, parse_dftd3
+from ._dftd3 import ParameterCheckMixin, dftd3_values, parse_dftd3
 
 
-class CPUNEP(Calculator):
+class CPUNEP(ParameterCheckMixin, Calculator):
     """This class provides an ASE calculator for `nep_cpu`,
     the in-memory CPU implementation of GPUMD.
 
@@ -38,7 +38,9 @@ class CPUNEP(Calculator):
     Parameters
     ----------
     model_filename : str
-        Path to file in ``nep.txt`` format with model parameters
+        Path to file in ``nep.txt`` format with model parameters.
+        The model is fixed when the calculator is created, and :func:`set` raises
+        :class:`ValueError` for a different file.
     atoms : Atoms
         Atoms to attach the calculator to
     label : str
@@ -53,7 +55,9 @@ class CPUNEP(Calculator):
         the cutoffs in Å, for example ``dict(functional='pbe', potential_cutoff=12,
         coordination_number_cutoff=6)``.
         The coordination number cutoff must not exceed the potential cutoff.
-        An unsupported functional raises :class:`ValueError` when the calculator is created.
+        An unsupported functional raises :class:`ValueError`.
+        The settings are stored in ``parameters['dftd3']`` with the functional in lower case
+        and the cutoffs as floats, and :func:`set` changes them.
         The energy is truncated at the potential cutoff without a switching function, as in
         GPUMD.
         Energy and forces change by a step as a pair crosses it, about 1e-4 eV per pair at
@@ -101,6 +105,7 @@ class CPUNEP(Calculator):
         'stress',
         'stresses',
     ]
+    default_parameters = dict(dftd3=None)
     debug = False
     nepy = None
     natoms = None
@@ -117,10 +122,6 @@ class CPUNEP(Calculator):
         temperature: float | None = None,
     ):
         self.debug = debug
-        self._dftd3 = parse_dftd3(dftd3)
-        if self._dftd3 is not None and self._dftd3[2] > self._dftd3[1]:
-            raise ValueError(f'The coordination number cutoff ({self._dftd3[2]} Å) must not '
-                             f'exceed the potential cutoff ({self._dftd3[1]} Å).')
 
         if not os.path.exists(model_filename):
             raise FileNotFoundError(f'{model_filename} does not exist.')
@@ -134,17 +135,9 @@ class CPUNEP(Calculator):
         self.nep_version = header['version']
         _require_temperature_model(self.model_type, temperature)
 
-        _check_model_is_supported(header)
+        self._is_vdw_model = header['vdw']
 
-        if self._dftd3 is not None:
-            if self.model_type != 'potential':
-                raise ValueError('The DFT-D3 dispersion correction is available for a potential '
-                                 f'model, and this model is of type {self.model_type}.')
-            if header['vdw']:
-                raise ValueError('The DFT-D3 dispersion correction is not available for a van der '
-                                 'Waals model, which carries its own dispersion term.')
-            # The extension holds the parameter table, and with it the supported names.
-            _nepy.check_dftd3_functional(self._dftd3[0])
+        _check_model_is_supported(header)
 
         # Set implemented properties -- not use class-level property
         # to avoid leaking state between calculator instances.
@@ -162,10 +155,14 @@ class CPUNEP(Calculator):
         elif self.model_type == 'temperature':
             self.implemented_properties.append('free_energy')
 
+        # Checked before Calculator.__init__ attaches the calculator to the structure, and again
+        # by set.
+        dftd3 = self._check_dftd3(dftd3)
+
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
         if atoms is not None:
             self.set_atoms(atoms)
-        parameters = {'model_filename': model_filename}
+        parameters = {'model_filename': self.model_filename, 'dftd3': dftd3}
         if temperature is not None:
             parameters['temperature'] = temperature
         Calculator.__init__(self, label=label, atoms=atoms, **parameters)
@@ -186,27 +183,21 @@ class CPUNEP(Calculator):
         s = f'{self.__class__.__name__}\n{parameters}{using_debug}'
         return s
 
-    def todict(self, skip_default: bool = True) -> dict[str, Any]:
-        """Return the parameters of the calculator, including the DFT-D3 settings in use."""
-        parameters = Calculator.todict(self, skip_default=skip_default)
-        parameters.pop('dftd3', None)
-        if self._dftd3 is not None:
-            parameters['dftd3'] = self.dftd3
-        return parameters
-
-    def set(self, **kwargs):
-        """Set parameters as defined by the ASE calculator interface.
-
-        Raises ``ValueError`` for ``dftd3`` settings other than those in use, since they are
-        fixed when the calculator is created.
-        """
-        if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
-            raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
+    def _check_parameters(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Validate the keyword arguments of ``set`` and return them in normalized form."""
+        if 'model_filename' in kwargs:
+            model_filename = kwargs['model_filename']
+            if not (os.path.exists(model_filename)
+                    and os.path.samefile(model_filename, self.model_filename)):
+                raise ValueError(f'The model is fixed when the calculator is created, as '
+                                 f'{self.model_filename}. Create a new calculator for '
+                                 f'{model_filename}.')
+            # Another spelling of the same file is no change.
+            kwargs['model_filename'] = self.model_filename
+        if 'dftd3' in kwargs:
+            kwargs['dftd3'] = self._check_dftd3(kwargs['dftd3'])
         _require_temperature_model(self.model_type, kwargs.get('temperature'))
-        changed_parameters = Calculator.set(self, **kwargs)
-        if 'temperature' in changed_parameters:
-            self.results = {}
-        return changed_parameters
+        return kwargs
 
     def check_state(self, atoms: Atoms, tol: float = 1e-15) -> list[str]:
         """Returns the changes to ``atoms`` since the last calculation, including a change of
@@ -222,14 +213,24 @@ class CPUNEP(Calculator):
             return None
         return _resolve_temperature(self.atoms, self.parameters.get('temperature'))
 
-    @property
-    def dftd3(self) -> dict[str, Any] | None:
-        """Settings for the DFT-D3 dispersion correction, fixed when the calculator is created.
-        None if no correction is applied.
-        """
-        if self._dftd3 is None:
+    def _check_dftd3(self, dftd3: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Validate DFT-D3 settings for this model and return them in normalized form."""
+        dftd3 = parse_dftd3(dftd3)
+        if dftd3 is None:
             return None
-        return dict(zip(DFTD3_KEYS, self._dftd3))
+        if dftd3['coordination_number_cutoff'] > dftd3['potential_cutoff']:
+            raise ValueError('The coordination number cutoff '
+                             f'({dftd3["coordination_number_cutoff"]} Å) must not exceed the '
+                             f'potential cutoff ({dftd3["potential_cutoff"]} Å).')
+        if self.model_type != 'potential':
+            raise ValueError('The DFT-D3 dispersion correction is available for a potential '
+                             f'model, and this model is of type {self.model_type}.')
+        if self._is_vdw_model:
+            raise ValueError('The DFT-D3 dispersion correction is not available for a van der '
+                             'Waals model, which carries its own dispersion term.')
+        # The extension holds the parameter table, and with it the supported names.
+        _nepy.check_dftd3_functional(dftd3['functional'])
+        return dftd3
 
     def _setup_nepy(self):
         """
@@ -431,9 +432,9 @@ class CPUNEP(Calculator):
             if 'charge' in self.model_type:
                 energies, forces, virials, charges, becs = \
                     self.nepy.get_potential_forces_virials_and_charges()
-            elif self._dftd3 is not None:
-                energies, forces, virials = \
-                    self.nepy.get_potential_forces_and_virials_with_dftd3(*self._dftd3)
+            elif self.parameters['dftd3'] is not None:
+                energies, forces, virials = self.nepy.get_potential_forces_and_virials_with_dftd3(
+                    *dftd3_values(self.parameters['dftd3']))
             else:
                 energies, forces, virials = self.nepy.get_potential_forces_and_virials()
 
