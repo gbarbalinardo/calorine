@@ -241,6 +241,40 @@ def test_read_potential_nep4_pbte():
     assert potential.n_neuron == 30
 
 
+@pytest.mark.parametrize('charge_mode', [1, 2])
+def test_read_model_zbl_charge(tmp_path, charge_mode):
+    """read_model reads the charge mode and the ZBL cutoffs of a legacy qNEP header with ZBL."""
+    lines = Path(f'tests/nep_models/nep_cm{charge_mode}.txt').read_text().split('\n')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join([f'nep4_zbl_charge{charge_mode} 3 Ba Ti O', 'zbl 1 2'] + lines[1:]))
+    model = read_model(p)
+    assert model.model_type == 'potential_with_charges'
+    assert model.charge_mode == charge_mode
+    assert model.zbl == (1.0, 2.0)
+    assert not model.vdw
+
+
+@pytest.mark.parametrize('header_lines', [
+    ['nep4_charge3 3 Ba Ti O'],
+    ['nep4_zbl_charge3 3 Ba Ti O', 'zbl 1 2'],
+    ['nep4_charge0 3 Ba Ti O'],
+    ['nep4_charge 3 Ba Ti O'],
+    ['nep4_charge01 3 Ba Ti O'],
+    ['nep4_charge1_charge3 3 Ba Ti O'],
+    ['nep4_dipole_charge1 3 Ba Ti O'],
+    ['nep4_zbl_dipole 3 Ba Ti O', 'zbl 1 2'],
+])
+def test_read_model_rejects_unsupported_model_token(tmp_path, header_lines):
+    """read_model accepts the first tokens of the legacy format that GPUMD and the C++ backend
+    read, and no others."""
+    lines = Path('tests/nep_models/nep_cm1.txt').read_text().split('\n')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(header_lines + lines[1:]))
+    token = header_lines[0].split()[0]
+    with pytest.raises(ValueError, match=f'{token} is an unsupported NEP model'):
+        read_model(p)
+
+
 @pytest.mark.parametrize('charge_mode', [0, 1, 2])
 def test_read_model_charge(charge_mode):
     """Reads a qNEP nep.txt file"""
@@ -580,6 +614,22 @@ def test_write_charge_model_header_roundtrip(tmp_path, charge_mode):
     expected = Path(_format_1_file(nep_file)).read_text().splitlines()[:3]
     assert new_nep.read_text().splitlines()[:3] == expected
     assert expected[2] == f'model qnep{charge_mode}'
+
+
+@pytest.mark.parametrize('nep_file, model_type, charge_mode', [
+    ('nep_cm1.txt', 'potential_with_charges', 3),
+    ('nep_cm1.txt', 'potential_with_charges', 0),
+    ('nep_cm0.txt', 'potential', 1),
+])
+def test_write_rejects_model_absent_from_format_1(tmp_path, nep_file, model_type, charge_mode):
+    """Model.write refuses a model type, charge mode and van der Waals flag that name no model
+    of format 1."""
+    model = read_model(f'tests/nep_models/{nep_file}')
+    model.charge_mode = charge_mode
+    with pytest.raises(ValueError, match=f'No NEP model has model_type {model_type}, '
+                       f'charge_mode {charge_mode} and vdw False'):
+        model.write(tmp_path / 'nep.txt')
+    assert not (tmp_path / 'nep.txt').exists()
 
 
 @pytest.mark.parametrize(

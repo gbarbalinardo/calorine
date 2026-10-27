@@ -339,6 +339,16 @@ calorine reads `nep.txt` and `nep.restart` in format 1 of GPUMD, described in
 `potentials/nep/nep_model_format.md` of GPUMD, and in the legacy format.
 `_is_format_1` tells them apart by the first token, `nep` in format 1 and a token such as
 `nep4_zbl` in the legacy format.
+`_FORMAT_1_MODELS` maps the field `model` of format 1, and `_LEGACY_MODELS` the first token of
+the legacy format, to the model type, the charge mode and the van der Waals flag of `Model`.
+`_LEGACY_MODELS` also records whether a `zbl` line follows.
+It holds the tokens that `NEP::init_from_file` accepts and the temperature tokens that gpumd
+reads, and `read_model` refuses any other token.
+It also holds `nep4_charge_vdw` and `nep4_zbl_charge_vdw`, the tokens of a combined charge and
+van der Waals model, which neither of them reads.
+`read_model` reads such a model, and `_check_model_is_supported` refuses it in `CPUNEP` and
+`_setup_nepy`.
+A token added to `nep.cpp` belongs in that table as well.
 `_get_format_1_contents` returns the header dict of the legacy reader, with the model type taken
 from the `model` field, and the values of the blocks `parameters`, `q_scaler` and
 `zbl_parameters` in this order.
@@ -368,8 +378,9 @@ A restart in format 1 holds the energy references as well, and `read_restart` re
 references differ from those of the model.
 `Model.write` and `Model.write_restart` write format 1 with the fields and records in the order of
 `write_nep_header` and `write_nep_restart` in `src/main_nep/common/nep_io.cu` of GPUMD.
-`Model._format_1_model_name` gives the field `model`, and `_descriptor_parameter_values` the
-descriptor parameters with the pair of species first.
+`Model._format_1_model_name` gives the field `model` from the inverse of `_FORMAT_1_MODELS`,
+and refuses a model type, charge mode and van der Waals flag that name no model.
+`_descriptor_parameter_values` gives the descriptor parameters with the pair of species first.
 Format 1 rejects typewise cutoffs for `qnep1` and `qnep2`, and so does `Model.write`.
 `Model.write` builds the lines in memory and parses them with `_get_format_1_contents`,
 and `Model._restart_lines` parses its lines with `_get_format_1_restart_contents`, so a
@@ -708,9 +719,6 @@ than as ASE `Atoms` objects, unlike the phonon and elastic tools.
 
 The `_nepy` module is a pybind11 extension compiled from `src/nepy/nepy.cpp`, and it has to be
 rebuilt whenever the C++ source changes (see "Build and install" above).
-
-`src/nepy/nep.cpp` still carries a `charge_mode == 3` branch that nothing can reach, mode 3 being
-rejected by `read_structures` and gone from GPUMD.
 
 The backend reports an error by throwing an exception, which pybind11 raises in Python:
 `std::runtime_error` as `RuntimeError` and `std::invalid_argument` as `ValueError`.
