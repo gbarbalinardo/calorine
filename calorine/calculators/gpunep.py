@@ -18,7 +18,7 @@ from calorine.nep.nep import _require_temperature_model, _resolve_temperature, \
     _temperature_system_changes
 from ..env import calorine_getenv
 from ..gpumd import read_thermo, write_xyz
-from ._dftd3 import DFTD3_KEYS, parse_dftd3
+from ._dftd3 import DFTD3_KEYS, ParameterCheckMixin, dftd3_values, parse_dftd3
 
 
 # Where the standard output of GPUMD is kept when a directory is given.
@@ -72,6 +72,20 @@ def _find_previous_run_files(directory: str) -> list[str]:
                   if filename in _PREVIOUS_RUN_FILES or filename.endswith('.out'))
 
 
+def _check_dftd3(dftd3: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate DFT-D3 settings for GPUMD and return them in normalized form."""
+    dftd3 = parse_dftd3(dftd3)
+    if dftd3 is None:
+        return None
+    for key in DFTD3_KEYS[1:]:
+        if dftd3[key] < _MINIMUM_CUTOFF:
+            raise ValueError(f'{key} must be at least {_MINIMUM_CUTOFF} Angstrom, not '
+                             f'{dftd3[key]}. GPUMD divides the cell into bins of the cutoff '
+                             'and does not return for a cutoff far below an interatomic '
+                             'distance.')
+    return dftd3
+
+
 class GPUMDShellProfile(OldShellProfile):
     """This class provides an ASE calculator for NEP calculations with
     GPUMD.
@@ -100,7 +114,7 @@ class GPUMDShellProfile(OldShellProfile):
         super().__init__(command_with_gpus)
 
 
-class GPUNEP(FileIOCalculator):
+class GPUNEP(ParameterCheckMixin, FileIOCalculator):
     """This class provides an ASE calculator for NEP calculations with
     GPUMD.
 
@@ -144,6 +158,8 @@ class GPUNEP(FileIOCalculator):
         The keys are ``functional``, ``potential_cutoff`` and ``coordination_number_cutoff``,
         the two cutoffs in units of Angstrom.
         Example: ``dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6)``.
+        The settings are stored in ``parameters['dftd3']`` with the functional in lower case
+        and the cutoffs as floats, and :func:`set` changes them.
         GPUMD carries the list of functionals, documented under the ``dftd3`` keyword at
         https://gpumd.org, and implements the correction for a single GPU only.
         The dispersion energy is truncated at the potential cutoff without a switching
@@ -180,7 +196,7 @@ class GPUNEP(FileIOCalculator):
     # `self.profile` has been set up (see __init__ below).
     command = 'gpumd'
     base_implemented_properties = ['energy', 'forces', 'stress']
-    discard_results_on_any_change = True
+    default_parameters = dict(dftd3=None)
 
     # We use list of tuples to define parameters for
     # MD simulations. Looks like a dictionary, but sometimes
@@ -205,14 +221,8 @@ class GPUNEP(FileIOCalculator):
                  dftd3: dict[str, Any] | None = None,
                  temperature: float | None = None,
                  ):
-        self._dftd3 = parse_dftd3(dftd3)
-        if self._dftd3 is not None:
-            for key, cutoff in zip(DFTD3_KEYS[1:], self._dftd3[1:]):
-                if cutoff < _MINIMUM_CUTOFF:
-                    raise ValueError(f'{key} must be at least {_MINIMUM_CUTOFF} Angstrom, not '
-                                     f'{cutoff}. GPUMD divides the cell into bins of the cutoff '
-                                     'and does not return for a cutoff far below an interatomic '
-                                     'distance.')
+        # Checked before a temporary directory is created, and again by set.
+        dftd3 = _check_dftd3(dftd3)
         if command is None:
             command = calorine_getenv('GPUMD_COMMAND')
         if not os.path.exists(model_filename):
@@ -281,26 +291,17 @@ class GPUNEP(FileIOCalculator):
                                   directory=self._directory,
                                   label=label,
                                   atoms=atoms,
-                                  profile=profile)
-        if self._dftd3 is not None:
-            # Recorded among the parameters, so that a printed calculator and anything written
-            # from todict() name the correction the energy carries. It is written after the
-            # base class has run, since Calculator.__init__ resets the parameters to the
-            # defaults.
-            self.parameters['dftd3'] = self.dftd3
+                                  profile=profile,
+                                  dftd3=dftd3)
         if temperature is not None:
             self.parameters['temperature'] = temperature
 
-    def set(self, **kwargs):
-        """Set parameters as defined by the ASE calculator interface.
-
-        Raises ``ValueError`` for ``dftd3`` settings other than those in use, since they are
-        fixed when the calculator is created.
-        """
-        if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
-            raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
+    def _check_parameters(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Validate the keyword arguments of ``set`` and return them in normalized form."""
+        if 'dftd3' in kwargs:
+            kwargs['dftd3'] = _check_dftd3(kwargs['dftd3'])
         _require_temperature_model(self.model_type, kwargs.get('temperature'))
-        return FileIOCalculator.set(self, **kwargs)
+        return kwargs
 
     def check_state(self, atoms: Atoms, tol: float = 1e-15) -> list[str]:
         """Returns the changes to ``atoms`` since the last calculation, including a change of
@@ -308,17 +309,6 @@ class GPUNEP(FileIOCalculator):
         """
         return FileIOCalculator.check_state(self, atoms, tol) + _temperature_system_changes(
             self.model_type, self.atoms, atoms)
-
-    @property
-    def dftd3(self) -> dict[str, Any] | None:
-        """Settings for the DFT-D3 dispersion correction, None if the calculator applies none.
-
-        The settings are fixed when the calculator is created, since the results already
-        obtained were computed with them.
-        """
-        if self._dftd3 is None:
-            return None
-        return dict(zip(DFTD3_KEYS, self._dftd3))
 
     def run_custom_md(
         self,
@@ -474,12 +464,13 @@ class GPUNEP(FileIOCalculator):
             (see GPUMD documentation for a complete list).
             Values can be either floats, integers, or lists/tuples.
         """
-        if self._dftd3 is not None:
+        dftd3 = self.parameters['dftd3']
+        if dftd3 is not None:
             if 'dftd3' in [keyval[0] for keyval in parameters]:
                 raise ValueError('The calculator carries a dispersion correction, so the '
                                  'parameters must not contain a dftd3 keyword.')
             # A new list, since self.single_point_parameters is bound to the class attribute.
-            parameters = [('dftd3', self._dftd3)] + list(parameters)
+            parameters = [('dftd3', dftd3_values(dftd3))] + list(parameters)
 
         previous_run_files = _find_previous_run_files(self._directory)
         if previous_run_files:

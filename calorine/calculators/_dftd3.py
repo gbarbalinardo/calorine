@@ -2,14 +2,18 @@ import math
 import numbers
 from typing import Any
 
+from ase.calculators.calculator import Parameters
+
 # The fields of the DFT-D3 correction, in the order GPUMD writes them on the `dftd3` line.
 DFTD3_KEYS = ('functional', 'potential_cutoff', 'coordination_number_cutoff')
 
 
-def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None:
-    """Validate DFT-D3 settings and return the values in the order GPUMD writes them.
+def parse_dftd3(dftd3: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Validate DFT-D3 settings and return them in normalized form.
 
-    The functional is returned in lower case, the form in which the extension reads it.
+    The functional is returned in lower case, the form in which the extension reads it, and the
+    cutoffs as floats.
+    The keys follow the order of ``DFTD3_KEYS``.
 
     Parameters
     ----------
@@ -19,12 +23,12 @@ def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None
 
     Returns
     -------
-        The three values in the order they take on the ``dftd3`` line, or None.
+        The normalized settings, or None.
 
     Example
     -------
-    >>> parse_dftd3(dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6))
-    ('pbe', 12.0, 6.0)
+    >>> parse_dftd3(dict(functional='PBE', potential_cutoff=12, coordination_number_cutoff=6))
+    {'functional': 'pbe', 'potential_cutoff': 12.0, 'coordination_number_cutoff': 6.0}
     """
     if dftd3 is None:
         return None
@@ -58,4 +62,42 @@ def parse_dftd3(dftd3: dict[str, Any] | None) -> tuple[str, float, float] | None
             raise ValueError(f'{key} must be positive, not {cutoff}.')
         # A Real such as a Fraction writes as 25/2 on the dftd3 line, which GPUMD reads as 25.
         cutoffs.append(float(cutoff))
-    return (functional.lower(), *cutoffs)
+    return dict(zip(DFTD3_KEYS, (functional.lower(), *cutoffs)))
+
+
+def dftd3_values(dftd3: dict[str, Any]) -> tuple[str, float, float]:
+    """Return normalized DFT-D3 settings as the values of the ``dftd3`` line, in its order."""
+    return tuple(dftd3[key] for key in DFTD3_KEYS)
+
+
+class ParameterCheckMixin:
+    """Check the parameters that ``set`` receives, and keep the structure on a change.
+
+    A calculator lists this class ahead of its ASE base class and implements
+    ``_check_parameters``.
+    """
+
+    def set(self, **kwargs) -> dict[str, Any]:
+        """Set parameters as defined by the ASE calculator interface.
+
+        The parameters are checked as on creation, and ``dftd3`` settings are stored in
+        normalized form.
+        A change discards the results and keeps the attached structure.
+        """
+        if 'parameters' in kwargs:
+            # Merged as Calculator.set merges it, with the other keyword arguments taking
+            # precedence over the file, so that the settings of a file are checked as well.
+            parameters = Parameters.read(kwargs.pop('parameters'))
+            parameters.update(kwargs)
+            kwargs = parameters
+        kwargs = self._check_parameters(kwargs)
+        changed_parameters = super().set(**kwargs)
+        if changed_parameters:
+            # Calculator.reset would also detach the structure, which CPUNEP reads when a
+            # property is requested without one and GPUNEP.run_custom_md reads.
+            self.results = {}
+        return changed_parameters
+
+    def _check_parameters(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Validate the keyword arguments of ``set`` and return them in normalized form."""
+        raise NotImplementedError

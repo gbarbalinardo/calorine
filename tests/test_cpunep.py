@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import textwrap
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
@@ -14,7 +15,7 @@ from ase.data import chemical_symbols
 from ase.db import connect
 from ase.io import read
 from ase.stress import full_3x3_to_voigt_6_stress
-from ase.calculators.calculator import PropertyNotImplementedError
+from ase.calculators.calculator import Parameters, PropertyNotImplementedError
 
 import _nepy
 from calorine.calculators import CPUNEP, GPUNEP
@@ -2158,23 +2159,140 @@ def dftd3():
 
 
 def test_init_with_dftd3(dftd3):
-    """The settings are reported back, and the reported dict is a copy."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
-    assert calc.dftd3 == dftd3
-    calc.dftd3['functional'] = 'scan'
-    assert calc.dftd3 == dftd3
+    """The settings are stored among the parameters with the functional in lower case."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dict(dftd3, functional='PBE'))
+    assert calc.parameters['dftd3'] == dftd3
 
 
 def test_init_without_dftd3():
     """The settings are None when no correction is requested."""
-    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').dftd3 is None
+    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').parameters['dftd3'] is None
 
 
-def test_dftd3_cannot_be_assigned(dftd3):
-    """The settings are fixed when the calculator is created."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
-    with pytest.raises(AttributeError):
-        calc.dftd3 = dftd3
+@pytest.mark.parametrize(
+    'initial',
+    [None, dict(functional='pbe', potential_cutoff=5.3, coordination_number_cutoff=4.2)],
+    ids=['without', 'with'],
+)
+def test_set_dftd3(PbTe_bulk, dftd3, initial):
+    """Settings set on a calculator give the energy of a calculator created with them.
+
+    The structure stays attached, so the energy can be requested without passing it.
+    """
+    reference = PbTe_bulk.copy()
+    reference.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', atoms=PbTe_bulk, dftd3=initial)
+    calc.get_potential_energy()
+
+    assert calc.set(dftd3=dict(dftd3, functional='PBE')) == {'dftd3': dftd3}
+    assert calc.results == {}
+    assert calc.get_potential_energy() == reference.get_potential_energy()
+
+
+def test_set_dftd3_to_none(PbTe_bulk, dftd3):
+    """Setting the settings to None removes the correction."""
+    reference = PbTe_bulk.copy()
+    reference.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', atoms=PbTe_bulk, dftd3=dftd3)
+    calc.get_potential_energy()
+
+    assert calc.set(dftd3=None) == {'dftd3': None}
+    assert calc.get_potential_energy() == reference.get_potential_energy()
+
+
+def test_set_dftd3_in_use_keeps_the_results(PbTe_bulk, dftd3):
+    """Settings that normalize to those in use are no change, so the results are kept."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', atoms=PbTe_bulk, dftd3=dftd3)
+    calc.get_potential_energy()
+    results = dict(calc.results)
+    assert calc.set(**calc.todict()) == {}
+    assert calc.set(dftd3=dict(functional='PBE', potential_cutoff=Fraction(31, 4),
+                               coordination_number_cutoff=6.0)) == {}
+    assert calc.results == results
+    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').set(dftd3=None) == {}
+
+
+@pytest.mark.parametrize(
+    'model_filename, settings, expected_message',
+    [
+        ('tests/nep_models/nep4_PbTe.txt', 'pbe', 'dftd3 must be a dict, not str.'),
+        ('tests/nep_models/nep4_PbTe.txt',
+         dict(functional='pbe', potential_cutoff=6, coordination_number_cutoff=8),
+         'The coordination number cutoff (8.0 Å) must not exceed the potential cutoff (6.0 Å).'),
+        ('tests/nep_models/nep4_PbTe.txt',
+         dict(functional='nosuchfunctional', potential_cutoff=10, coordination_number_cutoff=6),
+         'The nosuchfunctional functional is not supported for DFT-D3 with BJ damping.'),
+        ('tests/nep_models/nep4_dipole_water.txt',
+         dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=6),
+         'dispersion correction is available for a potential model'),
+        (VDW_MODEL,
+         dict(functional='pbe', potential_cutoff=10, coordination_number_cutoff=6),
+         'carries its own dispersion term'),
+    ],
+)
+def test_set_invalid_dftd3(model_filename, settings, expected_message):
+    """Invalid settings are rejected by set as at creation, and the settings in use are kept."""
+    calc = CPUNEP(model_filename)
+    with pytest.raises(ValueError) as e:
+        calc.set(dftd3=settings)
+    assert expected_message in str(e.value)
+    assert calc.parameters['dftd3'] is None
+
+
+def test_set_dftd3_from_a_parameters_file(dftd3, tmp_path):
+    """Settings read from a parameters file are checked and normalized as when passed to set."""
+    filename = tmp_path / 'parameters.ase'
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    Parameters(dftd3=dict(dftd3, coordination_number_cutoff=8)).write(filename)
+    with pytest.raises(ValueError) as e:
+        calc.set(parameters=filename)
+    assert 'must not exceed the potential cutoff' in str(e.value)
+    assert calc.parameters['dftd3'] is None
+
+    Parameters(dftd3=dict(dftd3, functional='PBE')).write(filename)
+    assert calc.set(parameters=filename) == {'dftd3': dftd3}
+
+
+def test_init_with_invalid_dftd3_leaves_the_atoms_alone(PbTe_bulk, dftd3):
+    """A calculator that fails to be created is not attached to the structure."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    PbTe_bulk.calc = calc
+    with pytest.raises(ValueError):
+        CPUNEP('tests/nep_models/nep4_PbTe.txt', atoms=PbTe_bulk,
+               dftd3=dict(dftd3, functional='nosuchfunctional'))
+    assert PbTe_bulk.calc is calc
+
+
+def test_set_model_filename(tmp_path):
+    """The model is fixed when the calculator is created, and the model in use can be set."""
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    assert calc.set(model_filename='tests/nep_models/nep4_PbTe.txt') == {}
+
+    with pytest.raises(ValueError) as e:
+        calc.set(model_filename='tests/nep_models/nep4_v3.9.5_PbTe.txt')
+    assert 'fixed when the calculator is created' in str(e.value)
+
+    filename = tmp_path / 'parameters.ase'
+    Parameters(model_filename='tests/nep_models/nep4_v3.9.5_PbTe.txt').write(filename)
+    with pytest.raises(ValueError):
+        calc.set(parameters=filename)
+    assert calc.todict()['model_filename'] == 'tests/nep_models/nep4_PbTe.txt'
+
+
+@pytest.mark.parametrize('created_with, set_with', [
+    (Path('tests/nep_models/nep4_PbTe.txt'), 'tests/nep_models/nep4_PbTe.txt'),
+    ('tests/nep_models/nep4_PbTe.txt', Path('tests/nep_models/nep4_PbTe.txt')),
+    ('tests/nep_models/nep4_PbTe.txt', './tests/nep_models/nep4_PbTe.txt'),
+    ('tests/nep_models/nep4_PbTe.txt', Path('tests/nep_models/nep4_PbTe.txt').resolve()),
+])
+def test_set_model_filename_compares_files(PbTe_bulk, created_with, set_with):
+    """Another spelling of the model file in use is no change, so the results are kept."""
+    calc = CPUNEP(created_with, atoms=PbTe_bulk)
+    calc.get_potential_energy()
+    results = dict(calc.results)
+    assert calc.set(model_filename=set_with) == {}
+    assert calc.results == results
+    assert calc.todict()['model_filename'] == str(created_with)
 
 
 _INVALID_FUNCTIONAL_MESSAGE = (
@@ -2327,45 +2445,7 @@ def test_dftd3_is_recorded_among_the_parameters(dftd3):
     assert calc.todict()['dftd3'] == dftd3
     assert 'dftd3' in str(calc)
     assert 'dftd3' not in CPUNEP('tests/nep_models/nep4_PbTe.txt').todict()
-
-
-def test_dftd3_record_is_taken_from_the_settings_in_use(dftd3):
-    """The record names the settings in use after the parameter dict is edited directly."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
-    calc.parameters['dftd3'] = dict(functional='scan', potential_cutoff=5,
-                                    coordination_number_cutoff=3)
-    assert calc.todict()['dftd3'] == dftd3
-    assert 'scan' not in str(calc)
-    assert CPUNEP(**calc.todict()).dftd3 == dftd3
-
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
-    calc.parameters['dftd3'] = dftd3
-    assert 'dftd3' not in calc.todict()
-
-
-def test_dftd3_set_to_the_settings_in_use(dftd3):
-    """Setting the settings already in use changes nothing and is accepted."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
-    assert calc.set(dftd3=dict(dftd3, potential_cutoff=float(dftd3['potential_cutoff']))) == {}
-    assert calc.dftd3 == dftd3
-    assert CPUNEP('tests/nep_models/nep4_PbTe.txt').set(dftd3=None) == {}
-
-
-def test_dftd3_functional_is_reported_in_lower_case(dftd3):
-    """The extension reads the functional in lower case, and the settings report it so."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dict(dftd3, functional='PBE'))
-    assert calc.dftd3 == dftd3
-    assert calc.set(dftd3=dftd3) == {}
-
-
-def test_dftd3_cannot_be_set(dftd3):
-    """The settings cannot be changed through the parameter interface of ASE."""
-    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt', dftd3=dftd3)
-    with pytest.raises(ValueError) as e:
-        calc.set(dftd3=dict(functional='scan', potential_cutoff=5,
-                            coordination_number_cutoff=3))
-    assert 'fixed when the calculator is created' in str(e.value)
-    assert calc.dftd3 == dftd3
+    assert CPUNEP(**calc.todict()).todict() == calc.todict()
 
 
 def test_dftd3_with_a_cutoff_below_every_interatomic_distance(PbTe_bulk):
