@@ -13,11 +13,9 @@ from ase.calculators.calculator import (CalculationFailed, FileIOCalculator, Old
 from ase.io import read as ase_read
 from ase.units import GPa
 
-from calorine.nep.model import (
-    _describe_unsupported_architecture,
-    _get_nep_contents,
-    _get_network_architecture,
-)
+from calorine.nep.model import _get_nep_contents, _get_network_architecture
+from calorine.nep.nep import _require_temperature_model, _resolve_temperature, \
+    _temperature_system_changes
 from ..env import calorine_getenv
 from ..gpumd import read_thermo, write_xyz
 from ._dftd3 import DFTD3_KEYS, parse_dftd3
@@ -114,8 +112,7 @@ class GPUNEP(FileIOCalculator):
     ----------
     model_filename : str
         Path to file in ``nep.txt`` format with model parameters.
-        A temperature model and a model with two hidden layers raise a
-        :class:`ValueError`.
+        A model with two hidden layers raises a :class:`ValueError`.
     directory : str
         Directory to run GPUMD in. If None, a temporary directory
         will be created and removed once the calculations are finished.
@@ -153,6 +150,19 @@ class GPUNEP(FileIOCalculator):
         function, so a cutoff that coincides with a neighbor shell of the structure makes the
         energy and the pressure step as an atom crosses it. Choose a cutoff that falls between
         shells.
+        Default: None
+    temperature : float
+        Temperature in K, the last input of the network of a temperature model in a
+        single-point calculation.
+        Takes precedence over ``atoms.info['temperature']``, one of which a temperature model
+        requires.
+        gpumd takes the temperature input from the target temperature of the ensemble, so the
+        single point runs as ``nvt_ber`` at this temperature, which has to be positive.
+        A temperature model predicts the free energy, which the calculator reports as both
+        ``energy`` and ``free_energy``, and the forces and the stress are its derivatives at
+        fixed temperature.
+        :func:`run_custom_md` takes the temperature from the ensemble in its parameters
+        instead.
         Default: None
 
 
@@ -193,6 +203,7 @@ class GPUNEP(FileIOCalculator):
                  command: str = None,
                  gpu_identifier_index: int | None = 0,
                  dftd3: dict[str, Any] | None = None,
+                 temperature: float | None = None,
                  ):
         self._dftd3 = parse_dftd3(dftd3)
         if self._dftd3 is not None:
@@ -211,14 +222,12 @@ class GPUNEP(FileIOCalculator):
         # Get model type from first row in nep.txt
         header, _ = _get_nep_contents(self.model_filename)
         # gpumd reads the first value of the ANN line of a legacy file (src/force/nep.cu) and
-        # rejects two hidden layers in format 1. It takes the temperature input of a
-        # temperature model from the ensemble, which the single point runs as nve.
-        description = _describe_unsupported_architecture(
-            *_get_network_architecture(self.model_filename))
-        if description is not None:
-            raise ValueError(f'{self.model_filename} holds {description}, '
+        # rejects two hidden layers in format 1.
+        if _get_network_architecture(self.model_filename)[1] > 0:
+            raise ValueError(f'{self.model_filename} holds a model with two hidden layers, '
                              'which GPUNEP does not support.')
         self.model_type = header['model_type']
+        _require_temperature_model(self.model_type, temperature)
         self.supported_species = set(header['types'])
         self.nep_version = header['version']
         self.model_filename = model_filename
@@ -232,6 +241,8 @@ class GPUNEP(FileIOCalculator):
             qnep_parameters = [('dump_xyz', (1, 'charges_and_bec.xyz', 'precision', 'double',
                                              'charge', 'bec'))]
             self.single_point_parameters = qnep_parameters + self.base_single_point_parameters
+        elif self.model_type == 'temperature':
+            self.implemented_properties.append('free_energy')
 
         # Determine run command
         # Determine whether to save stdout or not.
@@ -277,6 +288,8 @@ class GPUNEP(FileIOCalculator):
             # base class has run, since Calculator.__init__ resets the parameters to the
             # defaults.
             self.parameters['dftd3'] = self.dftd3
+        if temperature is not None:
+            self.parameters['temperature'] = temperature
 
     def set(self, **kwargs):
         """Set parameters as defined by the ASE calculator interface.
@@ -286,7 +299,15 @@ class GPUNEP(FileIOCalculator):
         """
         if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
             raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
+        _require_temperature_model(self.model_type, kwargs.get('temperature'))
         return FileIOCalculator.set(self, **kwargs)
+
+    def check_state(self, atoms: Atoms, tol: float = 1e-15) -> list[str]:
+        """Returns the changes to ``atoms`` since the last calculation, including a change of
+        ``atoms.info['temperature']`` for a temperature model, which ASE does not compare.
+        """
+        return FileIOCalculator.check_state(self, atoms, tol) + _temperature_system_changes(
+            self.model_type, self.atoms, atoms)
 
     @property
     def dftd3(self) -> dict[str, Any] | None:
@@ -316,6 +337,10 @@ class GPUNEP(FileIOCalculator):
             keywords need to be set via this argument.
             A ``dftd3`` keyword raises here if the calculator carries a dispersion
             correction of its own.
+            A temperature model takes its temperature input from the target temperature of
+            the ensemble, which ``nvt_*`` and ``npt_*`` set.
+            gpumd leaves the temperature input undefined for ``nve``, ``heat_*``, ``msst``,
+            ``nphug`` and ``ti*``, and runs without an error.
             Example::
 
                     [('dump_thermo', 100),
@@ -421,10 +446,21 @@ class GPUNEP(FileIOCalculator):
         """
         Write the input files necessary for a single-point calculation.
         """
+        parameters = self.single_point_parameters
+        if self.model_type == 'temperature':
+            temperature = _resolve_temperature(atoms, self.parameters.get('temperature'))
+            if temperature == 0:
+                raise ValueError('GPUNEP runs a temperature model as nvt_ber, which requires a '
+                                 'positive temperature.')
+            # gpumd sets the temperature input of the network to the target temperature of the
+            # ensemble. The thermostat rescales the velocities after the forces are computed.
+            parameters = [
+                (key, ['nvt_ber', temperature, temperature, 100]) if key == 'ensemble'
+                else (key, value) for key, value in parameters]
         if self._use_temporary_directory:
             self._make_new_tmp_directory()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
-        self._write_runfile(parameters=self.single_point_parameters)
+        self._write_runfile(parameters=parameters)
         write_xyz(filename=os.path.join(self._directory, 'model.xyz'),
                   structure=atoms)
 
@@ -559,6 +595,8 @@ class GPUNEP(FileIOCalculator):
         Read results from last step of MD calculation.
         """
         self._read_potential_energy_and_stresses()
+        if self.model_type == 'temperature':
+            self.results['free_energy'] = self.results['energy']
         self._read_forces()
 
         if 'charge' in self.model_type:

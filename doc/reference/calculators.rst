@@ -36,3 +36,23 @@ GPU calculator
 
 .. autoclass:: GPUNEP
    :members: run_custom_md, set_atoms, set_directory, base_single_point_parameters, command, dftd3, get_born_effective_charges, get_potential_energy_and_stresses_from_file, get_forces_from_file, get_charges_and_becs_from_file
+
+
+Temperature models
+------------------
+
+Both calculators evaluate temperature models, which GPUMD writes as ``nep4_temperature`` or ``nep4_zbl_temperature`` when ``nep.in`` carries ``model_type 3``.
+Such a model takes the temperature in K as the last input of the network, after the descriptor components, and predicts the free energy at that temperature.
+The calculators report the free energy as both ``energy`` and ``free_energy``, and the forces and the stress are its derivatives at fixed temperature.
+The ``temperature`` argument of the calculator takes precedence over ``atoms.info['temperature']``, which is where ``nep`` reads the temperature of a structure from ``train.xyz``.
+A temperature model with neither raises a :class:`ValueError`.
+
+.. code-block:: python
+
+   calc = CPUNEP('nep.txt', temperature=600)
+   atoms.calc = calc
+   free_energy = atoms.get_potential_energy()
+   calc.set(temperature=900)
+
+:class:`GPUNEP` runs the single point of a temperature model as ``nvt_ber`` at the temperature, since ``gpumd`` takes the temperature input from the target temperature of the ensemble, and therefore requires a positive temperature.
+:meth:`run_custom_md <calorine.calculators.GPUNEP.run_custom_md>` takes the temperature from the ensemble in its parameters.

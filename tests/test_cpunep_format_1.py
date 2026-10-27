@@ -56,6 +56,19 @@ def test_format_1_evaluates_as_the_legacy_file(nep_file):
         np.testing.assert_array_equal(converted[key], legacy[key], err_msg=key)
 
 
+@pytest.mark.parametrize('nep_file', _cpu_models(('temperature',)))
+def test_format_1_temperature_model_evaluates_as_the_legacy_file(nep_file):
+    """A converted temperature model gives the free energy, forces and virials of the legacy
+    file."""
+    structure = _structure(read_model(FORMAT_1_DIRECTORY / nep_file).types)
+    structure.info['temperature'] = 600
+    legacy = _results(f'tests/nep_models/{nep_file}', structure)
+    converted = _results(FORMAT_1_DIRECTORY / nep_file, structure)
+    assert set(legacy) == set(converted)
+    for key in legacy:
+        np.testing.assert_array_equal(converted[key], legacy[key], err_msg=key)
+
+
 @pytest.mark.parametrize('nep_file', _cpu_models(('dipole', 'polarizability')))
 def test_format_1_tensor_model_evaluates_as_the_legacy_file(nep_file):
     """A converted dipole or polarizability model gives the values of the legacy file."""
@@ -129,8 +142,8 @@ def _replace(lines, prefix, replacement):
 @pytest.mark.parametrize('change, message', [
     (lambda lines: _replace(lines, 'format_version', 'format_version 2'),
      'Only format_version 1 is supported'),
-    (lambda lines: _replace(lines, 'model', 'model nep_temperature'),
-     'nep_temperature is an unsupported NEP model'),
+    (lambda lines: _replace(lines, 'model', 'model qnep2_vdw'),
+     'qnep2_vdw is an unsupported NEP model'),
     (lambda lines: _replace(lines, 'model', None), 'should have a line model <value>'),
     (lambda lines: _replace(lines, 'energy_reference', None), 'if and only if the model'),
     (lambda lines: _replace(lines, 'energy_reference', 'energy_reference 0'),

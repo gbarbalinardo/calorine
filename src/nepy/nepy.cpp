@@ -74,9 +74,13 @@ std::vector<double> NEPY::getDescriptors() {
   /**
    @brief Get NEP descriptors.
    @details Calculates NEP descriptors for a given structure and NEP model.
+   The temperature input of a temperature model, stored last, is left out.
   */
   std::vector<double> descriptor(atom.N * nep.annmb.dim);
   nep.find_descriptor(atom.type, atom.cell, atom.position, descriptor);
+  if (nep.paramb.model_type == 3) {
+    descriptor.resize(atom.N * (nep.annmb.dim - 1));
+  }
   return descriptor;
 }
 
@@ -555,6 +559,18 @@ void NEPY::setMasses(std::vector<double> masses) {
   }
 }
 
+void NEPY::setTemperature(double temperature) {
+  /**
+   @brief Sets the temperature.
+   @details Sets the temperature input of a temperature model.
+   @param temperature         Temperature in K.
+  */
+  if (nep.paramb.model_type != 3) {
+    throw std::invalid_argument("Only a temperature model takes a temperature.");
+  }
+  nep.paramb.temperature = temperature;
+}
+
 void NEPY::setSymbols(std::vector<std::string> atom_symbols) {
   /**
    @brief Sets symbols.
@@ -594,6 +610,8 @@ PYBIND11_MODULE(_nepy, m) {
            py::arg("positions"))
       .def("set_cell", &NEPY::setCell, "Set cell", py::arg("cell"))
       .def("set_masses", &NEPY::setMasses, "Set masses", py::arg("masses"))
+      .def("set_temperature", &NEPY::setTemperature, "Set temperature",
+           py::arg("temperature"))
       .def("set_symbols", &NEPY::setSymbols, "Set atom symbols",
            py::arg("atom_symbols"))
       .def("get_descriptors", &NEPY::getDescriptors, "Get descriptors")

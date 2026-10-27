@@ -295,15 +295,127 @@ def test_init_refuses_two_hidden_layers(fname):
         GPUNEP(fname)
 
 
-@pytest.mark.parametrize('fname', [
+TEMPERATURE_FILES = [
     'tests/nep_models/nep4_temperature_AuCu.txt',
     'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+]
+
+
+def _aucu_supercell():
+    structure = bulk('Cu', 'fcc', a=3.7, cubic=True).repeat((2, 1, 1))
+    structure.symbols[[0, 3]] = 'Au'
+    structure.rattle(0.08, seed=4)
+    return structure
+
+
+def _read_ensemble_line(directory):
+    with open(os.path.join(directory, 'run.in')) as f:
+        return next(line.split() for line in f if line.startswith('ensemble'))
+
+
+def test_single_point_runs_temperature_model_at_the_temperature(tmp_path):
+    """gpumd takes the temperature input of the network from the target temperature of the
+    ensemble, and the temperature argument takes precedence over info['temperature']."""
+    atoms = _aucu_supercell()
+    atoms.info['temperature'] = 450
+    calc = GPUNEP(TEMPERATURE_FILES[0], directory=str(tmp_path))
+    calc.write_input(atoms)
+    assert _read_ensemble_line(tmp_path) == ['ensemble', 'nvt_ber', '450.0', '450.0', '100']
+
+    calc = GPUNEP(TEMPERATURE_FILES[0], directory=str(tmp_path), temperature=1250)
+    with pytest.warns(UserWarning, match='earlier calculation'):
+        calc.write_input(atoms)
+    assert _read_ensemble_line(tmp_path) == ['ensemble', 'nvt_ber', '1250.0', '1250.0', '100']
+
+
+def test_single_point_of_other_models_runs_nve(tmp_path):
+    calc = GPUNEP(nep4_fname, directory=str(tmp_path))
+    calc.write_input(bulk('PbTe', crystalstructure='rocksalt', a=6.0))
+    assert _read_ensemble_line(tmp_path) == ['ensemble', 'nve']
+
+
+@pytest.mark.parametrize('temperature, match', [
+    (None, 'needs a temperature'),
+    (0, 'positive'),
+    (-10, 'finite and non-negative'),
 ])
-def test_init_refuses_temperature_model(fname):
-    """gpumd takes the temperature input of the network from the ensemble, which the single
-    point runs as nve, so a temperature model is refused."""
-    with pytest.raises(ValueError, match='temperature model'):
-        GPUNEP(fname)
+def test_single_point_refuses_missing_or_invalid_temperature(tmp_path, temperature, match):
+    calc = GPUNEP(TEMPERATURE_FILES[0], directory=str(tmp_path), temperature=temperature)
+    with pytest.raises(ValueError, match=match):
+        calc.write_input(_aucu_supercell())
+
+
+def test_refused_temperature_leaves_no_temporary_directory():
+    """A refused temperature raises before the temporary directory, which the previous
+    calculation removed, is created again."""
+    calc = GPUNEP(TEMPERATURE_FILES[0])
+    calc._clean()
+    with pytest.raises(ValueError, match='needs a temperature'):
+        calc.write_input(_aucu_supercell())
+    assert not os.path.exists(calc._directory)
+
+
+def test_temperature_refused_for_other_models():
+    with pytest.raises(ValueError, match='Only a temperature model takes a temperature'):
+        GPUNEP(nep4_fname, temperature=300)
+    calc = GPUNEP(nep4_fname)
+    with pytest.raises(ValueError, match='Only a temperature model takes a temperature'):
+        calc.set(temperature=300)
+
+
+def test_temperature_change_is_a_change_of_state():
+    """A change of info['temperature'] or of the temperature parameter discards the results
+    of a temperature model."""
+    atoms = _aucu_supercell()
+    atoms.info['temperature'] = 300
+    calc = GPUNEP(TEMPERATURE_FILES[0])
+    calc.atoms = atoms.copy()
+    calc.results = {'energy': 1.0}
+    assert calc.check_state(atoms) == []
+    atoms.info['temperature'] = 600
+    assert calc.check_state(atoms) == ['temperature']
+    calc.set(temperature=900)
+    assert calc.results == {}
+    assert calc.parameters['temperature'] == 900
+
+
+@pytest.mark.parametrize('fname', TEMPERATURE_FILES)
+@pytest.mark.gpumd
+def test_temperature_model_agrees_with_cpunep(fname):
+    """GPUNEP and CPUNEP agree on the free energy, the forces and the stress of a temperature
+    model at three temperatures."""
+    for temperature in [50, 300, 1200]:
+        atoms = _aucu_supercell()
+        atoms.info['temperature'] = temperature
+        atoms.calc = CPUNEP(fname)
+        energy = atoms.get_potential_energy()
+        forces = atoms.get_forces()
+        stress = atoms.get_stress()
+        atoms.calc = GPUNEP(fname)
+        # gpumd evaluates in single precision. The largest residuals with GPUMD 2c93346f are
+        # 2.0e-7 eV/atom, 5.9e-6 eV/Å and 6.1e-8 eV/Å^3.
+        assert atoms.get_potential_energy() / len(atoms) == pytest.approx(
+            energy / len(atoms), abs=1e-6)
+        assert atoms.get_potential_energy(force_consistent=True) == \
+            atoms.get_potential_energy()
+        assert np.allclose(atoms.get_forces(), forces, atol=1e-4, rtol=0)
+        assert np.allclose(atoms.get_stress(), stress, atol=1e-6, rtol=0)
+
+
+@pytest.mark.gpumd
+def test_run_custom_md_with_temperature_model(tmp_path):
+    """run_custom_md runs a temperature model, which takes the temperature from the
+    ensemble."""
+    calc = GPUNEP(TEMPERATURE_FILES[0], directory=str(tmp_path))
+    calc.atoms = _aucu_supercell().repeat(2)
+    calc.run_custom_md([('dump_thermo', 10),
+                        ('velocity', 600),
+                        ('time_step', 1),
+                        ('ensemble', ['nvt_ber', 600, 600, 100]),
+                        ('run', 50)])
+    thermo = read_thermo(str(tmp_path / 'thermo.out'))
+    assert len(thermo) == 5
+    assert np.all(np.isfinite(thermo['potential_energy']))
 
 
 def test_init_with_nonexistent_model():

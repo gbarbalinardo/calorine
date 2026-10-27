@@ -175,6 +175,10 @@ void find_descriptor_small_box(
       }
     }
 
+    if (paramb.model_type == 3) {
+      q[annmb.dim - 1] = paramb.temperature;
+    }
+
     if (calculating_descriptor) {
       for (int d = 0; d < annmb.dim; ++d) {
         g_descriptor[d * N + n1] = q[d] * paramb.q_scaler[d];
@@ -2292,6 +2296,8 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     zbl.enabled = records.fields.count("zbl") > 0;
     if (model == "nep") {
       paramb.model_type = 0;
+    } else if (model == "nep_temperature") {
+      paramb.model_type = 3;
     } else if (model == "qnep1" || model == "qnep2") {
       paramb.model_type = 0;
       paramb.charge_mode = model == "qnep1" ? 1 : 2;
@@ -2305,7 +2311,7 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     } else {
       throw std::runtime_error(model + " is an unsupported NEP model.");
     }
-    if (paramb.model_type != 0 && zbl.enabled) {
+    if ((paramb.model_type == 1 || paramb.model_type == 2) && zbl.enabled) {
       throw_malformed_line(records.fields["zbl"], "A dipole or polarizability model has no ZBL.");
     }
   } else if (tokens[0] == "nep3") {
@@ -2347,6 +2353,14 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   } else if (tokens[0] == "nep5_zbl") {
     paramb.model_type = 0;
     paramb.version = 5;
+    zbl.enabled = true;
+  } else if (tokens[0] == "nep4_temperature") {
+    paramb.model_type = 3;
+    paramb.version = 4;
+    zbl.enabled = false;
+  } else if (tokens[0] == "nep4_zbl_temperature") {
+    paramb.model_type = 3;
+    paramb.version = 4;
     zbl.enabled = true;
   } else if (tokens[0] == "nep4_charge1") {
     paramb.model_type = 0;
@@ -2466,7 +2480,8 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   energy_reference.assign(paramb.num_types, 0.0);
   if (is_format_1) {
     const auto field = records.fields.find("energy_reference");
-    if ((field != records.fields.end()) != (paramb.model_type == 0)) {
+    const bool has_energy = paramb.model_type == 0 || paramb.model_type == 3;
+    if ((field != records.fields.end()) != has_energy) {
       throw std::runtime_error(
         potential_filename + " should have an energy_reference line if and only if the model " +
         "has an energy.");
@@ -2621,14 +2636,18 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   }
 
   paramb.dim_angular = (paramb.n_max_angular + 1) * paramb.num_L;
-  annmb.dim = (paramb.n_max_radial + 1) + paramb.dim_angular;
-  if (paramb.dim_angular > MAX_DIM_ANGULAR || annmb.dim > MAX_DIM) {
+  // The temperature is the last input of the network of a temperature model.
+  const int num_temperature_inputs = paramb.model_type == 3 ? 1 : 0;
+  const int dim_descriptor = (paramb.n_max_radial + 1) + paramb.dim_angular;
+  const int max_dim_descriptor = MAX_DIM - num_temperature_inputs;
+  if (paramb.dim_angular > MAX_DIM_ANGULAR || dim_descriptor > max_dim_descriptor) {
     throw_malformed_line(
-      tokens, "n_max and l_max give " + std::to_string(annmb.dim) + " descriptor components, " +
-                std::to_string(paramb.dim_angular) + " of them angular, while at most " +
-                std::to_string(MAX_DIM) + " and " + std::to_string(MAX_DIM_ANGULAR) +
-                " are supported.");
+      tokens, "n_max and l_max give " + std::to_string(dim_descriptor) +
+                " descriptor components, " + std::to_string(paramb.dim_angular) +
+                " of them angular, while at most " + std::to_string(max_dim_descriptor) +
+                " and " + std::to_string(MAX_DIM_ANGULAR) + " are supported.");
   }
+  annmb.dim = dim_descriptor + num_temperature_inputs;
 
   // ANN
   tokens = get_header_line("ANN");
@@ -2953,7 +2972,7 @@ void NEP::compute(
   std::vector<double>& force,
   std::vector<double>& virial)
 {
-  if (paramb.model_type != 0) {
+  if (paramb.model_type != 0 && paramb.model_type != 3) {
     throw std::runtime_error("Cannot compute potential using a non-potential NEP model.");
   }
 

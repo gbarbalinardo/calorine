@@ -9,6 +9,7 @@ from ase.calculators.emt import EMT
 from ase.io import read
 from ase.units import GPa
 
+from calorine.calculators import CPUNEP
 from calorine.env import calorine_getenv
 from calorine.nep import (
     read_loss,
@@ -198,3 +199,45 @@ def test_parsed_temperature_and_two_layer_networks_reproduce_nep(tmp_path, nep_f
                 q[-1] = structure.info['temperature'] * model.q_scaler[-1]
             energies.append(_network_energy(model, species, q))
         assert np.mean(energies) == pytest.approx(energy, abs=1e-5)
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+])
+@pytest.mark.gpumd
+def test_cpunep_temperature_model_agrees_with_nep(tmp_path, nep_file):
+    """CPUNEP reproduces the energies, forces and virials that nep predicts for a temperature
+    model at three temperatures."""
+    model = read_model(nep_file)
+    model.write(str(tmp_path / 'nep.txt'))
+    model.write_nepfile(str(tmp_path / 'nep.in'), {'prediction': 1})
+    structures = []
+    for k, temperature in enumerate([50.0, 300.0, 1200.0]):
+        structure = bulk('Cu', 'fcc', a=3.6 + 0.04 * k, cubic=True).repeat((2, 1, 1))
+        structure.symbols[[k, k + 3]] = 'Au'
+        structure.rattle(0.08, seed=k)
+        structure.calc = EMT()
+        structure.info['temperature'] = temperature
+        structures.append(structure)
+    write_structures(str(tmp_path / 'train.xyz'), structures)
+    result = subprocess.run(
+        [calorine_getenv('NEP_COMMAND')], capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    energies = np.loadtxt(tmp_path / 'energy_train.out')[:, 0]
+    forces = np.loadtxt(tmp_path / 'force_train.out')[:, :3]
+    # xx, yy, zz, xy, yz, zx per atom
+    virials = np.loadtxt(tmp_path / 'virial_train.out')[:, :6]
+    offset = 0
+    for structure, energy, virial in zip(structures, energies, virials):
+        n_atoms = len(structure)
+        structure.calc = CPUNEP(nep_file)
+        # nep evaluates in single precision. The largest residuals with GPUMD 2c93346f are
+        # 2.1e-7 eV/atom, 1.7e-5 eV/Å and 2.7e-6 eV/atom.
+        assert structure.get_potential_energy() / n_atoms == pytest.approx(energy, abs=1e-6)
+        assert np.allclose(structure.get_forces(), forces[offset:offset + n_atoms],
+                           atol=1e-4, rtol=0)
+        virial_cpu = -structure.get_stress(voigt=False) * structure.get_volume() / n_atoms
+        assert np.allclose(virial_cpu.flatten()[[0, 4, 8, 1, 5, 2]], virial, atol=1e-5, rtol=0)
+        offset += n_atoms

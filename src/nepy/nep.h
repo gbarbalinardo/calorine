@@ -27,7 +27,8 @@ public:
 
     int charge_mode = 0;
     int vdw = 0;        // 1 for a model with an environment-dependent dispersion term
-    int model_type = 0; // 0=potential, 1=dipole, 2=polarizability
+    int model_type = 0; // 0=potential, 1=dipole, 2=polarizability, 3=temperature
+    double temperature = 0.0; // last network input of a temperature model, in K
     int version = 4;
     double rc_radial_max = 0.0;
     double rc_angular_max = 0.0;
