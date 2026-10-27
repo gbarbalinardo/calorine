@@ -348,6 +348,41 @@ def test_setup_training_kfold_rejects_train_structures(nep_parameters, structure
         in str(excinfo.value)
 
 
+def test_setup_training_writes_temperatures_of_temperature_model(
+        nep_parameters, structures, tmp_path):
+    """The temperature of each structure reaches train.xyz and test.xyz."""
+    for k, structure in enumerate(structures):
+        structure.info['temperature'] = 100.0 * (k + 1)
+    rootdir = f'{tmp_path}/test_dir'
+    setup_training({**nep_parameters, 'model_type': 3}, mode='fixed',
+                   train_structures=structures[:6], test_structures=structures[6:],
+                   rootdir=rootdir, overwrite=True)
+    path = join_path(rootdir, 'nepmodel')
+    written = read(join_path(path, 'train.xyz'), ':') + read(join_path(path, 'test.xyz'), ':')
+    assert [s.info['temperature'] for s in written] == \
+        [s.info['temperature'] for s in structures]
+    assert read_nepfile(join_path(path, 'nep.in'))['model_type'] == 3
+
+
+@pytest.mark.parametrize('mode', ['kfold', 'fixed'])
+def test_setup_training_temperature_model_refuses_structure_without_temperature(
+        nep_parameters, structures, tmp_path, mode):
+    """nep refuses a frame without temperature= when training a temperature model."""
+    for structure in structures[:-1]:
+        structure.info['temperature'] = 300.0
+    if mode == 'fixed':
+        arguments = dict(train_structures=structures[:6], test_structures=structures[6:])
+        missing = rf'test_structures\[{len(structures) - 7}\]'
+    else:
+        arguments = dict(structures=structures)
+        missing = rf'structures\[{len(structures) - 1}\]'
+    rootdir = f'{tmp_path}/test_dir'
+    with pytest.raises(ValueError, match=f'{missing} has none'):
+        setup_training({**nep_parameters, 'model_type': 3}, mode=mode, rootdir=rootdir,
+                       **arguments)
+    assert not exists(rootdir)
+
+
 # --- Setup fine tuning ---
 @pytest.mark.parametrize('setup_parameters', [('kfold'), ('bagging')],
                          indirect=['setup_parameters'])

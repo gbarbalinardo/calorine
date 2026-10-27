@@ -360,15 +360,63 @@ def test_unknown_model_type_raises(monkeypatch, nep4_PbTe, PbTe_structures):
     A real nep.txt file can never produce this: Model.training_parameters itself already
     validates model_type against the values it knows about. This is reproduced by
     monkeypatching training_parameters to report a value calorine does not (yet) dispatch
-    on, the way this defensive check is meant to guard against. The value is 3, which is
-    what a fourth entry in _MODEL_TYPE_TO_INT would carry, so the guard has to reject a
+    on, the way this defensive check is meant to guard against. The value is 4, which is
+    what a fifth entry in _MODEL_TYPE_TO_INT would carry, so the guard has to reject a
     model type the mapping accepts.
     """
     model_obj = read_model(nep4_PbTe)
     original_training_parameters = model_obj.training_parameters
     monkeypatch.setattr(
         type(model_obj), 'training_parameters',
-        property(lambda self: {**original_training_parameters, 'model_type': 3}),
+        property(lambda self: {**original_training_parameters, 'model_type': 4}),
     )
-    with pytest.raises(ValueError, match='does not support model_type 3'):
+    with pytest.raises(ValueError, match='does not support model_type 4'):
         batch_predict_properties(PbTe_structures, model_obj)
+
+
+TEMPERATURE_FILES = [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+]
+
+
+def _aucu_structures_at_temperatures(temperatures):
+    structures = []
+    for k, temperature in enumerate(temperatures):
+        structure = bulk('Cu', 'fcc', a=3.6 + 0.04 * k, cubic=True).repeat((2, 1, 1))
+        structure.symbols[[k, k + 3]] = 'Au'
+        structure.rattle(0.08, seed=k)
+        if temperature is not None:
+            structure.info['temperature'] = temperature
+        structures.append(structure)
+    return structures
+
+
+@pytest.mark.gpumd
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_temperature_model_matches_cpunep(nep_file):
+    """A temperature model evaluates each structure at its own temperature."""
+    structures = _aucu_structures_at_temperatures([50, 300, 1200])
+    results = batch_predict_properties(structures, nep_file)
+    for structure, result in zip(structures, results):
+        reference = structure.copy()
+        reference.calc = CPUNEP(nep_file)
+        assert np.allclose(
+            result.get_potential_energy(), reference.get_potential_energy(),
+            rtol=0, atol=ATOL_ENERGY,
+        )
+        assert result.get_potential_energy(force_consistent=True) == \
+            result.get_potential_energy()
+        assert np.allclose(
+            result.get_forces(), reference.get_forces(), rtol=0, atol=ATOL_FORCES
+        )
+        assert np.allclose(
+            result.get_stress(), reference.get_stress(), rtol=0, atol=ATOL_STRESS
+        )
+
+
+def test_temperature_model_refuses_structure_without_temperature():
+    """A structure without a temperature is refused before nep runs."""
+    structures = _aucu_structures_at_temperatures([300, None])
+    with pytest.raises(ValueError, match='which structure 1 lacks'):
+        batch_predict_properties(structures, TEMPERATURE_FILES[0], command='false')

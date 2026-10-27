@@ -1024,8 +1024,6 @@ def _model_with_header(tmp_path, token):
 _UNSUPPORTED_MODEL_KINDS = [
     ('nep4_charge_vdw', ValueError, 'Combined charge and van der Waals'),
     ('nep4_zbl_charge_vdw', ValueError, 'Combined charge and van der Waals'),
-    ('nep4_temperature', ValueError, 'holds a temperature model'),
-    ('nep4_zbl_temperature', ValueError, 'holds a temperature model'),
 ]
 
 
@@ -1033,9 +1031,8 @@ _UNSUPPORTED_MODEL_KINDS = [
 def test_unsupported_model_kinds_are_rejected(tmp_path, token, exception, message):
     """Every model kind the backend does not implement has to raise with a message.
 
-    A combined charge and vdW model and a temperature model are refused in Python, which
-    names the kind of model.
-    GPUMD writes all four of these headers today.
+    A combined charge and vdW model is refused in Python, which names the kind of model.
+    GPUMD writes both of these headers today.
     """
     model = _model_with_header(tmp_path, token)
     atoms = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
@@ -2511,3 +2508,140 @@ def test_dftd3_after_a_neighbor_list_that_does_not_fit_in_memory():
     """)
     result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+TEMPERATURE_FILES = [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+]
+
+
+def _aucu_supercell():
+    structure = bulk('Cu', 'fcc', a=3.7, cubic=True).repeat((2, 1, 1))
+    structure.symbols[[0, 3]] = 'Au'
+    structure.rattle(0.08, seed=4)
+    return structure
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_temperature_model_forces_agree_with_finite_differences(nep_file):
+    """The forces of a temperature model are the derivatives of the free energy at fixed
+    temperature."""
+    atoms = _aucu_supercell()
+    atoms.calc = CPUNEP(nep_file, temperature=700)
+    forces_analytic = atoms.get_forces()
+
+    delta = 1e-4
+    forces_numerical = np.zeros_like(forces_analytic)
+    original_positions = atoms.positions.copy()
+    for i in range(len(atoms)):
+        for j in range(3):
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] += delta
+            E_fwd = atoms.get_potential_energy()
+
+            atoms.set_positions(original_positions.copy())
+            atoms.positions[i, j] -= delta
+            E_bwd = atoms.get_potential_energy()
+
+            forces_numerical[i, j] = -(E_fwd - E_bwd) / (2 * delta)
+
+    np.testing.assert_allclose(forces_analytic, forces_numerical, atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_temperature_model_energy_depends_on_temperature(nep_file):
+    """The free energy changes with the temperature, and energy and free_energy agree."""
+    atoms = _aucu_supercell()
+    atoms.calc = CPUNEP(nep_file, temperature=100)
+    energy_low = atoms.get_potential_energy()
+    assert atoms.get_potential_energy(force_consistent=True) == energy_low
+    atoms.calc.set(temperature=1500)
+    energy_high = atoms.get_potential_energy()
+    assert atoms.get_potential_energy(force_consistent=True) == energy_high
+    assert abs(energy_high - energy_low) > 1e-3
+
+
+@pytest.mark.parametrize('nep_file, temperature, free_energy', [
+    (TEMPERATURE_FILES[0], 100, 0.256841274),
+    (TEMPERATURE_FILES[0], 1500, 0.389729638),
+    (TEMPERATURE_FILES[1], 100, 0.119698025),
+    (TEMPERATURE_FILES[1], 1500, 0.194557488),
+])
+def test_temperature_model_reproduces_free_energy_of_nep(nep_file, temperature, free_energy):
+    """CPUNEP reproduces the free energy per atom that nep predicts, which checks the temperature
+    input without a GPU."""
+    atoms = _aucu_supercell()
+    atoms.calc = CPUNEP(nep_file, temperature=temperature)
+    # Predicted by nep of GPUMD 5.9.1 in single precision. The largest residual is 6.9e-8 eV/atom,
+    # while scaling the temperature input by 1.01 moves the free energy by 7.7e-5 eV/atom or more.
+    assert atoms.get_potential_energy() / len(atoms) == pytest.approx(free_energy, abs=1e-6)
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_temperature_argument_takes_precedence(nep_file):
+    """The temperature argument takes precedence over info['temperature'], which is used
+    without one."""
+    reference = _aucu_supercell()
+    reference.calc = CPUNEP(nep_file, temperature=400)
+    energy_400 = reference.get_potential_energy()
+
+    atoms = _aucu_supercell()
+    atoms.info['temperature'] = 400
+    atoms.calc = CPUNEP(nep_file)
+    assert atoms.get_potential_energy() == energy_400
+
+    atoms.calc = CPUNEP(nep_file, temperature=900)
+    energy_900 = atoms.get_potential_energy()
+    assert energy_900 != energy_400
+    atoms.info['temperature'] = 50
+    assert atoms.get_potential_energy() == energy_900
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_temperature_change_in_info_is_recalculated(nep_file):
+    """A change of info['temperature'] alone discards the cached results."""
+    atoms = _aucu_supercell()
+    atoms.info['temperature'] = 300
+    atoms.calc = CPUNEP(nep_file)
+    energy_300 = atoms.get_potential_energy()
+    forces_300 = atoms.get_forces()
+    atoms.info['temperature'] = 1200
+    assert atoms.get_potential_energy() != energy_300
+    assert not np.array_equal(atoms.get_forces(), forces_300)
+    atoms.info['temperature'] = 300
+    assert atoms.get_potential_energy() == energy_300
+
+
+def test_temperature_model_without_temperature_raises():
+    atoms = _aucu_supercell()
+    atoms.calc = CPUNEP(TEMPERATURE_FILES[0])
+    with pytest.raises(ValueError, match='needs a temperature'):
+        atoms.get_potential_energy()
+
+
+@pytest.mark.parametrize('temperature', [-1.0, np.nan, np.inf])
+def test_temperature_model_refuses_invalid_temperature(temperature):
+    atoms = _aucu_supercell()
+    atoms.calc = CPUNEP(TEMPERATURE_FILES[0], temperature=temperature)
+    with pytest.raises(ValueError, match='finite and non-negative'):
+        atoms.get_potential_energy()
+
+
+def test_temperature_refused_for_other_models():
+    """A temperature for a model that takes none is refused."""
+    with pytest.raises(ValueError, match='Only a temperature model takes a temperature'):
+        CPUNEP('tests/nep_models/nep4_PbTe.txt', temperature=300)
+    calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+    with pytest.raises(ValueError, match='Only a temperature model takes a temperature'):
+        calc.set(temperature=300)
+
+
+def test_temperature_can_be_set_after_construction():
+    """A calculator created with a structure that has no temperature takes one later."""
+    atoms = _aucu_supercell()
+    calc = CPUNEP(TEMPERATURE_FILES[0], atoms=atoms)
+    calc.set(temperature=400)
+    reference = _aucu_supercell()
+    reference.calc = CPUNEP(TEMPERATURE_FILES[0], temperature=400)
+    assert atoms.get_potential_energy() == reference.get_potential_energy()

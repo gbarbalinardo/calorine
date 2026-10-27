@@ -54,10 +54,15 @@ It refuses a temperature model with two hidden layers, which ``nep`` evaluates w
 A temperature model has the :attr:`model_type <calorine.nep.model.Model.model_type>` ``'temperature'``.
 It predicts the free energy and takes the temperature as the last input of the network, after the descriptor components.
 A model with two hidden layers holds the number of neurons in the second one in :attr:`n_neuron_second_layer <calorine.nep.model.Model.n_neuron_second_layer>`.
-For these two kinds of models :program:`calorine` supports file input and output, meaning ``nep.txt``, ``nep.restart`` and the model keywords of ``nep.in``, together with :meth:`set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>` and :meth:`initialize_parameters <calorine.nep.model.Model.initialize_parameters>`.
-The CPU implementation, meaning :class:`CPUNEP <calorine.calculators.CPUNEP>`, :func:`get_descriptors <calorine.nep.get_descriptors>` and the other functions that evaluate a model on the CPU, raises a :class:`ValueError` for them.
-:class:`GPUNEP <calorine.calculators.GPUNEP>` raises a :class:`ValueError` for them as well.
-``gpumd`` reads one hidden layer, and takes the temperature input of a temperature model from the ensemble, which the single point of :class:`GPUNEP <calorine.calculators.GPUNEP>` runs as ``nve``.
+For both kinds of models :program:`calorine` supports file input and output, meaning ``nep.txt``, ``nep.restart`` and the model keywords of ``nep.in``, together with :meth:`set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>` and :meth:`initialize_parameters <calorine.nep.model.Model.initialize_parameters>`.
+Temperature models are supported throughout, as described below, while a model with two hidden layers is limited to file input and output.
+The CPU implementation, meaning :class:`CPUNEP <calorine.calculators.CPUNEP>`, :func:`get_descriptors <calorine.nep.get_descriptors>` and the other functions that evaluate a model on the CPU, raises a :class:`ValueError` for a model with two hidden layers.
+It evaluates a temperature model at the temperature given by the ``temperature`` argument, which takes precedence over ``atoms.info['temperature']``.
+The calculators report the free energy as both ``energy`` and ``free_energy``, and the forces and the stress are its derivatives at fixed temperature.
+The descriptor of a temperature model, as returned by :func:`get_descriptors <calorine.nep.get_descriptors>`, leaves out the temperature input.
+:class:`GPUNEP <calorine.calculators.GPUNEP>` raises a :class:`ValueError` for a model with two hidden layers, since ``gpumd`` reads one hidden layer.
+``gpumd`` takes the temperature input of a temperature model from the target temperature of the ensemble.
+The single point of :class:`GPUNEP <calorine.calculators.GPUNEP>` therefore runs as ``nvt_ber`` at the temperature, which has to be positive, and :meth:`run_custom_md <calorine.calculators.GPUNEP.run_custom_md>` takes it from the ensemble in its parameters.
 
 Modifying NEP models
 --------------------
@@ -74,8 +79,8 @@ The network architecture can be extended or reduced via
 These two methods also cover two architectural special cases.
 A ``potential`` model can be promoted to a charge-aware ``potential_with_charges`` (qNEP) model by passing ``charge_head=True`` together with the desired :attr:`charge_mode <calorine.nep.model.Model.charge_mode>` (``1`` or ``2``, selecting between two Ewald-summation variants).
 Higher-body descriptor terms (``has_q_112``, ``has_q_123``, ``has_q_233``, ``has_q_134``) can be added or removed alongside the angular cutoff order (:attr:`l_max_3b/4b/5b <calorine.nep.model.Model.l_max_3b>`).
-``add_species``, ``remove_species``, ``keep_species``, ``reorder``, ``augment`` and ``prune`` support models with one hidden layer whose inputs are the descriptor components alone.
-They raise a :class:`ValueError` for temperature models and models with two hidden layers.
+``add_species``, ``remove_species``, ``keep_species``, ``reorder``, ``augment`` and ``prune`` support models with one hidden layer, and raise a :class:`ValueError` for a model with two hidden layers.
+They keep the temperature input of a temperature model as the last column of ``w0``, after the descriptor components.
 
 ``add_species`` and ``augment`` require the optimizer state of the model (:attr:`restart_parameters <calorine.nep.model.Model.restart_parameters>`, the SNES mean/sigma values) to already be loaded, since they must extend it with entries for the parameters they create.
 This state is read alongside ``nep.txt`` by passing ``restart_file=...`` to :func:`read_model <calorine.nep.read_model>` (or via a separate call to :meth:`Model.read_restart <calorine.nep.model.Model.read_restart>`).

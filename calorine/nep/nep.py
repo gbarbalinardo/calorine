@@ -60,12 +60,10 @@ def _get_atomic_properties(
 
 def _setup_nepy(
     model_filename: str,
-    natoms: int,
-    cell: list[float],
-    symbols: list[str],
-    positions: list[float],
-    masses: list[float],
+    structure: Atoms,
     debug: bool,
+    temperature: float | None = None,
+    requires_temperature: bool = False,
 ) -> _nepy.NEPY:
     """Sets up an instance of the NEPY pybind11 interface to NEP_CPU.
 
@@ -73,18 +71,15 @@ def _setup_nepy(
     ----------
     model_filename
         Path to model.
-    natoms:
-        Number of atoms in the structure.
-    cell:
-        Cell vectors.
-    symbols:
-        Atom species.
-    positions:
-        Atom positions.
-    masses:
-        Atom masses.
-    debug:
+    structure
+        Structure, which is left unchanged.
+    debug
         Flag to control if the output from NEP_CPU will be printed.
+    temperature
+        Temperature in K, which takes precedence over ``structure.info['temperature']``.
+    requires_temperature
+        Whether a temperature model needs its temperature input.
+        The descriptors leave the temperature input out.
 
     Returns
     -------
@@ -95,20 +90,71 @@ def _setup_nepy(
     if not os.path.isfile(model_filename):
         raise ValueError(f'{Path(model_filename)} does not exist')
 
-    _check_model_is_supported(_get_nep_header(model_filename))
+    header = _get_nep_header(model_filename)
+    _check_model_is_supported(header)
     _require_cpu_support(model_filename)
+    model_type = header['model_type']
+    _require_temperature_model(model_type, temperature)
+    if requires_temperature and model_type == 'temperature':
+        temperature = _resolve_temperature(structure, temperature)
 
+    cell, symbols, positions, masses = _get_atomic_properties(structure.copy())
+    arguments = (model_filename, len(structure), cell, symbols, positions, masses)
     # Disable output from C++ code by default
     if debug:
-        nepy = _nepy.NEPY(model_filename, natoms, cell, symbols, positions, masses)
+        nepy = _nepy.NEPY(*arguments)
     else:
         with open(os.devnull, 'w') as f:
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
-                    nepy = _nepy.NEPY(
-                        model_filename, natoms, cell, symbols, positions, masses
-                    )
+                    nepy = _nepy.NEPY(*arguments)
+    if requires_temperature and model_type == 'temperature':
+        nepy.set_temperature(temperature)
     return nepy
+
+
+def _resolve_temperature(structure: Atoms, temperature: float | None) -> float:
+    """Returns the temperature in K at which a temperature model evaluates a structure.
+
+    Parameters
+    ----------
+    structure
+        Structure, whose ``info['temperature']`` is used if ``temperature`` is ``None``.
+    temperature
+        Temperature in K, which takes precedence over ``structure.info['temperature']``.
+    """
+    if temperature is None:
+        temperature = structure.info.get('temperature')
+    if temperature is None:
+        raise ValueError('A temperature model needs a temperature, given either as an argument or'
+                         " as structure.info['temperature'].")
+    temperature = float(temperature)
+    if not np.isfinite(temperature) or temperature < 0:
+        raise ValueError(f'The temperature must be finite and non-negative, got {temperature} K.')
+    return temperature
+
+
+def _require_temperature_model(model_type: str, temperature: float | None) -> None:
+    """Raises a ValueError if a temperature is given for a model that takes none."""
+    if temperature is not None and model_type != 'temperature':
+        raise ValueError('Only a temperature model takes a temperature, and this model is of type '
+                         f'{model_type}.')
+
+
+def _temperature_system_changes(
+    model_type: str, previous_atoms: Atoms | None, atoms: Atoms
+) -> list[str]:
+    """Returns ``['temperature']`` if ``atoms.info['temperature']`` differs from that of
+    ``previous_atoms`` for a temperature model, and an empty list otherwise.
+    ASE does not compare ``info``.
+    """
+    if (
+        model_type == 'temperature'
+        and previous_atoms is not None
+        and previous_atoms.info.get('temperature') != atoms.info.get('temperature')
+    ):
+        return ['temperature']
+    return []
 
 
 def set_default_cell(structure: Atoms, box_length: float = 100):
@@ -142,22 +188,21 @@ def get_descriptors(
 
     Returns
     -------
-    Descriptors for the supplied structure, with shape (number_of_atoms, descriptor components)
+    Descriptors for the supplied structure, with shape (number_of_atoms, descriptor components).
+    The temperature input of a temperature model is not a descriptor component.
     """
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-
-    nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
-    )
+    natoms = len(structure)
+    nepy = _setup_nepy(model_filename, structure, debug)
     all_descriptors = nepy.get_descriptors()
     descriptors_per_atom = np.array(all_descriptors).reshape(-1, natoms).T
     return descriptors_per_atom
 
 
 def get_latent_space(
-    structure: Atoms, model_filename: str | None = None, debug: bool = False
+    structure: Atoms,
+    model_filename: str | None = None,
+    debug: bool = False,
+    temperature: float | None = None,
 ) -> np.ndarray:
     """Calculates the latent space representation of a structure, i.e, the activiations in
     the hidden layer. A NEP model defined by a `nep.txt` file needs to be provided.
@@ -170,6 +215,10 @@ def get_latent_space(
         Path to NEP model. Defaults to None.
     debug
         Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+    temperature
+        Temperature in K, the last input of the network of a temperature model.
+        Takes precedence over ``structure.info['temperature']``, one of which a temperature
+        model requires. Defaults to None.
 
     Returns
     -------
@@ -177,12 +226,9 @@ def get_latent_space(
     """
     if model_filename is None:
         raise ValueError('Model is undefined')
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-
+    natoms = len(structure)
     nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
+        model_filename, structure, debug, temperature, requires_temperature=True
     )
 
     latent = nepy.get_latent_space()
@@ -191,10 +237,15 @@ def get_latent_space(
 
 
 def get_potential_forces_and_virials(
-    structure: Atoms, model_filename: str | None = None, debug: bool = False
+    structure: Atoms,
+    model_filename: str | None = None,
+    debug: bool = False,
+    temperature: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Calculates the per-atom potential, forces and virials for a given structure.
     A NEP model defined by a `nep.txt` file needs to be provided.
+    The potential of a temperature model is the free energy at the given temperature, and the
+    forces and virials are its derivatives at fixed temperature.
 
     Parameters
     ----------
@@ -204,6 +255,10 @@ def get_potential_forces_and_virials(
         Path to NEP model. Defaults to None.
     debug
         Flag to toggle debug mode. Prints GPUMD output. Defaults to False.
+    temperature
+        Temperature in K, the last input of the network of a temperature model.
+        Takes precedence over ``structure.info['temperature']``, one of which a temperature
+        model requires. Defaults to None.
 
     Returns
     -------
@@ -214,19 +269,16 @@ def get_potential_forces_and_virials(
     if model_filename is None:
         raise ValueError('Model is undefined')
 
-    # a temperature model predicts energies as well, and _setup_nepy refuses it
+    # a temperature model predicts energies as well
     model_type = _get_nep_contents(model_filename)[0]['model_type']
     if model_type not in ('potential', 'temperature'):
         raise ValueError(
             'A NEP model trained for predicting energies and forces must be used.'
         )
 
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-
+    natoms = len(structure)
     nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
+        model_filename, structure, debug, temperature, requires_temperature=True
     )
 
     energies, forces, virials = nepy.get_potential_forces_and_virials()
@@ -269,13 +321,7 @@ def get_polarizability(
             'A NEP model trained for predicting polarizability must be used.'
         )
 
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-
-    nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
-    )
+    nepy = _setup_nepy(model_filename, structure, debug)
     # Components are in NEP_REDUCED6_ORDER (xx,yy,zz,xy,yz,zx); see
     # `find_polarizability` in src/nepy/nep.cpp.
     pol = nepy.get_polarizability()
@@ -312,13 +358,7 @@ def get_dipole(
     if model_type != 'dipole':
         raise ValueError('A NEP model trained for predicting dipoles must be used.')
 
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-
-    nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
-    )
+    nepy = _setup_nepy(model_filename, structure, debug)
     dipole = np.array(nepy.get_dipole())
 
     return dipole
@@ -465,12 +505,8 @@ def _dipole_gradient_cpp(
     if method not in implemented_methods.keys():
         raise ValueError(f'Invalid method {method} for calculating gradient')
 
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-    nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
-    )
+    natoms = len(structure)
+    nepy = _setup_nepy(model_filename, structure, debug)
     dipole_gradient = np.array(
         nepy.get_dipole_gradient(displacement, implemented_methods[method], charge)
     ).reshape(natoms, 3, 3)
@@ -915,12 +951,8 @@ def _polarizability_gradient_cpp(
     if not displacement > 0:  # also catches NaN
         raise ValueError('Displacement must be > 0 Å')
     # TODO possibly use components later to only move atoms in one cartesian direction
-    local_structure = structure.copy()
-    natoms = len(local_structure)
-    cell, symbols, positions, masses = _get_atomic_properties(local_structure)
-    nepy = _setup_nepy(
-        model_filename, natoms, cell, symbols, positions, masses, debug
-    )
+    natoms = len(structure)
+    nepy = _setup_nepy(model_filename, structure, debug)
     pg = np.array(
         nepy.get_polarizability_gradient(displacement, components)
         ).reshape(natoms, 3, 6)

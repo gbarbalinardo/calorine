@@ -306,24 +306,6 @@ def _require_nep4(version: int) -> None:
         )
 
 
-def _describe_unsupported_architecture(model_type: str, n_neuron_second_layer: int) -> str | None:
-    """Returns a description of a model that calorine supports for file input and output only,
-    or ``None`` for any other model.
-
-    Parameters
-    ----------
-    model_type
-        Type of the model as returned by :func:`_get_model_type`.
-    n_neuron_second_layer
-        Number of neurons in the second hidden layer, 0 for a single hidden layer.
-    """
-    if model_type == 'temperature':
-        return 'a temperature model'
-    if n_neuron_second_layer > 0:
-        return 'a model with two hidden layers'
-    return None
-
-
 def _get_network_architecture(filename: str) -> tuple[str, int]:
     """Returns the model type and the number of neurons in the second hidden layer, 0 for a
     single hidden layer, reading only the header of a ``nep.txt`` file.
@@ -353,19 +335,18 @@ def _require_cpu_support(filename: str) -> None:
     """Raises a ValueError if ``filename`` holds a model that the CPU implementation cannot
     evaluate.
 
-    The extension built from ``src/nepy`` raises a RuntimeError on both models, naming the
-    header line instead of the architecture.
+    The extension built from ``src/nepy`` raises a RuntimeError on a model with two hidden
+    layers, naming the header line instead of the architecture.
 
     Parameters
     ----------
     filename
         Name of a file in ``nep.txt`` format.
     """
-    model_type, n_neuron_second_layer = _get_network_architecture(filename)
-    description = _describe_unsupported_architecture(model_type, n_neuron_second_layer)
-    if description is not None:
-        raise ValueError(f'{filename} holds {description}, which the CPU implementation of '
-                         'calorine does not support.')
+    _, n_neuron_second_layer = _get_network_architecture(filename)
+    if n_neuron_second_layer > 0:
+        raise ValueError(f'{filename} holds a model with two hidden layers, which the CPU '
+                         'implementation of calorine does not support.')
 
 
 def _get_nep_header(filename: str) -> dict:
@@ -1420,7 +1401,8 @@ def _append_filled(array: np.ndarray, count: int, axis: int, fill: float) -> np.
 _HIGHER_BODY_TERMS = ('l_max_4b', 'l_max_5b', 'has_q_112', 'has_q_123', 'has_q_233', 'has_q_134')
 
 # MAX_DIM and MAX_DIM_ANGULAR in src/nepy/nep_utilities.h and in GPUMD, which size fixed
-# buffers.
+# buffers. MAX_DIM holds the inputs of the network, which include the temperature of a
+# temperature model.
 _MAX_N_DESCRIPTOR = 103
 _MAX_N_DESCRIPTOR_ANGULAR = 90
 
@@ -1436,9 +1418,10 @@ def _resolve_higher_body_terms(model: 'Model', requested: Iterable) -> list[int]
 
 def _kept_descriptor_columns(model: 'Model',
                              new_terms: list[int]) -> tuple[list[int], list[int]]:
-    """Return the positions of the descriptor components that *model* keeps when its
-    higher-body terms take the values *new_terms*, ordered as ``_HIGHER_BODY_TERMS``, in the
-    old and in the new layout."""
+    """Return the positions of the network inputs that *model* keeps when its higher-body
+    terms take the values *new_terms*, ordered as ``_HIGHER_BODY_TERMS``, in the old and in
+    the new layout. These are the kept descriptor components followed by the temperature of a
+    temperature model."""
     n_per = model.n_max_angular + 1
     old_cols = list(range(model.n_descriptor_radial + n_per * model.l_max_3b))
     new_cols = list(old_cols)
@@ -1450,6 +1433,9 @@ def _kept_descriptor_columns(model: 'Model',
             new_cols.extend(range(new_offset, new_offset + n_per))
         old_offset += n_per * (old_val > 0)
         new_offset += n_per * (new_val > 0)
+    if model.model_type == 'temperature':
+        old_cols.append(old_offset)
+        new_cols.append(new_offset)
     return old_cols, new_cols
 
 
@@ -2278,13 +2264,11 @@ class Model:
     def _require_supported_architecture(self, method: str) -> None:
         """Raises a ValueError if *method* does not support the architecture of this model.
 
-        The structural methods handle networks with one hidden layer whose inputs are the
-        descriptor components alone.
+        The structural methods handle networks with one hidden layer.
         """
-        description = _describe_unsupported_architecture(
-            self.model_type, self.n_neuron_second_layer)
-        if description is not None:
-            raise ValueError(f'This model is {description}, which {method}() does not support.')
+        if self.n_neuron_second_layer > 0:
+            raise ValueError(f'This model has two hidden layers, which {method}() does not '
+                             'support.')
 
     def remove_species(self, species: list[str]) -> 'Model':
         """Remove one or more species from the model.
@@ -2311,8 +2295,8 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the provided species is not found in the model, or if the model is a
-            temperature model or has two hidden layers.
+            If any of the provided species is not found in the model, or if the model has
+            two hidden layers.
         """
         self._require_supported_architecture('remove_species')
         for s in species:
@@ -2399,8 +2383,8 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the requested species is not in the model, or if the model is a
-            temperature model or has two hidden layers.
+            If any of the requested species is not in the model, or if the model has two
+            hidden layers.
         """
         self._require_supported_architecture('keep_species')
         unknown = [s for s in species if s not in self.types]
@@ -2441,8 +2425,8 @@ class Model:
         Raises
         ------
         ValueError
-            If ``order`` is not a permutation of the current species, or if the model is a
-            temperature model or has two hidden layers.
+            If ``order`` is not a permutation of the current species, or if the model has
+            two hidden layers.
         """
         self._require_supported_architecture('reorder')
         if sorted(order) != sorted(self.types):
@@ -2509,11 +2493,10 @@ class Model:
         Raises
         ------
         ValueError
-            If the model version is not 4, if the model is a temperature model or
-            has two hidden layers, if ``restart_parameters`` are not
-            loaded, if any species is already in the model, if typewise
-            cutoffs are used and ``radial_cutoff``/``angular_cutoff`` are not
-            provided, or if the model has a flexible ZBL potential, which has
+            If the model version is not 4, if the model has two hidden layers, if
+            ``restart_parameters`` are not loaded, if any species is already in the
+            model, if typewise cutoffs are used and ``radial_cutoff``/``angular_cutoff``
+            are not provided, or if the model has a flexible ZBL potential, which has
             no parameters for the pairs the new species form.
         """
         if self.version != 4:
@@ -2553,7 +2536,8 @@ class Model:
 
         new = copy.deepcopy(self)
 
-        n_descriptor = self.n_descriptor_radial + self.n_descriptor_angular
+        n_input = _number_of_network_inputs(
+            self.n_descriptor_radial + self.n_descriptor_angular, self.model_type)
         n_neuron = self.n_neuron
         is_charged = self.model_type == 'potential_with_charges'
         all_types_after = list(self.types) + list(species)
@@ -2565,7 +2549,7 @@ class Model:
         # Step 1: New ANN sub-networks
         w1_shape = (n_neuron,) if is_charged or self.vdw else (1, n_neuron)
         for s_new in species:
-            w0_vals = _rand((n_neuron, n_descriptor))
+            w0_vals = _rand((n_neuron, n_input))
             b0_vals = _rand((n_neuron, 1))
             w1_vals = _rand(w1_shape)
             s_params = {'w0': w0_vals.copy(), 'b0': b0_vals.copy(), 'w1': w1_vals.copy()}
@@ -3231,7 +3215,7 @@ class Model:
         Raises
         ------
         ValueError
-            If the model is a temperature model or has two hidden layers, if
+            If the model has two hidden layers, if
             ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
             current value, if ``l_max_4b`` is neither 0 nor 2,
             if a higher-body term attempts to
@@ -3293,11 +3277,13 @@ class Model:
         new_l_max_enh = self.l_max_3b + sum(value > 0 for value in new_terms)
         new_n_desc_angular = (self.n_max_angular + 1) * new_l_max_enh
         new_n_desc = self.n_descriptor_radial + new_n_desc_angular
-        if new_n_desc > _MAX_N_DESCRIPTOR or new_n_desc_angular > _MAX_N_DESCRIPTOR_ANGULAR:
+        new_n_input = _number_of_network_inputs(new_n_desc, self.model_type)
+        max_n_desc = _MAX_N_DESCRIPTOR - (new_n_input - new_n_desc)
+        if new_n_desc > max_n_desc or new_n_desc_angular > _MAX_N_DESCRIPTOR_ANGULAR:
             raise ValueError(
                 f'The augmented model would have {new_n_desc} descriptor components, '
                 f'{new_n_desc_angular} of them angular; GPUMD and CPUNEP support at most '
-                f'{_MAX_N_DESCRIPTOR}, {_MAX_N_DESCRIPTOR_ANGULAR} of them angular.'
+                f'{max_n_desc}, {_MAX_N_DESCRIPTOR_ANGULAR} of them angular.'
             )
         delta_neuron = new_n_neuron - self.n_neuron
         _, kept_in_new = _kept_descriptor_columns(self, new_terms)
@@ -3305,7 +3291,8 @@ class Model:
         keys = self.types
 
         # Step 1: Expand descriptor dimensions (new columns in w0, new q_scaler entries) and
-        # neuron count (new entries of every head along its neuron axis)
+        # neuron count (new entries of every head along its neuron axis). The temperature of
+        # a temperature model stays the last column.
         for s in keys:
             for params, fill in ((new.ann_parameters[s], 0.0),
                                  (new.restart_parameters['ann_mu'][s], 0.0),
@@ -3313,10 +3300,10 @@ class Model:
                 for name, value in params.items():
                     head, _ = _split_network_suffix(name)
                     if head == 'w0':
-                        value = _insert_filled_columns(value, kept_in_new, new_n_desc, fill)
+                        value = _insert_filled_columns(value, kept_in_new, new_n_input, fill)
                     params[name] = _append_filled(value, delta_neuron, _NEURON_AXIS[head], fill)
         new.q_scaler = _insert_filled_columns(
-            np.array([new.q_scaler]), kept_in_new, new_n_desc, 1.0)[0].tolist()
+            np.array([new.q_scaler]), kept_in_new, new_n_input, 1.0)[0].tolist()
 
         # Step 2: Add charge output head
         if charge_head:
@@ -3412,7 +3399,7 @@ class Model:
         Raises
         ------
         ValueError
-            If the model is a temperature model or has two hidden layers, if
+            If the model has two hidden layers, if
             ``restart_parameters`` is not loaded, if any target value would
             expand the model (use :meth:`augment` instead), if ``l_max_4b`` is
             neither 0 nor 2, if a ``has_q_*``
@@ -3490,8 +3477,9 @@ class Model:
         new_terms = _resolve_higher_body_terms(self, requested)
         keep_cols, _ = _kept_descriptor_columns(self, new_terms)
 
-        old_n_desc = self.n_descriptor_radial + self.n_descriptor_angular
-        if len(keep_cols) < old_n_desc:
+        old_n_input = _number_of_network_inputs(
+            self.n_descriptor_radial + self.n_descriptor_angular, self.model_type)
+        if len(keep_cols) < old_n_input:
             keep_cols = np.array(keep_cols, dtype=int)
             for s in keys:
                 for params in (new.ann_parameters[s], new.restart_parameters['ann_mu'][s],

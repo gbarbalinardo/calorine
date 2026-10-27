@@ -21,6 +21,7 @@ from calorine.nep import (
 from calorine.nep.model import (
     _get_nep_contents,
     _get_restart_contents,
+    _number_of_network_inputs,
     _number_of_network_passes,
     _number_of_output_biases,
     _parse_nep_version,
@@ -4441,18 +4442,105 @@ _STRUCTURAL_METHODS = [
 ]
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
+@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
 @pytest.mark.parametrize('call', _STRUCTURAL_METHODS)
-def test_structural_methods_refuse_temperature_and_two_layer_models(nep_file, call):
-    """The structural methods do not support temperature models and two hidden layers."""
-    with pytest.raises(ValueError, match='temperature model|two hidden layers'):
+def test_structural_methods_refuse_two_layer_models(nep_file, call):
+    """The structural methods do not support two hidden layers."""
+    with pytest.raises(ValueError, match='two hidden layers'):
         call(_load_with_restart(nep_file))
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_cpunep_refuses_temperature_and_two_layer_models(nep_file):
-    """The CPU implementation does not support temperature models and two hidden layers."""
-    with pytest.raises(ValueError, match='temperature model|two hidden layers'):
+def _free_energy(model, structure, tmp_path, temperature=700):
+    """Returns the free energy of a structure as CPUNEP evaluates the written model."""
+    filename = str(tmp_path / 'evaluated_nep.txt')
+    model.write(filename)
+    structure = structure.copy()
+    structure.calc = CPUNEP(filename, temperature=temperature)
+    return structure.get_potential_energy()
+
+
+def _rattled_aucu(symbols='AuCuCuCu'):
+    structure = bulk('Cu', 'fcc', a=3.7, cubic=True)
+    structure.symbols = symbols
+    structure.rattle(0.08, seed=3)
+    return structure
+
+
+# Each call returns the new model and the symbols of a structure it evaluates like the
+# original model, which a structure of the species the call keeps does.
+_ENERGY_PRESERVING_CALLS = [
+    pytest.param(lambda m: (m.augment(n_neuron=m.n_neuron + 2), 'AuCuCuCu'),
+                 id='augment n_neuron'),
+    pytest.param(lambda m: (m.augment(l_max_4b=2, l_max_5b=1), 'AuCuCuCu'),
+                 id='augment descriptor'),
+    pytest.param(lambda m: (m.augment(l_max_4b=2).prune(l_max_4b=0), 'AuCuCuCu'),
+                 id='augment and prune descriptor'),
+    pytest.param(lambda m: (m.add_species(['Ag'], seed=1), 'AuCuCuCu'), id='add_species'),
+    pytest.param(lambda m: (m.remove_species(['Cu']), 'AuAuAuAu'), id='remove_species'),
+    pytest.param(lambda m: (m.keep_species(['Cu']), 'CuCuCuCu'), id='keep_species'),
+    pytest.param(lambda m: (m.reorder(['Cu', 'Au']), 'AuCuCuCu'), id='reorder'),
+]
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+@pytest.mark.parametrize('call', _ENERGY_PRESERVING_CALLS)
+def test_structural_methods_preserve_free_energy_of_temperature_models(
+        tmp_path, nep_file, call):
+    """A structural method keeps the temperature as the last input of the network, so the
+    free energy at a fixed temperature is unchanged where the method keeps the network."""
+    original = _load_with_restart(nep_file)
+    model, symbols = call(original)
+    structure = _rattled_aucu(symbols)
+    assert model.q_scaler[-1] == original.q_scaler[-1]
+    for species in model.types:
+        assert model.ann_parameters[species]['w0'].shape[1] == len(model.q_scaler)
+    assert _free_energy(model, structure, tmp_path) == pytest.approx(
+        _free_energy(original, structure, tmp_path), abs=1e-10)
+    # the temperature takes part in the comparison
+    assert _free_energy(model, structure, tmp_path, temperature=50) != pytest.approx(
+        _free_energy(model, structure, tmp_path), abs=1e-6)
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_augment_and_prune_keep_temperature_column_of_temperature_models(nep_file):
+    """The weights and the restart of the temperature input stay in the last column of w0."""
+    original = _load_with_restart(nep_file)
+    for model in (original.augment(l_max_4b=2, n_neuron=original.n_neuron + 1),
+                  original.prune(n_neuron=original.n_neuron - 1)):
+        n_kept = min(model.n_neuron, original.n_neuron)
+        assert len(model.q_scaler) == _number_of_network_inputs(
+            model.n_descriptor_radial + model.n_descriptor_angular, 'temperature')
+        for species in model.types:
+            for parameters, reference in (
+                    (model.ann_parameters[species],
+                     original.ann_parameters[species]),
+                    (model.restart_parameters['ann_mu'][species],
+                     original.restart_parameters['ann_mu'][species]),
+                    (model.restart_parameters['ann_sigma'][species],
+                     original.restart_parameters['ann_sigma'][species])):
+                w0 = parameters['w0']
+                reference_w0 = reference['w0']
+                assert set(w0[:n_kept, -1]) <= set(reference_w0[:, -1])
+                if model.n_neuron > original.n_neuron:
+                    assert np.array_equal(w0[:n_kept, -1], reference_w0[:, -1])
+
+
+def test_augment_limits_descriptor_of_temperature_model():
+    """The temperature takes one of the 103 network inputs that GPUMD and CPUNEP hold."""
+    model = _load_with_restart(TEMPERATURE_FILES[0])
+    # the augmented descriptor has 103 components, 85 of them angular
+    model.n_max_angular = 16
+    model.n_descriptor_angular = 17 * model.l_max_3b
+    model.n_max_radial = 103 - 17 * (model.l_max_3b + 1) - 1
+    model.n_descriptor_radial = model.n_max_radial + 1
+    with pytest.raises(ValueError, match='103 descriptor components.*at most 102'):
+        model.augment(l_max_4b=2)
+
+
+@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
+def test_cpunep_refuses_two_layer_models(nep_file):
+    """The CPU implementation does not support two hidden layers."""
+    with pytest.raises(ValueError, match='two hidden layers'):
         CPUNEP(nep_file)
 
 
@@ -4462,22 +4550,21 @@ def _aucu_structure():
     return structure
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_get_descriptors_refuses_temperature_and_two_layer_models(nep_file):
-    """get_descriptors does not support temperature models and two hidden layers."""
-    with pytest.raises(ValueError, match='temperature model|two hidden layers'):
+@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
+def test_get_descriptors_refuses_two_layer_models(nep_file):
+    """get_descriptors does not support two hidden layers."""
+    with pytest.raises(ValueError, match='two hidden layers'):
         get_descriptors(_aucu_structure(), nep_file)
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_evaluation_refuses_temperature_and_two_layer_models(nep_file):
-    """The functions that evaluate a model on the CPU refuse temperature models and two
-    hidden layers."""
+@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
+def test_evaluation_refuses_two_layer_models(nep_file):
+    """The functions that evaluate a model on the CPU refuse two hidden layers."""
     evaluate = {
         'dipole': get_dipole,
         'polarizability': get_polarizability,
     }.get(read_model(nep_file).model_type, get_potential_forces_and_virials)
-    with pytest.raises(ValueError, match='temperature model|two hidden layers'):
+    with pytest.raises(ValueError, match='two hidden layers'):
         evaluate(_aucu_structure(), nep_file)
 
 

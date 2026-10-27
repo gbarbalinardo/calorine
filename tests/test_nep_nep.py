@@ -873,3 +873,65 @@ def test_setup_nepy_invalid_model_filename(PbTe):
     with pytest.raises(ValueError) as e:
         get_latent_space(PbTe, 'lol.txt')
     assert 'lol.txt does not exist' in str(e)
+
+
+TEMPERATURE_FILES = [
+    'tests/nep_models/nep4_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+]
+
+
+def _aucu_structure():
+    structure = Atoms('Au2Cu2', scaled_positions=[(0, 0, 0), (0.5, 0.5, 0), (0.5, 0, 0.5),
+                                                  (0, 0.5, 0.5)], cell=[3.7] * 3, pbc=True)
+    structure.rattle(0.05, seed=2)
+    return structure
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_get_potential_forces_and_virials_of_temperature_model(nep_file):
+    """The temperature argument takes precedence over info['temperature'], and the result
+    agrees with CPUNEP."""
+    from calorine.calculators import CPUNEP
+    structure = _aucu_structure()
+    structure.info['temperature'] = 600
+    energies, forces, virials = get_potential_forces_and_virials(structure, nep_file)
+    energies_argument, _, _ = get_potential_forces_and_virials(
+        structure, nep_file, temperature=600)
+    assert np.array_equal(energies, energies_argument)
+    energies_other, _, _ = get_potential_forces_and_virials(
+        structure, nep_file, temperature=100)
+    assert not np.allclose(energies, energies_other)
+
+    structure.calc = CPUNEP(nep_file)
+    assert np.allclose(structure.get_potential_energies(), energies, atol=1e-12, rtol=0)
+    assert np.allclose(structure.get_forces(), forces, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_get_latent_space_of_temperature_model(nep_file):
+    """The latent space of a temperature model depends on the temperature."""
+    structure = _aucu_structure()
+    latent_low = get_latent_space(structure, nep_file, temperature=100)
+    latent_high = get_latent_space(structure, nep_file, temperature=1500)
+    assert latent_low.shape == (len(structure), read_model(nep_file).n_neuron)
+    assert not np.allclose(latent_low, latent_high)
+    with pytest.raises(ValueError, match='needs a temperature'):
+        get_latent_space(structure, nep_file)
+
+
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_get_descriptors_of_temperature_model(nep_file):
+    """The descriptor of a temperature model leaves out the temperature input and needs no
+    temperature."""
+    structure = _aucu_structure()
+    descriptors = get_descriptors(structure, nep_file)
+    model = read_model(nep_file)
+    assert descriptors.shape == (len(structure), len(model.q_scaler) - 1)
+    assert np.all(np.isfinite(descriptors))
+
+
+def test_temperature_refused_for_other_models(PbTe):
+    with pytest.raises(ValueError, match='Only a temperature model takes a temperature'):
+        get_potential_forces_and_virials(
+            PbTe, 'tests/nep_models/nep4_PbTe.txt', temperature=300)

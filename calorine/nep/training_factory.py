@@ -32,6 +32,8 @@ def setup_training(parameters: dict[str, Any],
         Dictionary containing the parameters to be set in the nep.in file.
         See `here <https://gpumd.org/nep/input_parameters/index.html>`__
         for an overview of these parameters.
+        ``model_type`` 3 trains a temperature model, which requires the temperature in K
+        of every structure in ``structure.info['temperature']``.
     structures
         List of structures to be included. Required for modes ``'kfold'`` and
         ``'bagging'``, and must not be set when mode ``'fixed'`` is used.
@@ -98,6 +100,19 @@ def setup_training(parameters: dict[str, Any],
             raise ValueError(f'train_fraction cannot be set when mode {mode} is used')
         elif mode == 'bagging' and (train_fraction <= 0 or train_fraction > 1):
             raise ValueError(f'train_fraction ({train_fraction}) must be in (0,1]')
+
+    if parameters.get('model_type') in (3, '3'):
+        if mode == 'fixed':
+            named_lists = {'train_structures': train_structures,
+                           'test_structures': test_structures}
+        else:
+            named_lists = {'structures': structures}
+        for name, structure_list in named_lists.items():
+            for index, structure in enumerate(structure_list):
+                if structure.info.get('temperature') is None:
+                    raise ValueError('model_type 3 trains a temperature model, which needs '
+                                     "structure.info['temperature'] for every structure. "
+                                     f'{name}[{index}] has none.')
 
     rs = np.random.RandomState(seed)
     _prepare_training(parameters, structures, enforced_structures,

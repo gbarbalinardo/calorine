@@ -12,7 +12,8 @@ import _nepy
 from calorine.nep.model import _check_model_is_supported, _get_nep_contents, \
     _require_cpu_support
 from calorine.nep.nep import _check_components_polarizability_gradient, \
-        _polarizability_gradient_to_3x3
+        _polarizability_gradient_to_3x3, _require_temperature_model, _resolve_temperature, \
+        _temperature_system_changes
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 from ._dftd3 import DFTD3_KEYS, parse_dftd3
 
@@ -61,6 +62,14 @@ class CPUNEP(Calculator):
         A cutoff on a shell includes or excludes the whole shell depending on rounding, which
         makes the energy of a crystal depend on the supercell it is computed in.
         Defaults to None.
+    temperature : float, optional
+        Temperature in K, the last input of the network of a temperature model.
+        Takes precedence over ``atoms.info['temperature']``, one of which a temperature model
+        requires.
+        A temperature model predicts the free energy at this temperature, which it reports as
+        both ``energy`` and ``free_energy``, and the forces and the stress are its derivatives
+        at fixed temperature.
+        Defaults to None.
 
     Raises
     ------
@@ -69,8 +78,8 @@ class CPUNEP(Calculator):
     ValueError
         Raises :class:`ValueError` if no atoms are attached when energies and forces are
         requested.
-        Raises :class:`ValueError` for a temperature model, a model with two hidden layers and
-        a combined charge and van der Waals model.
+        Raises :class:`ValueError` for a model with two hidden layers, a combined charge and van
+        der Waals model, and a temperature given for a model other than a temperature model.
     RuntimeError
         Raises :class:`RuntimeError` on the first calculation if the model file is malformed
         or of an unsupported kind, or if a van der Waals model names an element outside the
@@ -96,6 +105,7 @@ class CPUNEP(Calculator):
     nepy = None
     natoms = None
     _nepy_atoms = None
+    _nepy_temperature = None
 
     def __init__(
         self,
@@ -104,6 +114,7 @@ class CPUNEP(Calculator):
         label: str | None = None,
         debug: bool = False,
         dftd3: dict[str, Any] | None = None,
+        temperature: float | None = None,
     ):
         self.debug = debug
         self._dftd3 = parse_dftd3(dftd3)
@@ -121,6 +132,7 @@ class CPUNEP(Calculator):
         self.model_type = header['model_type']
         self.supported_species = set(header['types'])
         self.nep_version = header['version']
+        _require_temperature_model(self.model_type, temperature)
 
         _check_model_is_supported(header)
 
@@ -147,11 +159,15 @@ class CPUNEP(Calculator):
         elif self.model_type == 'polarizability':
             # Only available for polarizability models
             self.implemented_properties = ['polarizability']
+        elif self.model_type == 'temperature':
+            self.implemented_properties.append('free_energy')
 
         # Initialize atoms, results and nepy - note that this is also done in Calculator.__init__()
         if atoms is not None:
             self.set_atoms(atoms)
         parameters = {'model_filename': model_filename}
+        if temperature is not None:
+            parameters['temperature'] = temperature
         Calculator.__init__(self, label=label, atoms=atoms, **parameters)
         if atoms is not None:
             self._setup_nepy()
@@ -186,7 +202,25 @@ class CPUNEP(Calculator):
         """
         if 'dftd3' in kwargs and parse_dftd3(kwargs.pop('dftd3')) != self._dftd3:
             raise ValueError('The DFT-D3 settings are fixed when the calculator is created.')
-        return Calculator.set(self, **kwargs)
+        _require_temperature_model(self.model_type, kwargs.get('temperature'))
+        changed_parameters = Calculator.set(self, **kwargs)
+        if 'temperature' in changed_parameters:
+            self.results = {}
+        return changed_parameters
+
+    def check_state(self, atoms: Atoms, tol: float = 1e-15) -> list[str]:
+        """Returns the changes to ``atoms`` since the last calculation, including a change of
+        ``atoms.info['temperature']`` for a temperature model, which ASE does not compare.
+        """
+        return Calculator.check_state(self, atoms, tol) + _temperature_system_changes(
+            self.model_type, self.atoms, atoms)
+
+    def _get_temperature(self) -> float | None:
+        """Returns the temperature input of a temperature model in K, and None for any other
+        model."""
+        if self.model_type != 'temperature':
+            return None
+        return _resolve_temperature(self.atoms, self.parameters.get('temperature'))
 
     @property
     def dftd3(self) -> dict[str, Any] | None:
@@ -231,6 +265,8 @@ class CPUNEP(Calculator):
                         masses,
                     )
         self._nepy_atoms = self.atoms.copy()
+        # _sync_nepy sets the temperature, which may be given only after construction.
+        self._nepy_temperature = None
 
     def _check_species(self, atoms: Atoms):
         """Checks that a structure only contains species covered by the model.
@@ -265,6 +301,9 @@ class CPUNEP(Calculator):
         A NEPY object is bound to a fixed number of atoms, since its setters
         write into buffers that they cannot resize. It is therefore rebuilt
         whenever the number of atoms changes.
+
+        The temperature input of a temperature model is compared against
+        :attr:`_nepy_temperature`, the value that NEPY last received.
         """
         self._validate_atoms()
 
@@ -275,7 +314,12 @@ class CPUNEP(Calculator):
         ):
             self._setup_nepy()
             self.results = {}
-            return
+
+        temperature = self._get_temperature()
+        if temperature != self._nepy_temperature:
+            self.nepy.set_temperature(temperature)
+            self._nepy_temperature = temperature
+            self.results = {}
 
         # `nep_cpu` always treats the cell as periodic and does not consume the
         # initial charges or magnetic moments.
@@ -410,6 +454,8 @@ class CPUNEP(Calculator):
             stress = full_3x3_to_voigt_6_stress(stress)
 
             self.results['energy'] = energy
+            if self.model_type == 'temperature':
+                self.results['free_energy'] = energy
             self.results['energies'] = energies_per_atom
             self.results['forces'] = forces_per_atom
             self.results['stress'] = stress

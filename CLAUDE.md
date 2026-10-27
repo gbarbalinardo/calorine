@@ -304,6 +304,11 @@ works without it, and `get_entropy` then computes with NumPy on the CPU.
   A `NEPY` object is bound to a fixed number of atoms, its setters writing into buffers they
   cannot resize, so a change in the number of atoms rebuilds it.
   Every sync that changes something clears `self.results`.
+  For a temperature model it also compares the temperature, the `temperature` parameter taking
+  precedence over `atoms.info['temperature']`, against `_nepy_temperature`.
+  `CPUNEP.check_state` and `GPUNEP.check_state` report a change of `atoms.info['temperature']`,
+  which ASE does not compare, through `_temperature_system_changes` in `calorine/nep/nep.py`.
+  `CPUNEP.set` clears the results when the `temperature` parameter changes.
 - **GPUNEP** (`calorine/calculators/gpunep.py`) shells out to the `gpumd` binary, writing input
   files and parsing outputs.
   A single-point calculation runs one `dump_xyz` that writes positions and forces to `movie.xyz`
@@ -378,8 +383,8 @@ exactly the species of the model.
 
 `Model.model_type` is one of `potential`, `potential_with_charges`, `dipole`, `polarizability` and
 `temperature`.
-A temperature model (`nep4_temperature` or `nep4_zbl_temperature`, `model_type 3` in `nep.in`)
-appends the temperature to the descriptor as the last network input.
+A temperature model (`model nep_temperature` in format 1, `nep4_temperature` or
+`nep4_zbl_temperature` in the legacy format, `model_type 3` in `nep.in`) appends the temperature to the descriptor as the last network input.
 `q_scaler` therefore has one entry more than the descriptor, and `nep` writes it as 0.001.
 `_number_of_network_inputs` returns that input dimension.
 `Model.n_neuron_second_layer` is the second value of the `ANN` line of `nep.txt`, 0 for one hidden
@@ -391,25 +396,37 @@ parameter count, while `apply_ann_temperature` and `ann_temperature_jit` in `src
 GPUMD evaluate one layer only.
 `read_model` refuses such a file.
 
-Temperature models and models with two hidden layers are supported for file input and output only:
+Models with two hidden layers are supported for file input and output only:
 `read_model`, `Model.write`, `read_restart`, `write_restart`, `training_parameters`,
 `write_nepfile`, the parameter counts, `set_restart_sigma` and `initialize_parameters`.
-`_describe_unsupported_architecture` names such a model.
-The structural methods refuse it through `Model._require_supported_architecture`.
-`_require_cpu_support` refuses it before a file reaches the `_nepy` extension, which raises a
-`RuntimeError` naming the header line, as an unsupported model on a temperature header and as a
-malformed `ANN` line on a second hidden layer.
+The structural methods refuse them through `Model._require_supported_architecture`.
+`_require_cpu_support` refuses two hidden layers before a file reaches the `_nepy` extension,
+which raises a `RuntimeError` on a malformed `ANN` line.
 `_setup_nepy` and `CPUNEP.__init__` call it.
-`get_potential_forces_and_virials` lets a temperature model pass its model type check, since
-`_setup_nepy` refuses it with the more specific message.
-`GPUNEP.__init__` refuses both as well.
+`GPUNEP.__init__` refuses two hidden layers as well.
 The NEP class of gpumd (`src/force/nep.cu`) reads only the first value of the `ANN` line of a
 legacy file.
 For a file in format 1, gpumd rejects two hidden layers with "Native MD supports only one hidden
 layer" (`src/utilities/nep_model_file_md.cu`).
-gpumd takes the temperature input of a temperature model from the target temperature of the
-ensemble (`main_gpumd/run.cu`), and the single point of `GPUNEP` runs `nve`, which sets none.
 Both checks take the header from `_get_network_architecture`, which stops at the `ANN` line.
+
+A temperature model (cgNEP) takes the temperature as the last input of the network.
+`src/nepy` adds it to `annmb.dim` and sets `q[dim - 1]` from `ParaMB.temperature`, as
+`src/force/nep.cu` does, and `NEPY.get_descriptors` leaves it out.
+The format 1 reader of `src/nepy` reads `nep_temperature` with the rules of `nep`, ZBL optional and
+`energy_reference` required, as `NEP_Model_File::parse` of GPUMD does.
+`_resolve_temperature` in `calorine/nep/nep.py` lets a `temperature` argument take precedence over
+`atoms.info['temperature']`, and `_require_temperature_model` refuses a temperature for any other
+model.
+gpumd takes the temperature input from the target temperature of the ensemble
+(`main_gpumd/run.cu`), so the single point of `GPUNEP` runs a temperature model as
+`nvt_ber T T 100` instead of `nve`.
+`nvt_ber` refuses a temperature of 0 K, and `nve` leaves the target temperature
+(`Integrate::temperature1`) uninitialized, so `GPUNEP` refuses 0 K while `CPUNEP` evaluates it.
+`_kept_descriptor_columns` appends the temperature column to the kept columns of both layouts, so
+`augment` and `prune` keep it last in `w0`, its restart entries and `q_scaler`.
+`MAX_DIM` (103) bounds the network inputs, which leaves a temperature model 102 descriptor
+components.
 
 `calorine.nep.model.Model` supports architecture manipulation (`add_species`, `remove_species`,
 `keep_species`, `augment`, `prune`, `reorder`, `set_restart_sigma`, `initialize_parameters`).
@@ -612,6 +629,9 @@ It writes `nep.in`, `nep.txt` and `train.xyz` to a temporary or given directory,
 for a flexible ZBL model, runs `nep`, and parses the result via `calorine.nep.io.read_structures`.
 This is substantially faster than evaluating structures one at a time with `CPUNEP` or `GPUNEP`,
 since all structures transfer to the GPU in a single pass.
+A temperature model evaluates each structure at its `info['temperature']`, which `write_structures`
+writes to `train.xyz` as `temperature=` and which `nep` requires of every frame.
+`batch_predict_properties` and `setup_training` with `model_type` 3 refuse a structure without one.
 It writes `nep.in` and `zbl.in` through `Model.write_nepfile`, which takes the whole `nep.in`
 keyword set from `Model.training_parameters` rather than mapping `model_type` and `charge_mode`
 itself, so that derivation stays in one place.

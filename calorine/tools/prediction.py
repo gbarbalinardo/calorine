@@ -12,7 +12,7 @@ from ase.units import GPa
 from calorine.env import calorine_getenv
 from calorine.nep.io import read_structures, write_structures
 from calorine.nep.model import Model, read_model
-from calorine.nep.nep import _run_nep_prediction, set_default_cell
+from calorine.nep.nep import _resolve_temperature, _run_nep_prediction, set_default_cell
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
 
 
@@ -70,6 +70,8 @@ def batch_predict_properties(
     ----------
     structures
         Structures for which to evaluate properties.
+        A temperature model evaluates each structure at the temperature in K given by
+        ``structure.info['temperature']``.
     model
         Either a path to a NEP model in ``nep.txt`` format, or a
         :class:`Model <calorine.nep.model.Model>` object.
@@ -98,9 +100,9 @@ def batch_predict_properties(
         <ase.calculators.singlepoint.SinglePointCalculator>` attached
         exposing the predicted properties in the standard way (``energy``,
         ``forces``, and ``stress``, plus ``charges`` and
-        ``born_effective_charges`` for qNEP models, or
-        ``dipole``/``polarizability`` for TNEP models). The input
-        :attr:`structures` are not modified.
+        ``born_effective_charges`` for qNEP models,
+        ``dipole``/``polarizability`` for TNEP models, or ``free_energy`` for temperature
+        models, which equals ``energy``). The input :attr:`structures` are not modified.
     """
     if len(structures) == 0:
         return []
@@ -124,7 +126,7 @@ def batch_predict_properties(
     # This is the set the dispatch below handles, which is why it is written here rather
     # than read from `_MODEL_TYPE_TO_INT`: a model type added to that mapping has to reach
     # this guard as a rejection until an arm is written for it.
-    if model_type_int not in (0, 1, 2):
+    if model_type_int not in (0, 1, 2, 3):
         raise ValueError(f'batch_predict_properties does not support model_type {model_type_int}')
     charge_mode = parameters.get('charge_mode', 0)
 
@@ -151,8 +153,14 @@ def batch_predict_properties(
         model_obj.write_nepfile(os.path.join(directory, 'nep.in'), {'prediction': 1})
 
         prepared_structures = []
-        for structure in structures:
+        for index, structure in enumerate(structures):
             prepared = structure.copy()
+            if model_type_int == 3:
+                if prepared.info.get('temperature') is None:
+                    raise ValueError("A temperature model needs structure.info['temperature'],"
+                                     f' which structure {index} lacks.')
+                # nep reads the temperature of each structure from train.xyz
+                prepared.info['temperature'] = _resolve_temperature(prepared, None)
             if prepared.cell.rank == 0:
                 warnings.warn('Using default unit cell (cubic with side 100 Å).')
                 set_default_cell(prepared)
@@ -180,7 +188,7 @@ def batch_predict_properties(
     for original, predicted in zip(structures, predicted_structures):
         natoms = len(original)
         results = {}
-        if model_type_int == 0:
+        if model_type_int in (0, 3):
             # `energy_predicted` is a per-atom average, not a per-structure total;
             # multiply by natoms to match the ASE convention.
             results['energy'] = float(predicted.info['energy_predicted'][0]) * natoms
@@ -190,6 +198,8 @@ def batch_predict_properties(
             # (GPUMD-internal) cell volume and given in GPa, matching the
             # convention used for GPUNEP's thermo.out parsing.
             results['stress'] = -np.array(predicted.info['stress_predicted']) * GPa
+            if model_type_int == 3:
+                results['free_energy'] = results['energy']
             if charge_mode:
                 results['charges'] = predicted.arrays['charge_predicted'][:, 0]
                 results['born_effective_charges'] = predicted.arrays['bec_predicted']
