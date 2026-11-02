@@ -410,16 +410,46 @@ def test_read_loss_with_header_restart(tmpdir):
 
 
 @pytest.mark.parametrize('first_run, second_run, expected_index', [
-    ([100], [1000, 2000], [100, 1100, 2100]),
+    ([100, 200], [1, 2], [100, 200, 201, 202]),
     ([100, 200], [200, 400], [100, 200, 400, 600]),
 ])
 def test_read_loss_with_header_restart_at_any_generation(
         tmpdir, first_run, second_run, expected_index):
-    """Offsets a run appended by a restart whatever generation its first row has"""
+    """Offsets a run appended by a restart whose first generation does not exceed the last
+    generation of the run before it"""
     p = tmpdir.join('loss.out')
     _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, first_run), (_LOSS_NEP_COLUMNS, second_run)])
     loss = read_loss(str(p))
     assert list(loss.index) == expected_index
+
+
+@pytest.mark.parametrize('first_run, second_run, expected_index', [
+    ([1, 2], [3, 4], [1, 2, 3, 4]),
+    ([100], [1000, 2000], [100, 1000, 2000]),
+])
+def test_read_loss_with_header_continued_generations(
+        tmpdir, first_run, second_run, expected_index):
+    """Keeps the generations of a run that continues the count of the run before it"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, first_run), (_LOSS_NEP_COLUMNS, second_run)])
+    loss = read_loss(str(p))
+    assert list(loss.index) == expected_index
+
+
+def test_read_loss_with_header_continued_generations_of_neppo(tmpdir):
+    """Reads a loss.out file of two calls of Trainer.train of neppo, which keeps counting"""
+    columns = (
+        'generation total L1 L2 rmse_energy_train rmse_force_train rmse_virial_train'
+        ' rmse_energy_test rmse_force_test rmse_virial_test'
+    )
+    header = ['# format_version 1', '# output_interval 1', f'# columns {columns}']
+    rows = [f'{generation} {total} 0 0 0.1 0.2 0.3 0 0 0'
+            for generation, total in [(1, 0.5), (2, 0.4), (3, 0.3), (4, 0.2)]]
+    p = tmpdir.join('loss.out')
+    p.write('\n'.join(header + rows[:2] + header + rows[2:]) + '\n')
+    loss = read_loss(str(p))
+    assert list(loss.index) == [1, 2, 3, 4]
+    assert list(loss.total_loss) == [0.5, 0.4, 0.3, 0.2]
 
 
 def test_read_loss_restart_at_equal_generation(tmpdir):

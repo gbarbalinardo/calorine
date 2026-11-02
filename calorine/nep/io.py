@@ -80,8 +80,10 @@ def read_loss(filename: str) -> DataFrame:
     the file.
     The spacing between rows is therefore the value of the ``output_interval`` keyword in
     `nep.in`.
-    A restart makes `nep` count from zero again while appending its rows to the same file.
-    The index accumulates the runs so that it keeps increasing.
+    A restart makes `nep` count from the start again while appending its rows to the same file.
+    A run whose first generation does not exceed the last generation of the run before it is
+    offset by that last generation.
+    A run that continues the count keeps its generations.
     Runs with different columns raise a ``ValueError``.
 
     Parameters
@@ -93,16 +95,9 @@ def read_loss(filename: str) -> DataFrame:
     header = _read_gpumd_header(filename, _LOSS_HEADER_COLUMN_TAGS)
     df = _read_gpumd_table(filename, header, _loss_tags_from_column_count)
     generations = df.pop('generation').to_numpy().astype(int)
-    # a restart counts from zero again while appending to the same file, so offset
-    # each run by the generation the preceding one reached
+    # a restart of nep counts from the start again, while neppo continues the count
     restarts = np.zeros(len(generations), dtype=bool)
-    if header.blocks:
-        # every run writes its own header, and a run without rows starts at the row
-        # of the run after it
-        starts = np.cumsum([block.n_rows for block in header.blocks], dtype=int)[:-1]
-        restarts[starts[starts < len(df)]] = True
-    else:
-        restarts[1:] = generations[1:] <= generations[:-1]
+    restarts[1:] = generations[1:] <= generations[:-1]
     offsets = np.where(restarts, np.concatenate(([0], generations[:-1])), 0)
     generations += np.cumsum(offsets)
     df.index = generations
