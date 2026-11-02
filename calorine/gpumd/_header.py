@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import numpy as np
-from pandas import DataFrame
+from pandas import DataFrame, concat
 
 
 _DT_OUTPUT_UNIT_TO_FS = {'fs': 1.0, 'ps': 1e3}
@@ -40,8 +40,10 @@ class _HeaderBlock:
 @dataclass
 class _GpumdHeader:
     """The header of a GPUMD output file, with ``n_rows`` the number of data
-    rows that follow it. A file written without one has ``tags`` of ``None``
-    and no blocks, and its rows are still counted."""
+    rows that follow it. ``tags`` holds the column names of the blocks
+    followed by rows when they agree and otherwise each name once in the
+    order of first appearance. A file written without a header has ``tags``
+    of ``None`` and no blocks, and its rows are still counted."""
 
     tags: list[str] | None = None
     blocks: list[_HeaderBlock] = field(default_factory=list)
@@ -164,7 +166,11 @@ def _read_gpumd_header(filename: str, tag_map: dict, required: Iterable[str] = (
             _require_header_key(block.lines, key, filename)
         block.tags = _translate_header_columns(block.lines['columns'], tag_map, group_suffixes)
     # a run stopped before its first output leaves a block without rows behind
-    tags = next((block.tags for block in blocks if block.n_rows), blocks[0].tags)
+    block_tags = [block.tags for block in blocks if block.n_rows] or [blocks[0].tags]
+    if all(tags == block_tags[0] for tags in block_tags):
+        tags = block_tags[0]
+    else:
+        tags = list(dict.fromkeys(tag for tags in block_tags for tag in tags))
     return _GpumdHeader(tags=tags, blocks=blocks, n_rows=n_rows)
 
 
@@ -172,23 +178,17 @@ def _read_gpumd_table(filename: str, header: _GpumdHeader,
                       legacy_tags=None) -> DataFrame:
     """Reads the data rows of a GPUMD output file into a data frame whose
     columns come from the header, or from ``legacy_tags(ncols)`` for
-    header-less output. The blocks of the header that are followed by rows
-    have to name the same columns.
+    header-less output. The rows of a block take the columns of that block,
+    and a column the block does not name is NaN there.
     """
-    numbered_blocks = [(number, block) for number, block in enumerate(header.blocks, start=1)
-                       if block.n_rows]
-    for number, block in numbered_blocks[1:]:
-        if block.tags != header.tags:
-            first_number, first_block = numbered_blocks[0]
-            raise ValueError(
-                f'The header blocks of `{filename}` name different columns.'
-                f' Block {first_number} names {" ".join(first_block.lines["columns"])},'
-                f' and block {number} names {" ".join(block.lines["columns"])}.'
-            )
+    different_columns = any(block.tags != header.tags for block in header.blocks
+                            if block.n_rows)
     if header.n_rows == 0:
         # `np.loadtxt` warns on a file that holds no data rows, which is what
         # a `run` interrupted before its first dump leaves behind.
         return DataFrame(columns=header.tags or [], dtype=float)
+    if different_columns:
+        return _read_gpumd_table_by_block(filename, header)
     data = np.loadtxt(filename, ndmin=2)
     if header.blocks and header.n_rows != data.shape[0]:
         raise ValueError(
@@ -206,6 +206,32 @@ def _read_gpumd_table(filename: str, header: _GpumdHeader,
     else:
         tags = legacy_tags(ncols)
     return DataFrame(data=data, columns=tags)
+
+
+def _read_gpumd_table_by_block(filename: str, header: _GpumdHeader) -> DataFrame:
+    """Reads the rows of each block under the columns of that block."""
+    with open(filename, 'r') as f:
+        rows = [line for line in f if line.strip() and not line.lstrip().startswith('#')]
+    frames = []
+    start = 0
+    for block in header.blocks:
+        if not block.n_rows:
+            continue
+        duplicates = sorted({tag for tag in block.tags if block.tags.count(tag) > 1})
+        if duplicates:
+            raise ValueError(
+                f'A block of `{filename}` names the columns {", ".join(duplicates)} more than'
+                ' once, and its rows cannot be combined with those of the other blocks.'
+            )
+        data = np.loadtxt(rows[start:start + block.n_rows], ndmin=2)
+        start += block.n_rows
+        if data.shape[1] != len(block.tags):
+            raise ValueError(
+                f'A block of {filename} contains {data.shape[1]} data columns, but'
+                f' its header declares {len(block.tags)} columns.'
+            )
+        frames.append(DataFrame(data=data, columns=block.tags))
+    return concat(frames, ignore_index=True).reindex(columns=header.tags)
 
 
 def _resolve_normalization(normalize: bool, value, blocks: list[_HeaderBlock],

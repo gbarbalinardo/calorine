@@ -414,6 +414,60 @@ def test_read_thermo_header_unrecognized_column(tmpdir):
     )
 
 
+def test_read_thermo_takes_the_columns_of_each_block(tmpdir):
+    """A block names its own columns, and a column absent from a block is NaN in its rows.
+
+    A run of a NEP model followed by a run of a muNEP model in the same directory writes `mu_e`
+    and `Q` in the second header only.
+    """
+    p = tmpdir.join('thermo.out')
+    base = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
+    with open(p, 'w') as f:
+        for extra, values in (('', []), (' mu_e Q', ['0.3', '0.5'])):
+            f.write('# num_atoms 4\n'
+                    '# dt_output 1.0000000000e+00 fs\n'
+                    f'# columns {base}{extra}\n')
+            for _ in range(2):
+                f.write(' '.join(['1'] * 18 + values) + '\n')
+    thermo = read_thermo(str(p))
+    assert np.all(np.isnan(thermo.mu_e.to_numpy()[:2]))
+    assert thermo.mu_e.tolist()[2:] == [0.3, 0.3]
+    assert np.all(np.isnan(thermo.Q.to_numpy()[:2]))
+    assert thermo.Q.tolist()[2:] == [0.5, 0.5]
+
+
+def test_read_thermo_derives_the_cell_of_an_orthogonal_block(tmpdir):
+    """The rows of a block with an orthogonal cell take its off-diagonal components as zero in
+    the derived columns, while another block of the file names a full cell."""
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        f.write('# num_atoms 2\n# dt_output 1 fs\n'
+                '# columns T KE PE sxx syy szz ax ay az bx by bz cx cy cz\n')
+        f.write('300 1 2 0 0 0 3 0 0 0 4 0 0 0 5\n')
+        f.write('# num_atoms 2\n# dt_output 1 fs\n'
+                '# columns T KE PE sxx syy szz ax by cz\n')
+        f.write('300 1 2 0 0 0 3 4 5\n')
+    thermo = read_thermo(str(p))
+    assert np.isnan(thermo.cell_xy[1])
+    assert thermo.volume.tolist() == pytest.approx([60, 60])
+    for i, length in enumerate((3, 4, 5), start=1):
+        assert thermo[f'cell_length_{i}'].tolist() == pytest.approx([length, length])
+    assert thermo.cell_angle_12.tolist() == pytest.approx([90, 90])
+
+
+def test_read_thermo_block_names_a_column_twice(tmpdir):
+    """A block that names a column twice is rejected also when the other blocks name other
+    columns."""
+    columns = 'T KE PE sxx syy szz ax by cz'
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        for block_columns in (columns.replace('PE', 'PE PE'), f'{columns} extra'):
+            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {block_columns}\n')
+            f.write(' '.join(['1.0'] * len(block_columns.split())) + '\n')
+    with pytest.raises(ValueError, match='names the columns potential_energy more than once'):
+        read_thermo(str(p))
+
+
 def test_read_thermo_header_missing_columns_line(tmpdir):
     """A header with num_atoms but no columns line fails loudly."""
     p = tmpdir.join('thermo.out')
@@ -479,28 +533,6 @@ def test_read_thermo_header_missing_dt_output(tmpdir):
     assert 'dt_output' in str(e)
 
 
-@pytest.mark.parametrize('second_columns', [
-    'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz extra',
-    'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy extra',
-])
-def test_read_thermo_blocks_with_different_columns(tmpdir, second_columns):
-    """Blocks that disagree on the columns are rejected naming the file, the
-    block and both column lists, whether or not their widths differ."""
-    first = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
-    p = tmpdir.join('thermo.out')
-    with open(p, 'w') as f:
-        for columns in (first, second_columns):
-            f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {columns}\n')
-            f.write(' '.join(['1.0'] * len(columns.split())) + '\n')
-    with pytest.raises(ValueError) as e:
-        read_thermo(str(p))
-    message = str(e.value)
-    assert str(p) in message
-    assert 'block 2' in message
-    assert first in message
-    assert second_columns in message
-
-
 @pytest.mark.parametrize('rows_per_block', [(0, 1), (1, 0)])
 def test_read_thermo_ignores_the_columns_of_a_block_without_rows(tmpdir, rows_per_block):
     """A run stopped before its first output leaves a header without rows
@@ -517,15 +549,17 @@ def test_read_thermo_ignores_the_columns_of_a_block_without_rows(tmpdir, rows_pe
 
 
 def test_read_thermo_blocks_with_different_columns_after_a_block_without_rows(tmpdir):
-    """The error names the first block followed by rows."""
+    """The blocks followed by rows are combined, and the block without rows is skipped."""
     columns = 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
     p = tmpdir.join('thermo.out')
     with open(p, 'w') as f:
         for block_columns, n_rows in ((columns, 0), (columns, 1), (f'{columns} extra', 1)):
             f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {block_columns}\n')
             f.write((' '.join(['1.0'] * len(block_columns.split())) + '\n') * n_rows)
-    with pytest.raises(ValueError, match='Block 2 names .*, and block 3 names'):
-        read_thermo(str(p))
+    thermo = read_thermo(str(p))
+    assert len(thermo) == 2
+    assert np.isnan(thermo.extra[0])
+    assert thermo.extra[1] == 1.0
 
 
 def test_read_thermo_second_block_missing_columns(tmpdir):

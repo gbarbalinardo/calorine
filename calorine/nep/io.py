@@ -84,7 +84,9 @@ def read_loss(filename: str) -> DataFrame:
     A run whose first generation does not exceed the last generation of the run before it is
     offset by that last generation.
     A run that continues the count keeps its generations.
-    Runs with different columns raise a ``ValueError``.
+    Runs with different columns are read as the union of their columns, in the order in which
+    they first appear.
+    A column is NaN in the rows of a run that does not name it.
 
     Parameters
     ----------

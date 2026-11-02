@@ -474,12 +474,38 @@ def test_read_loss_with_header_ignores_runs_without_rows(tmpdir, runs):
     assert list(loss.index) == [100, 200]
 
 
-def test_read_loss_with_header_restart_with_different_columns(tmpdir):
-    """Refuses to combine runs whose columns differ"""
+def test_read_loss_with_header_runs_with_different_columns(tmpdir):
+    """Reads runs whose columns differ as the union of their columns, with NaN where a run
+    does not name a column"""
+    coexistence_columns = _LOSS_QNEP_COLUMNS.replace(
+        'rmse_bec_train', 'rmse_bec_train rmse_coexistence_train').replace(
+        'rmse_bec_test', 'rmse_bec_test rmse_coexistence_test')
     p = tmpdir.join('loss.out')
-    _write_loss_with_header(p, [(_LOSS_NEP_COLUMNS, [100, 200]),
-                                (_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, [100])])
-    with pytest.raises(ValueError, match='name different columns'):
+    _write_loss_with_header(p, [(_LOSS_QNEP_COLUMNS, [100, 200]),
+                                (_LOSS_NEP_COLUMNS, []),
+                                (coexistence_columns, [100])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_QNEP_TAGS + [
+        'rmse_coexistence_train', 'rmse_coexistence_test']
+    assert list(loss.index) == [100, 200, 300]
+    first_run = loss.loc[[100, 200]]
+    assert first_run[['rmse_coexistence_train', 'rmse_coexistence_test']].isna().all().all()
+    for generation in (100, 200):
+        expected = [j + generation for j in range(1, len(_LOSS_QNEP_TAGS) + 1)]
+        assert list(first_run.loc[generation, _LOSS_QNEP_TAGS]) == expected
+    second_run_tags = _LOSS_QNEP_TAGS.copy()
+    second_run_tags.insert(second_run_tags.index('RMSE_Z_train') + 1, 'rmse_coexistence_train')
+    second_run_tags.append('rmse_coexistence_test')
+    expected = [j + 100 for j in range(1, len(second_run_tags) + 1)]
+    assert list(loss.loc[300, second_run_tags]) == expected
+
+
+def test_read_loss_with_header_run_names_a_column_twice(tmpdir):
+    """A run that names a column twice is rejected when the other runs name other columns"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [('rmse_dipole_train rmse_polarizability_train', [100]),
+                                (_LOSS_NEP_COLUMNS, [100])])
+    with pytest.raises(ValueError, match='names the columns RMSE_P_train more than once'):
         read_loss(str(p))
 
 

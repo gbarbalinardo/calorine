@@ -397,7 +397,11 @@ def read_thermo(filename: str, normalize: bool | None = None,
     The blocks are laid end to end, each contributing its own ``dt_output``
     and ``num_atoms``, so ``time`` runs across the whole file and each block
     is normalized by its own atom count.
-    The blocks have to name the same columns.
+    Blocks with different columns are read as the union of their columns, in
+    the order in which they first appear.
+    A column is NaN in the rows of a block that does not name it.
+    The derived columns take the off-diagonal cell components of a block with
+    an orthogonal cell as zero.
 
     Parameters
     ----------
@@ -470,7 +474,10 @@ def read_thermo(filename: str, normalize: bool | None = None,
         components = ['cell_xx', 'cell_xy', 'cell_xz',
                       'cell_yx', 'cell_yy', 'cell_yz',
                       'cell_zx', 'cell_zy', 'cell_zz']
-        cell = df[components].to_numpy().reshape(-1, 3, 3)
+        # the rows of a block with an orthogonal cell have no off-diagonal components
+        off_diagonal = [c for c in components if c not in ('cell_xx', 'cell_yy', 'cell_zz')]
+        cell = df[components].fillna(dict.fromkeys(off_diagonal, 0.0))
+        cell = cell.to_numpy().reshape(-1, 3, 3)
     else:
         cell = np.zeros((len(df), 3, 3))
         cell[:, [0, 1, 2], [0, 1, 2]] = df[['cell_xx', 'cell_yy', 'cell_zz']].to_numpy()
