@@ -697,9 +697,12 @@ Column names come from the `columns` line through a per-reader map of the GPUMD 
 unrecognized name is carried through unchanged, so a column GPUMD adds later still arrives.
 The column-count layouts (9, 12, 15 or 18 for `thermo.out`) are only a fallback, for a file
 written without a header.
-A block without rows, left by a run stopped before its first output, takes no part in the
-comparison of the `columns` lines in `_read_gpumd_table`, and the header takes its column names
-from the first block followed by rows.
+Each block takes the names of its own `columns` line, and a column absent from a block is NaN in
+the rows of that block.
+The columns of the data frame are the union of those of the blocks, in the order of first
+appearance.
+A block without rows, left by a run stopped before its first output, takes no part in the column
+names of the header.
 It still counts as a block for `_require_single_block`.
 
 `read_xyz` wraps the ASE reader because ASE mishandles the velocities, which have to be converted
@@ -858,7 +861,9 @@ starts is offset by the last generation of the run before it.
 `nep` counts from the start again after a restart, while neppo writes a header at each call of
 `Trainer.train` and continues the count, which `read_loss` keeps.
 The headers take no part in this, since a generation never decreases within one run.
-Runs whose column names differ raise through `_read_gpumd_table`.
+Runs whose column names differ are read as the union of their columns, as for `thermo.out`.
+neppo writes the coexistence columns of muNEP only in the calls to `Trainer.train` whose loss
+holds the term.
 A dipole run followed by a polarizability run is combined, both being `RMSE_P`.
 `format_version` is not checked.
 Check what an existing function actually does before writing a helper around a data quirk, since it
