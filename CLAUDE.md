@@ -852,10 +852,12 @@ through `_read_gpumd_header`, translating the GPUMD names via `_LOSS_HEADER_COLU
 Dipole and polarizability both map to `RMSE_P`, since a file without header cannot tell them
 apart.
 A file without header is read by its column count, 6, 10 or 14.
-The index is the generation column, and a run appended by a restart, which counts from zero again,
-is offset by the last generation of the run before it.
-Each run writes its own header, which marks where it starts.
-Without a header, a restart is recognized by a generation that does not exceed the one before it.
+The index is the generation column.
+A restart is recognized by a generation that does not exceed the one before it, and the run it
+starts is offset by the last generation of the run before it.
+`nep` counts from the start again after a restart, while neppo writes a header at each call of
+`Trainer.train` and continues the count, which `read_loss` keeps.
+The headers take no part in this, since a generation never decreases within one run.
 Runs whose column names differ raise through `_read_gpumd_table`.
 A dipole run followed by a polarizability run is combined, both being `RMSE_P`.
 `format_version` is not checked.
