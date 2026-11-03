@@ -49,10 +49,9 @@ build:linux:
 
 style_check:
   stage: test
-  image: $STABLE_IMAGE
-  tags:
-    - linux
+  image: python:3.12-slim
   script:
+    - pip install flake8 flake8-quotes
     - flake8 calorine/ tests/ doc/
   rules:
     - if: '$CI_PIPELINE_SOURCE != "schedule"'
@@ -177,7 +176,6 @@ test_documentation:
   stage: test
   tags:
     - linux
-    - GPU
   needs:
     - build:linux
   except:
@@ -243,10 +241,8 @@ pages:
 # GitLab removes the deployment when the merge request of the branch is closed or merged,
 # and a deployment without a merge request stays until it is deleted under Deploy > Pages.
 pages:branch:
-  image: $STABLE_IMAGE
+  image: alpine:3.20
   stage: deploy
-  tags:
-    - linux
   needs:
     - test_documentation
   rules:
@@ -258,10 +254,8 @@ pages:branch:
     expire_in: never
 
 pypi:
-  image: $STABLE_IMAGE
+  image: python:3.12
   stage: deploy
-  tags:
-    - linux
   only:
     - tags
   except:
@@ -275,6 +269,7 @@ pypi:
     - echo "tag= $tag"
     - git checkout $tag
     # create source distribution and push to PyPI
+    - pip install build twine
     - python3 -m build --sdist
     - ls -l dist/
     - twine check dist/*
