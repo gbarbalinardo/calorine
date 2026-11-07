@@ -3,6 +3,7 @@ import shutil
 import tempfile
 import warnings
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -239,6 +240,13 @@ def test_init(fname, species):
     assert calc.model_filename == fname
     assert calc._use_temporary_directory
     assert set(tuple(calc.supported_species)) == species
+
+
+def test_init_stores_model_filename_as_string():
+    """Test that a path given as a Path object is stored as a string."""
+    calc = GPUNEP(Path(nep4_fname))
+    assert isinstance(calc.model_filename, str)
+    assert calc.model_filename == nep4_fname
 
 
 @pytest.mark.parametrize(

@@ -240,7 +240,6 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         _require_temperature_model(self.model_type, temperature)
         self.supported_species = set(header['types'])
         self.nep_version = header['version']
-        self.model_filename = model_filename
 
         self.implemented_properties = list(self.base_implemented_properties)
         self.single_point_parameters = self.base_single_point_parameters
