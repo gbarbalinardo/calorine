@@ -21,7 +21,7 @@ from ..gpumd import write_xyz
 from ._dftd3 import DFTD3_KEYS, ParameterCheckMixin, dftd3_values, parse_dftd3
 
 
-# Where the standard output of GPUMD is kept when a directory is given.
+# Where the standard output of GPUMD is kept.
 _STDOUT_FILE = 'stdout'
 
 # The input files GPUNEP writes. They are removed before writing, since writing to a symbolic or
@@ -128,17 +128,23 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         Path to file in ``nep.txt`` format with model parameters.
         A model with two hidden layers raises a :class:`ValueError`.
     directory : str
-        Directory to run GPUMD in. If None, a temporary directory
-        will be created and removed once the calculations are finished.
-        If specified, the directory will not be deleted. In the latter
-        case, it is advisable to do no more than one calculation with
-        this calculator (unless you know exactly what you are doing).
+        Directory to run GPUMD in.
+        If None, each calculation runs in a new temporary directory, which is removed when the
+        calculation ends, also when it fails.
+        :attr:`directory` is then None outside a calculation.
+        A given directory is kept.
+        A directory assigned after construction, through :attr:`directory`, :attr:`label` or
+        :func:`set_directory`, is used and kept in the same way.
+        It is advisable to do no more than one calculation in it, unless you know exactly what
+        you are doing.
         Each calculation removes any ``run.in`` and ``model.xyz`` in that
         directory before writing its own.
         A link of one of these names is thus replaced, and the file it points
         to is left unchanged.
     label : str
         Label for this calculator.
+        A label with a directory part, such as ``'run/abc'``, names the directory.
+        A label without one leaves :attr:`directory` None if it is None.
     atoms : Atoms
         Atoms to attach to this calculator.
     command : str
@@ -261,10 +267,9 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         # whichever file descriptor 1 points at when the shell reads it.
         # Appending would leave `2>&1 > stdout`, which sends stdout to the file and stderr to
         # the terminal.
-        stdout_target = '/dev/null' if directory is None else _STDOUT_FILE
         if '>' not in command.replace('2>', ''):
             head, separator, tail = command.partition('2>')
-            command = f'{head.rstrip()} > {stdout_target}'
+            command = f'{head.rstrip()} > {_STDOUT_FILE}'
             if separator:
                 command += f' {separator}{tail}'
         # GPUMD reports input and CUDA errors on stderr (see PRINT_INPUT_ERROR in
@@ -274,26 +279,47 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             command += f' 2> {_STDERR_FILE}'
         self.command = command
 
-        # Determine directory to run in
-        self._use_temporary_directory = directory is None
-        self._directory = directory
-        if self._use_temporary_directory:
-            self._make_new_tmp_directory()
-        else:
-            self._potential_path = os.path.relpath(
-                os.path.abspath(self.model_filename), self._directory)
-
         # Override the profile in ~/.config/ase/config.ini.
         # See https://docs.ase-lib.org/ase/calculators/calculators.html#calculator-configuration
         profile = GPUMDShellProfile(command, gpu_identifier_index)
+        self._temporary_directory = None
         FileIOCalculator.__init__(self,
-                                  directory=self._directory,
+                                  directory='.' if directory is None else directory,
                                   label=label,
                                   atoms=atoms,
                                   profile=profile,
                                   dftd3=dftd3)
+        if directory is None and (label is None or '/' not in label):
+            # Set past the setter of ase, which refuses None.
+            self._directory = None
         if temperature is not None:
             self.parameters['temperature'] = temperature
+
+    @property
+    def label(self) -> str:
+        """Label of the calculator, the prefix alone while :attr:`directory` is None."""
+        if self._directory is None:
+            return self.prefix
+        return FileIOCalculator.label.fget(self)
+
+    @label.setter
+    def label(self, label: str):
+        if self._directory is None and (label is None or '/' not in label):
+            # ase would set the directory to '.', leaving the temporary directory behind.
+            self.prefix = label or None
+            return
+        FileIOCalculator.label.fset(self, label)
+
+    @property
+    def _use_temporary_directory(self) -> bool:
+        """Whether calculations run in a temporary directory, which holds until a directory is
+        given or assigned."""
+        return self._directory is None or self._directory == self._temporary_directory
+
+    @property
+    def _potential_path(self) -> str:
+        """Path of the model file relative to :attr:`directory`, as ``run.in`` names it."""
+        return os.path.relpath(os.path.abspath(self.model_filename), self._directory)
 
     def _check_parameters(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         """Validate the keyword arguments of ``set`` and return them in normalized form."""
@@ -351,9 +377,6 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         -------
             The last snapshot if :attr:`return_last_atoms` is ``True``.
         """
-        if self._use_temporary_directory:
-            self._make_new_tmp_directory()
-
         if self._use_temporary_directory and not return_last_atoms:
             raise ValueError('Refusing to run in temporary directory '
                              'and not returning atoms; all results will be gone.')
@@ -362,30 +385,49 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             raise ValueError('Refusing to only prepare in temporary directory, '
                              'all files will be removed.')
 
-        # Write files and run
-        FileIOCalculator.write_input(self, self.atoms)
-        self._write_runfile(parameters)
-        write_xyz(filename=os.path.join(self._directory, 'model.xyz'),
-                  structure=self.atoms)
+        with self._run_directory():
+            FileIOCalculator.write_input(self, self.atoms)
+            self._write_runfile(parameters)
+            write_xyz(filename=os.path.join(self._directory, 'model.xyz'),
+                      structure=self.atoms)
+            if only_prepare:
+                return None
+            self.execute()
+            if return_last_atoms:
+                return ase_read(os.path.join(self._directory, 'movie.xyz'),
+                                format='extxyz', index=-1)
+        return None
 
-        if only_prepare:
-            return None
+    def calculate(self, atoms=None, properties=None, system_changes=all_changes):
+        """Run a single-point calculation, in a new temporary directory if no directory was
+        given."""
+        with self._run_directory():
+            FileIOCalculator.calculate(self, atoms, properties, system_changes)
 
-        # Execute the calculation.
-        self.execute()
+    @contextlib.contextmanager
+    def _run_directory(self):
+        """Create a new temporary directory if no directory was given, and remove it on
+        leaving the context, also after an exception."""
+        use_temporary_directory = self._use_temporary_directory
+        # Removes the directory of a direct call of write_input.
+        self._remove_temporary_directory()
+        if not use_temporary_directory:
+            yield
+            return
+        self._make_new_tmp_directory()
+        try:
+            yield
+        finally:
+            self._remove_temporary_directory()
+            self._directory = None
 
-        # Extract last snapshot if needed
-        if return_last_atoms:
-            last_atoms = ase_read(os.path.join(self._directory, 'movie.xyz'),
-                                  format='extxyz', index=-1)
-
-        if self._use_temporary_directory:
-            self._clean()
-
-        if return_last_atoms:
-            return last_atoms
-        else:
-            return None
+    def _remove_temporary_directory(self):
+        """Remove the temporary directory that this calculator created, if any."""
+        if self._temporary_directory is not None:
+            # An error here would replace the exception of the calculation. It occurs when GPUMD
+            # still writes after an interrupt, and leaves the directory in place.
+            shutil.rmtree(self._temporary_directory, ignore_errors=True)
+        self._temporary_directory = None
 
     def execute(self):
         """
@@ -396,9 +438,15 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         itself on standard error, so that text is attached to the exception.
 
         An unsupported ``dftd3`` functional and a cutoff GPUMD cannot parse are reported on
-        standard output instead, which is kept only when :attr:`directory` is given, so the
-        tail of that file is used when standard error is empty.
+        standard output instead, so the tail of that file is used when standard error is empty.
+
+        Without a directory, :func:`write_input` has to be called first, since it creates the
+        temporary directory GPUMD runs in.
         """
+        if self._directory is None:
+            raise FileNotFoundError('There is no input to run GPUMD on, since a GPUNEP without a '
+                                    'directory writes it to a temporary directory. Call '
+                                    'calculate, or call write_input first.')
         try:
             FileIOCalculator.execute(self)
         except CalculationFailed as exception:
@@ -434,6 +482,9 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
     def write_input(self, atoms, properties=None, system_changes=None):
         """
         Write the input files necessary for a single-point calculation.
+
+        Without a directory, a call outside a calculation writes to a new temporary directory,
+        which is named by :attr:`directory` and kept until the next calculation removes it.
         """
         parameters = self.single_point_parameters
         if self.model_type == 'temperature':
@@ -446,7 +497,7 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             parameters = [
                 (key, ['nvt_ber', temperature, temperature, 100]) if key == 'ensemble'
                 else (key, value) for key, value in parameters]
-        if self._use_temporary_directory:
+        if self._directory is None:
             self._make_new_tmp_directory()
         FileIOCalculator.write_input(self, atoms, properties, system_changes)
         self._write_runfile(parameters=parameters)
@@ -494,9 +545,17 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
                     f.write(f'{val}')
                 f.write('\n')
 
+    def _output_path(self, filename: str) -> str:
+        """Return the path of an output file of GPUMD in :attr:`directory`."""
+        if self._directory is None:
+            raise FileNotFoundError(f'There is no {filename} to read, since a GPUNEP without a '
+                                    'directory removes its temporary directory after each '
+                                    'calculation. Give a directory to keep the output files.')
+        return os.path.join(self._directory, filename)
+
     def _read_last_frame(self) -> Atoms:
         """Reads the last frame of ``movie.xyz``."""
-        return ase_read(os.path.join(self._directory, 'movie.xyz'), format='extxyz', index=-1)
+        return ase_read(self._output_path('movie.xyz'), format='extxyz', index=-1)
 
     def get_potential_energy_and_stresses_from_file(self):
         """Reads the potential energy and the stresses from the comment line of the last
@@ -525,7 +584,7 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         results = frame.calc.results if frame.calc is not None else {}
         if 'energy' not in results or 'virial' not in frame.info:
             raise ValueError('Failed to extract energy and/or stresses from the last frame '
-                             f'of {os.path.join(self._directory, "movie.xyz")}.')
+                             f'of {self._output_path("movie.xyz")}.')
         # The stress= field of dump_xyz is the pressure tensor, which has the opposite sign to
         # the stress of ASE and includes the kinetic contribution.
         stress = -full_3x3_to_voigt_6_stress(frame.info['virial']) / frame.get_volume()
@@ -551,7 +610,7 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             Charges in e, of shape ``(len(atoms),)``, and Born effective charges of
             shape ``(len(atoms), 9)`` in row-major full-3x3 order.
         """
-        structure = ase_read(os.path.join(self._directory, 'charges_and_bec.xyz'), '-1')
+        structure = ase_read(self._output_path('charges_and_bec.xyz'), '-1')
         charges = structure.get_charges()
         # Raw, row-major full-3x3 per atom (xx,xy,xz,yx,yy,yz,zx,zy,zz); BEC
         # is not symmetric, so no reduced-6 form applies. GPUMD's
@@ -580,26 +639,12 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
 
         if 'charge' in self.model_type:
             self._read_charges_and_becs()
-        if self._use_temporary_directory:
-            self._clean()
-
-    def _clean(self):
-        """
-        Remove directory with calculations.
-        """
-        shutil.rmtree(self._directory)
 
     def _make_new_tmp_directory(self):
         """
         Create a new temporary directory.
         """
-        # We do not need to create a new temporary directory
-        # if the current one is empty
-        if self._directory is None or \
-           (os.path.isdir(self._directory) and len(os.listdir(self._directory)) > 0):
-            self._directory = tempfile.mkdtemp()
-        self._potential_path = os.path.relpath(os.path.abspath(self.model_filename),
-                                               self._directory)
+        self._directory = self._temporary_directory = tempfile.mkdtemp()
 
     def set_atoms(self, atoms):
         """
@@ -615,10 +660,7 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         several calculations with the same calculator while saving
         all results
         """
-        self._directory = directory
-        self._use_temporary_directory = False
-        self._potential_path = os.path.relpath(os.path.abspath(self.model_filename),
-                                               self._directory)
+        self.directory = directory
 
     def get_born_effective_charges(
         self,
