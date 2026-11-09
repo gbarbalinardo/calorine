@@ -368,7 +368,7 @@ _THERMO_HEADER_COLUMN_TAGS = {
     'cz': 'cell_zz',
 }
 
-# The GPUMD labels of the columns that `normalize` divides by the atom count.
+# The GPUMD labels of the columns of the file that `normalize` divides by the atom count.
 # Each label is translated through _THERMO_HEADER_COLUMN_TAGS, and a column the file does not carry
 # is skipped.
 _THERMO_NORMALIZABLE_COLUMNS = ('KE', 'KE_quantum', 'PE')
@@ -386,7 +386,8 @@ def read_thermo(filename: str, normalize: bool | None = None,
     content as a data frame. More information concerning file format,
     content and units can be found `here
     <https://gpumd.org/gpumd/output_files/thermo_out.html>`__. Additionally,
-    the time (in ps), the pressure (in GPa), the volume (in Å:sup:`3`), the
+    the time (in ps), the pressure (in GPa), the volume (in Å\\ :sup:`3`,
+    per atom when normalized), the
     lengths of the three cell vectors (``cell_length_1`` to
     ``cell_length_3``, in Å) and the angles between them (``cell_angle_12``,
     ``cell_angle_13`` and ``cell_angle_23``, in degrees) are included.
@@ -408,11 +409,11 @@ def read_thermo(filename: str, normalize: bool | None = None,
     filename
         Input file name.
     normalize
-        Divide the energies by the number of atoms, taken from the
-        ``num_atoms`` line of each header block.
+        Divide the energies and the volume by the number of atoms, taken from
+        the ``num_atoms`` line of each header block.
     natoms
-        Number of atoms to divide the energies by, in place of the count in
-        the header.
+        Number of atoms to divide the energies and the volume by, in place of
+        the count in the header.
         Passing it implies :attr:`normalize`, and naming it together with
         ``normalize=False`` raises.
 
@@ -488,6 +489,8 @@ def read_thermo(filename: str, normalize: bool | None = None,
     angles = np.degrees(np.arccos(np.clip(cosines, -1, 1)))
 
     df['volume'] = np.abs(np.linalg.det(cell))
+    if divisor is not None:
+        df['volume'] /= divisor
     df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
     for i in range(3):
         df[f'cell_length_{i + 1}'] = lengths[:, i]

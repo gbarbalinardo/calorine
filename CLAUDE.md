@@ -697,7 +697,7 @@ blocks, each with its own `dt_output` and `num_atoms`.
 and normalizing each block by its own atom count.
 `read_msd`, `read_sdc`, `read_viscosity` and `read_shc` refuse to combine them instead, their
 output being one correlation function per run.
-The normalization of `read_thermo` divides the columns named in
+The normalization of `read_thermo` divides the derived `volume` and the columns named in
 `_THERMO_NORMALIZABLE_COLUMNS`.
 That constant holds GPUMD labels, which `read_thermo` translates through
 `_THERMO_HEADER_COLUMN_TAGS`.
