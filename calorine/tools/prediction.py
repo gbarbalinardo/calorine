@@ -193,10 +193,8 @@ def batch_predict_properties(
             # multiply by natoms to match the ASE convention.
             results['energy'] = float(predicted.info['energy_predicted'][0]) * natoms
             results['forces'] = predicted.arrays['force_predicted']
-            # read_structures() already converts `stress_predicted` to
-            # ASE-Voigt order; it's also already normalized by the
-            # (GPUMD-internal) cell volume and given in GPa, matching the
-            # convention used for GPUNEP's thermo.out parsing.
+            # read_structures() returns `stress_predicted` in ASE Voigt order as the
+            # virial divided by the volume, in GPa, which is the negative of the stress of ASE.
             results['stress'] = -np.array(predicted.info['stress_predicted']) * GPa
             if model_type_int == 3:
                 results['free_energy'] = results['energy']

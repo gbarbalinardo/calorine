@@ -11,13 +11,13 @@ from ase import Atoms
 from ase.calculators.calculator import (CalculationFailed, FileIOCalculator, OldShellProfile,
                                         all_changes)
 from ase.io import read as ase_read
-from ase.units import GPa
+from ase.stress import full_3x3_to_voigt_6_stress
 
 from calorine.nep.model import _get_nep_contents, _get_network_architecture
 from calorine.nep.nep import _require_temperature_model, _resolve_temperature, \
     _temperature_system_changes
 from ..env import calorine_getenv
-from ..gpumd import read_thermo, write_xyz
+from ..gpumd import write_xyz
 from ._dftd3 import DFTD3_KEYS, ParameterCheckMixin, dftd3_values, parse_dftd3
 
 
@@ -201,11 +201,11 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
     # We use list of tuples to define parameters for
     # MD simulations. Looks like a dictionary, but sometimes
     # we want to repeat the same keyword.
-    # A single dump_xyz writes both the positions and the forces to movie.xyz.
+    # A single dump_xyz writes the positions and the forces to movie.xyz, and the energy and
+    # the virial to its comment line.
     # `precision double` is needed because dump_xyz writes nine significant digits by default,
     # which is fewer than the forces carry.
-    base_single_point_parameters = [('dump_thermo', 1),
-                                    ('dump_xyz', (1, 'movie.xyz', 'precision', 'double', 'force')),
+    base_single_point_parameters = [('dump_xyz', (1, 'movie.xyz', 'precision', 'double', 'force')),
                                     ('velocity', 1e-24),
                                     ('time_step', 1e-6),  # 1 zeptosecond
                                     ('ensemble', 'nve'),
@@ -494,49 +494,42 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
                     f.write(f'{val}')
                 f.write('\n')
 
+    def _read_last_frame(self) -> Atoms:
+        """Reads the last frame of ``movie.xyz``."""
+        return ase_read(os.path.join(self._directory, 'movie.xyz'), format='extxyz', index=-1)
+
     def get_potential_energy_and_stresses_from_file(self):
-        """Reads the potential energy and the stresses from the last row of
-        ``thermo.out``, taking them by column name.
+        """Reads the potential energy and the stresses from the comment line of the last
+        frame of ``movie.xyz``.
+        After :meth:`run_custom_md`, the parameters must contain a ``dump_xyz`` to
+        ``movie.xyz`` for the values to belong to that run.
 
         Returns
         -------
             Potential energy in eV and the stress tensor in eV/Å^3, the latter in
             ASE Voigt order (xx, yy, zz, yz, xz, xy).
+            The stress is the negative virial divided by the volume, without the kinetic
+            contribution.
 
         Raises
         ------
         ValueError
-            If the last row of ``thermo.out`` holds no energy or no stress.
+            If the last frame of ``movie.xyz`` holds no energy or no virial.
         """
-        thermo = read_thermo(os.path.join(self._directory, 'thermo.out'),
-                             normalize=False)
-        line = thermo.iloc[-1]
+        return self._get_potential_energy_and_stresses(self._read_last_frame())
 
-        # Energy
-        energy = line['potential_energy']
-
-        # Stress. GPUMD's src/measure/dump_thermo.cu (and dump_observer.cu)
-        # explicitly re-permutes its internal thermo array (xx,yy,zz,xy,xz,yz)
-        # into true ASE-Voigt order (xx,yy,zz,yz,xz,xy) before writing
-        # thermo.out, so these columns need no further permutation here --
-        # unlike the `nep` executable's virial_*.out/stress_*.out training
-        # output, which uses a different native order. Independently
-        # confirmed empirically (ad hoc, not a standing test) via isolated
-        # shear strains applied to a GPUNEP-attached structure, each
-        # producing a stress response concentrated at the expected
-        # component.
-        stress = line[['stress_xx', 'stress_yy', 'stress_zz',
-                       'stress_yz', 'stress_xz', 'stress_xy']].to_numpy(dtype=float)
-        stress = -GPa * stress  # to eV/A^3
-
-        if np.any(np.isnan(stress)) or np.isnan(energy):
-            raise ValueError(f'Failed to extract energy and/or stresses:\n {line}')
-        return energy, stress
-
-    def _read_potential_energy_and_stresses(self):
-        """Reads potential energy and stresses."""
-        self.results['energy'], self.results['stress'] = \
-            self.get_potential_energy_and_stresses_from_file()
+    def _get_potential_energy_and_stresses(self, frame: Atoms):
+        """Returns the potential energy and the stresses of a frame of ``movie.xyz``."""
+        # ase moves energy= into the results of a SinglePointCalculator and keeps virial= in
+        # info as a 3x3 array.
+        results = frame.calc.results if frame.calc is not None else {}
+        if 'energy' not in results or 'virial' not in frame.info:
+            raise ValueError('Failed to extract energy and/or stresses from the last frame '
+                             f'of {os.path.join(self._directory, "movie.xyz")}.')
+        # The stress= field of dump_xyz is the pressure tensor, which has the opposite sign to
+        # the stress of ASE and includes the kinetic contribution.
+        stress = -full_3x3_to_voigt_6_stress(frame.info['virial']) / frame.get_volume()
+        return results['energy'], stress
 
     def get_forces_from_file(self):
         """Reads the forces from the last frame of ``movie.xyz``.
@@ -547,13 +540,7 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         """
         # GPUMD writes the energy and the stress on the comment line, so ase attaches a
         # SinglePointCalculator and the forces are reached through get_forces rather than arrays.
-        structure = ase_read(os.path.join(self._directory, 'movie.xyz'),
-                             format='extxyz', index=-1)
-        return structure.get_forces()
-
-    def _read_forces(self):
-        """Reads forces (the last snapshot in movie.xyz) in eV/A"""
-        self.results['forces'] = self.get_forces_from_file()
+        return self._read_last_frame().get_forces()
 
     def get_charges_and_becs_from_file(self):
         """Reads the charges and the Born effective charges from the last frame of
@@ -584,10 +571,12 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         """
         Read results from last step of MD calculation.
         """
-        self._read_potential_energy_and_stresses()
+        frame = self._read_last_frame()
+        self.results['energy'], self.results['stress'] = \
+            self._get_potential_energy_and_stresses(frame)
         if self.model_type == 'temperature':
             self.results['free_energy'] = self.results['energy']
-        self._read_forces()
+        self.results['forces'] = frame.get_forces()
 
         if 'charge' in self.model_type:
             self._read_charges_and_becs()
