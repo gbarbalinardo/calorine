@@ -314,6 +314,9 @@ works without it, and `get_entropy` then computes with NumPy on the CPU.
   A single-point calculation runs one `dump_xyz` that writes positions and forces to `movie.xyz`
   and reads the last frame back, with `precision double` because the default output carries fewer
   digits than the forces do.
+  The energy and the stress come from `energy=` and `virial=` on the comment line of that frame.
+  The `stress=` field there is the pressure tensor, of opposite sign and with the kinetic
+  contribution, so the stress is `-virial / V`.
   A charge model adds a second `dump_xyz`, writing `charge` and `bec` to `charges_and_bec.xyz`.
 - All calculators use ASE `Atoms` objects as the primary structure representation.
 
@@ -841,9 +844,8 @@ these.
 `calorine.nep.io.read_structures` converts virial, stress and polarizability columns from
 `NEP_REDUCED6_ORDER` to `ASE_VOIGT6_ORDER` immediately on parsing, so `structure.info`,
 `structure.arrays` and the default component labels of `get_parity_data` always agree.
-The `thermo.out` file written by GPUMD itself, parsed by `GPUNEP`, is a separate case.
-`dump_thermo.cu` in GPUMD already writes it in ASE-Voigt order internally, so `GPUNEP` must *not*
-re-permute it.
+The `thermo.out` file written by GPUMD itself is a separate case.
+`dump_thermo.cu` in GPUMD writes its stress columns in ASE-Voigt order.
 When adding a parser for a new GPUMD-family output file, check which convention that specific file
 uses instead of assuming one of the existing helpers applies.
 

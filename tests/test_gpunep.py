@@ -8,9 +8,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 from ase import Atoms
-from ase.io import read
+from ase.io import read, write
 from ase.build import bulk, molecule
 from ase.calculators.calculator import CalculationFailed, Parameters, PropertyNotImplementedError
+from ase.stress import full_3x3_to_voigt_6_stress
 
 from calorine.calculators import GPUNEP, CPUNEP
 from calorine.env import calorine_getenv
@@ -27,7 +28,6 @@ nep4_charge_fname = 'tests/nep_models/qnep_BTO.txt'
 def single_point_parameters() -> list[tuple]:
     """MD parameters to calculate single point potential energy."""
     return [
-        ('dump_thermo', 1),
         ('dump_xyz', (1, 'movie.xyz', 'precision', 'double', 'force')),
         ('velocity', 1e-24),
         ('time_step', 1e-6),
@@ -874,12 +874,12 @@ def test_write_runfile_with_specified_potential(calculator, custom_parameters):
             (4, True),
             -5.5396168232,
             [
-                -0.13677539,
-                -0.13637859,
-                -0.13605284,
-                0.00181023,
-                0.00128392,
-                0.00011507,
+                -0.13416398,
+                -0.13439310,
+                -0.13501674,
+                0.00324447,
+                0.00292877,
+                0.00239209,
             ],
         )
     ],
@@ -905,11 +905,59 @@ def test_get_potential_energy_and_stresses_from_file(
 def test_fail_to_get_potential_energy_and_stresses_from_file(PbTe, calculator, tmpdir):
     """Tests failure when reading potential energy and stresses."""
     PbTe.calc = calculator
-    p = tmpdir.join('thermo.out')
-    p.write(' '.join(['NaN'] * 12) + '\n')
+    write(str(tmpdir.join('movie.xyz')), PbTe.copy(), format='extxyz')
     with pytest.raises(ValueError) as e:
         calculator.get_potential_energy_and_stresses_from_file()
-    assert 'Failed to extract energy and/or stresses:' in str(e.value)
+    assert 'Failed to extract energy and/or stresses from the last frame' in str(e.value)
+
+
+def _movie_frame(comment_fields: str) -> str:
+    """Returns one frame of movie.xyz with the comment line that dump_xyz of GPUMD writes."""
+    return ('2\n'
+            'Time=0.00000100 pbc="T T T" Lattice="4 0 0 1 5 0 0 0 6"'
+            f'{comment_fields} Properties=species:S:1:pos:R:3:forces:R:3\n'
+            'Pb 0 0 0 0.1 0.2 0.3\n'
+            'Te 2 2 2 -0.1 -0.2 -0.3\n')
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_get_potential_energy_and_stresses_from_handwritten_file(calculator, tmpdir):
+    """Tests the energy and the stress read from the last frame of a movie.xyz written by hand."""
+    # The first frame differs from the last one, which the reader has to take.
+    # The stress= field differs from -virial / V, which the reader has to ignore.
+    fields = (' energy=-7.5 virial="1 6 5 6 2 4 5 4 3" stress="9 9 9 9 9 9 9 9 9"',
+              ' energy=-8.5 virial="1.2 0.6 0.5 0.6 2.4 0.4 0.5 0.4 3.6" '
+              'stress="9 9 9 9 9 9 9 9 9"')
+    with open(tmpdir.join('movie.xyz'), 'w') as f:
+        f.write(_movie_frame(fields[0]) + _movie_frame(fields[1]))
+    energy, stress = calculator.get_potential_energy_and_stresses_from_file()
+    volume = 4 * 5 * 6
+    assert energy == -8.5
+    # ASE Voigt order xx, yy, zz, yz, xz, xy.
+    assert np.allclose(stress, -np.array([1.2, 2.4, 3.6, 0.4, 0.5, 0.6]) / volume)
+    assert np.allclose(calculator.get_forces_from_file(), [[0.1, 0.2, 0.3], [-0.1, -0.2, -0.3]])
+
+    calculator.read_results()
+    assert calculator.results['energy'] == energy
+    assert np.array_equal(calculator.results['stress'], stress)
+    assert np.allclose(calculator.results['forces'], [[0.1, 0.2, 0.3], [-0.1, -0.2, -0.3]])
+
+
+@pytest.mark.parametrize(
+    'calculator',
+    [(4, True)],
+    indirect=['calculator'],
+)
+def test_fail_to_get_stresses_from_file_without_virial(calculator, tmpdir):
+    """Tests failure when the last frame of movie.xyz holds an energy and no virial."""
+    with open(tmpdir.join('movie.xyz'), 'w') as f:
+        f.write(_movie_frame(' energy=-8.5'))
+    with pytest.raises(ValueError, match='Failed to extract energy and/or stresses'):
+        calculator.get_potential_energy_and_stresses_from_file()
 
 
 @pytest.mark.parametrize('expected_energy', [-5.5740926266])
@@ -1151,6 +1199,34 @@ def test_get_stress(PbTe, calculator, expected_stress):
     PbTe.calc = calculator
     stress = PbTe.get_stress()
     assert np.allclose(stress, expected_stress, atol=1e-6)
+
+
+@pytest.mark.gpumd
+def test_energy_and_stress_are_read_from_movie_xyz(tmp_path):
+    """The energy and the stress come from the comment line of movie.xyz at full precision,
+    and the stress has the sign and the component order of the stress of CPUNEP."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.5, cubic=True).repeat(2)
+    cell = structure.cell.array.copy()
+    cell[0, 1] += 0.4
+    cell[0, 2] += 0.2
+    cell[1, 2] -= 0.3
+    structure.set_cell(cell, scale_atoms=True)
+    structure.rattle(0.05, seed=42)
+    structure.calc = GPUNEP(nep4_fname, directory=str(tmp_path))
+    energy = structure.get_potential_energy()
+    stress = structure.get_stress()
+
+    frame = read(tmp_path / 'movie.xyz', index=-1)
+    assert energy == frame.calc.results['energy']
+    virial = frame.info['virial']
+    assert np.array_equal(stress, -full_3x3_to_voigt_6_stress(virial) / frame.get_volume())
+
+    reference = structure.copy()
+    reference.calc = CPUNEP(nep4_fname)
+    reference_stress = reference.get_stress()
+    assert np.all(np.abs(reference_stress) > 1e-4)
+    assert np.allclose(stress, reference_stress, atol=1e-6, rtol=0)
+    assert not (tmp_path / 'thermo.out').exists()
 
 
 @pytest.mark.parametrize(
