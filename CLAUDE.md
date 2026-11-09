@@ -318,6 +318,11 @@ works without it, and `get_entropy` then computes with NumPy on the CPU.
   The `stress=` field there is the pressure tensor, of opposite sign and with the kinetic
   contribution, so the stress is `-virial / V`.
   A charge model adds a second `dump_xyz`, writing `charge` and `bec` to `charges_and_bec.xyz`.
+  Without a directory, `_run_directory` runs each calculation in a new temporary directory and
+  removes it afterwards, also after an exception, and `directory` is None outside a calculation.
+  `_use_temporary_directory` is derived from `_directory`, so a directory assigned after
+  construction is used and kept.
+  `_output_path` and `execute` raise `FileNotFoundError` while `directory` is None.
 - All calculators use ASE `Atoms` objects as the primary structure representation.
 
 ### Environment variables

@@ -164,7 +164,16 @@ def polarizability_parameters() -> list[tuple]:
 
 
 @pytest.fixture
-def calculator(request, tmpdir) -> GPUNEP:
+def system_temporary_directory(tmp_path, monkeypatch):
+    """Directory in which :mod:`tempfile` creates temporary directories during the test."""
+    directory = tmp_path / 'system_temporary_directory'
+    directory.mkdir()
+    monkeypatch.setattr(tempfile, 'tempdir', str(directory))
+    return directory
+
+
+@pytest.fixture
+def calculator(request, tmpdir, system_temporary_directory) -> GPUNEP:
     """
     Calculator with either a specified directory (tmpdir) or
     automatically created with GPUMD.
@@ -236,7 +245,7 @@ def test_init(fname, species):
     """Test initialization of calculator."""
     calc = GPUNEP(fname)
     assert isinstance(calc, GPUNEP)
-    assert calc.command == calorine_getenv('GPUMD_COMMAND') + ' > /dev/null 2> stderr'
+    assert calc.command == calorine_getenv('GPUMD_COMMAND') + ' > stdout 2> stderr'
     assert calc.model_filename == fname
     assert calc._use_temporary_directory
     assert set(tuple(calc.supported_species)) == species
@@ -262,7 +271,7 @@ def test_init_stores_model_filename_as_string():
         ('tmp', 'custom_command > out 2> err', 'custom_command > out 2> err'),
         ('tmp', 'custom_command 2> err', 'custom_command > stdout 2> err'),
         ('tmp', 'custom_command 2>&1', 'custom_command > stdout 2>&1'),
-        (None, 'custom_command 2> err', 'custom_command > /dev/null 2> err'),
+        (None, 'custom_command 2> err', 'custom_command > stdout 2> err'),
     ],
 )
 def test_init_with_custom_settings(directory, command, expected_command):
@@ -282,14 +291,14 @@ def test_init_with_command_from_environment_variable(monkeypatch):
     """Test that GPUNEP falls back to CALORINE_GPUMD_COMMAND when set."""
     monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
     calc = GPUNEP(nep4_fname)
-    assert calc.command == 'custom_gpumd > /dev/null 2> stderr'
+    assert calc.command == 'custom_gpumd > stdout 2> stderr'
 
 
 def test_init_with_explicit_command_overrides_environment_variable(monkeypatch):
     """Test that an explicit command argument wins over CALORINE_GPUMD_COMMAND."""
     monkeypatch.setenv('CALORINE_GPUMD_COMMAND', 'custom_gpumd')
     calc = GPUNEP(nep4_fname, command='other_gpumd')
-    assert calc.command == 'other_gpumd > /dev/null 2> stderr'
+    assert calc.command == 'other_gpumd > stdout 2> stderr'
 
 
 @pytest.mark.parametrize('fname', [
@@ -354,14 +363,106 @@ def test_single_point_refuses_missing_or_invalid_temperature(tmp_path, temperatu
         calc.write_input(_aucu_supercell())
 
 
-def test_refused_temperature_leaves_no_temporary_directory():
-    """A refused temperature raises before the temporary directory, which the previous
-    calculation removed, is created again."""
-    calc = GPUNEP(TEMPERATURE_FILES[0])
-    calc._clean()
+def test_init_creates_no_temporary_directory(system_temporary_directory):
+    calc = GPUNEP(nep4_fname)
+    assert calc.directory is None
+    assert os.listdir(system_temporary_directory) == []
+
+
+def test_label_without_directory():
+    assert GPUNEP(nep4_fname).label == 'GPUNEP'
+    assert GPUNEP(nep4_fname, label='abc').label == 'abc'
+
+
+def test_label_with_directory_names_the_directory(tmp_path):
+    calc = GPUNEP(nep4_fname, label=f'{tmp_path}/abc')
+    assert calc.directory == str(tmp_path)
+    assert not calc._use_temporary_directory
+
+
+@pytest.mark.parametrize('assign', [
+    lambda calc: setattr(calc, 'label', 'abc'),
+    lambda calc: calc.set_label(None),
+])
+def test_label_without_directory_assigned_later_keeps_the_temporary_directory(assign):
+    calc = GPUNEP(nep4_fname)
+    assign(calc)
+    assert calc.directory is None
+    assert calc._use_temporary_directory
+    with pytest.raises(FileNotFoundError, match='removes its temporary directory'):
+        calc.get_forces_from_file()
+
+
+def test_execute_without_input_raises():
+    with pytest.raises(FileNotFoundError, match='call write_input first'):
+        GPUNEP(nep4_fname).execute()
+
+
+@pytest.mark.parametrize('assign', [
+    lambda calc, directory: setattr(calc, 'directory', directory),
+    lambda calc, directory: setattr(calc, 'label', f'{directory}/abc'),
+    lambda calc, directory: calc.set_directory(directory),
+])
+def test_directory_assigned_later_is_used_and_kept(
+    PbTe, tmp_path, system_temporary_directory, assign
+):
+    """A directory assigned after construction is where the next calculation runs, and is kept.
+    The temporary directory of an earlier direct call of write_input is removed."""
+    directory = tmp_path / 'user_directory'
+    directory.mkdir()
+    (directory / 'results.txt').write_text('keep\n')
+    calc = GPUNEP(nep4_fname)
+    calc.write_input(PbTe)
+    assign(calc, str(directory))
+    assert not calc._use_temporary_directory
+    assert os.path.exists(os.path.join(directory, calc._potential_path))
+    with calc._run_directory():
+        assert calc.directory == str(directory)
+    assert calc.directory == str(directory)
+    assert (directory / 'results.txt').read_text() == 'keep\n'
+    assert os.listdir(system_temporary_directory) == []
+
+
+@pytest.mark.parametrize('method', [
+    'get_potential_energy_and_stresses_from_file',
+    'get_forces_from_file',
+    'get_charges_and_becs_from_file',
+])
+def test_reading_output_without_directory_raises(method):
+    calc = GPUNEP(nep4_fname)
+    with pytest.raises(FileNotFoundError, match='removes its temporary directory'):
+        getattr(calc, method)()
+
+
+def test_refused_temperature_leaves_no_temporary_directory(system_temporary_directory):
+    structure = _aucu_supercell()
+    structure.calc = GPUNEP(TEMPERATURE_FILES[0])
     with pytest.raises(ValueError, match='needs a temperature'):
-        calc.write_input(_aucu_supercell())
-    assert not os.path.exists(calc._directory)
+        structure.get_potential_energy()
+    assert structure.calc.directory is None
+    assert os.listdir(system_temporary_directory) == []
+
+
+@pytest.mark.parametrize('return_last_atoms, only_prepare', [(False, False), (True, True)])
+def test_refused_run_custom_md_leaves_no_temporary_directory(
+    PbTe, custom_parameters, system_temporary_directory, return_last_atoms, only_prepare
+):
+    PbTe.calc = GPUNEP(nep4_fname)
+    with pytest.raises(ValueError, match='Refusing'):
+        PbTe.calc.run_custom_md(custom_parameters, return_last_atoms=return_last_atoms,
+                                only_prepare=only_prepare)
+    assert os.listdir(system_temporary_directory) == []
+
+
+@pytest.mark.gpumd
+def test_calculations_remove_their_temporary_directories(
+    PbTe, custom_parameters, system_temporary_directory
+):
+    PbTe.calc = GPUNEP(nep4_fname)
+    PbTe.get_potential_energy()
+    PbTe.calc.run_custom_md(custom_parameters, return_last_atoms=True)
+    assert PbTe.calc.directory is None
+    assert os.listdir(system_temporary_directory) == []
 
 
 def test_temperature_refused_for_other_models():
@@ -457,7 +558,7 @@ def test_init_rejects_unsupported_version(tmp_path, version_token):
     indirect=['calculator'],
 )
 @pytest.mark.gpumd
-def test_run_custom_md(PbTe, calculator, custom_parameters):
+def test_run_custom_md(PbTe, calculator, custom_parameters, system_temporary_directory):
     """Tests run custom MD function in temporary directory."""
     PbTe.calc = calculator
     atoms = calculator.run_custom_md(custom_parameters, return_last_atoms=True)
@@ -472,7 +573,8 @@ def test_run_custom_md(PbTe, calculator, custom_parameters):
             calculator.model_filename,
         )
     else:
-        assert not os.path.exists(calculator.directory)
+        assert calculator.directory is None
+        assert os.listdir(system_temporary_directory) == []
 
 
 @pytest.mark.parametrize(
@@ -807,15 +909,19 @@ def test_run_custom_md_with_discarded_result(PbTe, calculator, custom_parameters
     [(4, False)],
     indirect=['calculator'],
 )
-def test_run_custom_md_with_bad_input(PbTe, calculator, custom_parameters):
+def test_run_custom_md_with_bad_input(
+    PbTe, calculator, custom_parameters, system_temporary_directory
+):
     """
-    Tests that GPUMD rejects a run file holding an unknown keyword.
+    Tests that GPUMD rejects a run file holding an unknown keyword, and that the temporary
+    directory is removed.
     """
     PbTe.calc = calculator
     custom_parameters[0] = ('bad', 'input')
     with pytest.raises(RuntimeError) as e:
         calculator.run_custom_md(custom_parameters, return_last_atoms=True)
     assert 'Calculator "gpunep" failed with command' in str(e)
+    assert os.listdir(system_temporary_directory) == []
 
 
 @pytest.mark.parametrize(
@@ -845,12 +951,13 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
 )
 def test_write_runfile(calculator, custom_parameters):
     """Tests that single point parameters input file is properly written."""
-    calculator._write_runfile(custom_parameters)
-    assert runfile_matches_parameters(
-        os.path.join(calculator.directory, 'run.in'),
-        custom_parameters,
-        calculator.model_filename,
-    )
+    with calculator._run_directory():
+        calculator._write_runfile(custom_parameters)
+        assert runfile_matches_parameters(
+            os.path.join(calculator.directory, 'run.in'),
+            custom_parameters,
+            calculator.model_filename,
+        )
 
 
 @pytest.mark.parametrize(
@@ -1058,6 +1165,33 @@ def test_failure_reports_the_error_gpumd_gave(PbTe, tmp_path):
     assert 'Use dump_xyz' in str(e.value)
 
 
+def test_failure_removes_the_temporary_directory(PbTe, tmp_path, system_temporary_directory):
+    command = _write_fake_gpumd(tmp_path / 'fake_gpumd', 'Input Error')
+    PbTe.calc = GPUNEP(nep4_fname, command=command)
+    with pytest.raises(CalculationFailed, match='GPUMD reported:\nInput Error'):
+        PbTe.get_potential_energy()
+    assert PbTe.calc.directory is None
+    assert os.listdir(system_temporary_directory) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root removes a read-only directory')
+def test_failure_to_remove_the_temporary_directory_keeps_the_original_error(
+    PbTe, tmp_path, system_temporary_directory
+):
+    """A temporary directory that cannot be removed, here because of a read-only subdirectory,
+    leaves the CalculationFailed of GPUMD to propagate."""
+    path = tmp_path / 'fake_gpumd'
+    path.write_text('#!/bin/sh\nmkdir locked\ntouch locked/file\nchmod 500 locked\n'
+                    'printf %s "Input Error" >&2\nexit 1\n')
+    path.chmod(0o755)
+    PbTe.calc = GPUNEP(nep4_fname, command=str(path))
+    with pytest.raises(CalculationFailed, match='GPUMD reported:\nInput Error'):
+        PbTe.get_potential_energy()
+    assert PbTe.calc.directory is None
+    for directory in system_temporary_directory.iterdir():
+        (directory / 'locked').chmod(0o700)
+
+
 def test_failure_without_error_output_still_raises(PbTe, tmp_path):
     """A failure that says nothing on standard error should still surface as CalculationFailed."""
     command = _write_fake_gpumd(tmp_path / 'silent_gpumd', '')
@@ -1067,11 +1201,16 @@ def test_failure_without_error_output_still_raises(PbTe, tmp_path):
     assert 'GPUMD reported:' not in str(e.value)
 
 
-def test_failure_reports_standard_output_when_standard_error_is_empty(PbTe, tmp_path):
+@pytest.mark.parametrize('directory', ['run', None])
+def test_failure_reports_standard_output_when_standard_error_is_empty(
+    PbTe, tmp_path, directory, system_temporary_directory
+):
     """GPUMD reports an unusable dftd3 line on standard output, which is then reported."""
     command = _write_fake_gpumd(tmp_path / 'fake_gpumd', '',
                                 stdout_text='Input Error:\n    Unsupported functional.')
-    PbTe.calc = GPUNEP(nep4_fname, command=command, directory=str(tmp_path / 'run'))
+    if directory is not None:
+        directory = str(tmp_path / directory)
+    PbTe.calc = GPUNEP(nep4_fname, command=command, directory=directory)
     with pytest.raises(CalculationFailed) as e:
         PbTe.get_potential_energy()
     assert 'GPUMD reported:\nInput Error:\n    Unsupported functional.' in str(e.value)
@@ -1248,43 +1387,23 @@ def test_read_results(PbTe, calculator, custom_parameters):
 
 @pytest.mark.parametrize(
     'calculator',
-    [(4, True)],
-    indirect=['calculator'],
-)
-@pytest.mark.gpumd
-def test_clean(PbTe, calculator, custom_parameters):
-    """Tests that directories are properly deleted."""
-    PbTe.calc = calculator
-    calculator.run_custom_md(custom_parameters, return_last_atoms=True)
-    assert os.path.exists(calculator.directory)
-    calculator._clean()
-    assert not os.path.exists(calculator.directory)
-
-
-@pytest.mark.parametrize(
-    'calculator',
     [(4, False)],
     indirect=['calculator'],
 )
-def test_make_new_tmp_directory(PbTe, calculator):
-    """Tests creation of new tmp directory"""
-    PbTe.calc = calculator
-    assert os.path.exists(
-        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
-    )
-    assert os.path.exists(calculator.directory)
-    current_tempdir = calculator.directory
-    calculator._make_new_tmp_directory()
-    assert os.path.exists(
-        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
-    )
-    assert calculator.directory == current_tempdir
-    calculator._directory = None
-    calculator._make_new_tmp_directory()
-    assert calculator.directory != current_tempdir
-    assert os.path.exists(
-        os.path.join(os.path.abspath(calculator.directory), calculator._potential_path)
-    )
+def test_write_input_keeps_its_temporary_directory_until_the_next_calculation(
+    PbTe, calculator, system_temporary_directory
+):
+    """A direct call of write_input writes to a new temporary directory and keeps it, and the
+    next calculation removes it and runs in a directory of its own."""
+    calculator.write_input(PbTe)
+    first_directory = calculator.directory
+    assert os.path.dirname(first_directory) == str(system_temporary_directory)
+    assert os.path.exists(os.path.join(first_directory, calculator._potential_path))
+    with calculator._run_directory():
+        assert calculator.directory != first_directory
+        assert not os.path.exists(first_directory)
+    assert calculator.directory is None
+    assert os.listdir(system_temporary_directory) == []
 
 
 @pytest.mark.parametrize(
