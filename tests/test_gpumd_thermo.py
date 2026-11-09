@@ -239,6 +239,23 @@ def test_read_thermo_normalizes_each_run_block_by_its_own_num_atoms(tmpdir):
                                [1 / 4, 1 / 4, 1 / 8, 1 / 8])
 
 
+def test_read_thermo_normalizes_the_volume(tmpdir):
+    """The volume is divided by the atom count of its block, as the energies are, while the
+    cell lengths are left as they are."""
+    p = tmpdir.join('thermo.out')
+    with open(p, 'w') as f:
+        f.write('# num_atoms 2\n# dt_output 1 fs\n'
+                '# columns T KE PE sxx syy szz ax by cz\n')
+        f.write('300 1 2 0 0 0 3 4 5\n')
+        f.write('# num_atoms 4\n# dt_output 1 fs\n'
+                '# columns T KE PE sxx syy szz ax by cz\n')
+        f.write('300 1 2 0 0 0 3 4 10\n')
+    assert read_thermo(str(p)).volume.tolist() == pytest.approx([60, 120])
+    assert read_thermo(str(p), normalize=True).volume.tolist() == pytest.approx([30, 30])
+    assert read_thermo(str(p), natoms=6).volume.tolist() == pytest.approx([10, 20])
+    assert read_thermo(str(p), normalize=True).cell_length_3.tolist() == pytest.approx([5, 10])
+
+
 def test_read_thermo_ignores_a_comment_that_is_not_a_gpumd_header(tmpdir):
     """A leading `#` line of another origin leaves the column-count parsing
     in place."""
