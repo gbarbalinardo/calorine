@@ -36,6 +36,37 @@ static void _requireSize(const char *what, std::size_t got, std::size_t expected
   }
 }
 
+static void _requireFinitePositions(const std::vector<double> &positions) {
+  /**
+   @brief Checks that every position component is finite.
+   @details The neighbor search drops an atom with a NaN coordinate without an error.
+   @param positions   Positions in the layout that NEPY stores.
+  */
+  for (const double component : positions) {
+    if (!std::isfinite(component)) {
+      throw std::invalid_argument("The positions must be finite.");
+    }
+  }
+}
+
+static void _requireValidCell(const std::vector<double> &cell) {
+  /**
+   @brief Checks that the cell has a finite, positive volume and faces of finite area.
+   @details The neighbor search divides by the volume and by the face areas, and
+   converts the resulting cell thicknesses to integer counts.
+   @param cell        Cell in the layout that NEPY stores.
+  */
+  const double volume = get_volume(cell.data());
+  bool is_valid = std::isfinite(volume) && volume > 0.0;
+  for (int d = 0; d < 3; ++d) {
+    is_valid = is_valid && std::isfinite(get_area(d, cell.data()));
+  }
+  if (!is_valid) {
+    throw std::invalid_argument("The cell must have a finite, positive volume and faces of"
+                                " finite area.");
+  }
+}
+
 NEPY::NEPY(const std::string &model_filename, int N_atoms,
            std::vector<double> cell, std::vector<std::string> atom_symbols,
            std::vector<double> positions, std::vector<double> masses)
@@ -59,6 +90,8 @@ NEPY::NEPY(const std::string &model_filename, int N_atoms,
   _requireSize("atom symbols", atom_symbols.size(), (std::size_t)N_atoms);
   _requireSize("position components", positions.size(), (std::size_t)N_atoms * 3);
   _requireSize("masses", masses.size(), (std::size_t)N_atoms);
+  _requireFinitePositions(positions);
+  _requireValidCell(cell);
 
   atom.N = N_atoms;
   atom.position = positions;
@@ -154,10 +187,14 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
     M += atom.mass[i];
   }
 
+  // Displace a copy, so that an evaluation that throws leaves atom.position
+  // unchanged.
+  std::vector<double> positions(atom.position);
+
   if (method == 0) {
     // For forward differences we save the first dipole with no displacement
     std::vector<double> dipole(3);
-    nep.find_dipole(atom.type, atom.cell, atom.position, dipole);
+    nep.find_dipole(atom.type, atom.cell, positions, dipole);
 
     // Correct original dipole
     std::vector<double> center_of_mass(3);
@@ -179,13 +216,13 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
     for (int i = 0; i < N_cartesian; i++) {
       for (int j = 0; j < atom.N; j++) {
         index = atom.N * i + j; // idx of position to change
-        old_position = atom.position[index];
-        atom.position[index] += displacement;
+        old_position = positions[index];
+        positions[index] += displacement;
         // center of mass gest moved by +h/N*m_j in the same direction
         old_center_of_mass = center_of_mass[i];
         center_of_mass[i] += displacement_over_M * atom.mass[j];
 
-        nep.find_dipole(atom.type, atom.cell, atom.position, dipole_forward);
+        nep.find_dipole(atom.type, atom.cell, positions, dipole_forward);
 
         for (int k = 0; k < N_components; k++) {
           dipole_gradient[i * N_components + j * values_per_atom + k] =
@@ -193,7 +230,7 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
               one_over_displacement;
         }
         // Restore positions
-        atom.position[index] = old_position;
+        positions[index] = old_position;
         center_of_mass[i] = old_center_of_mass;
       }
     }
@@ -219,19 +256,19 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
     for (int i = 0; i < N_cartesian; i++) {
       for (int j = 0; j < atom.N; j++) {
         index = atom.N * i + j; // idx of position to change
-        old_position = atom.position[index];
+        old_position = positions[index];
         old_center_of_mass = center_of_mass_forward[i];
 
         // Forward displacement
-        atom.position[index] += displacement;
+        positions[index] += displacement;
         // center of mass gest moved by +h/N in the same direction
         center_of_mass_forward[i] += displacement_over_M * atom.mass[j];
-        nep.find_dipole(atom.type, atom.cell, atom.position, dipole_forward);
+        nep.find_dipole(atom.type, atom.cell, positions, dipole_forward);
 
         // Backwards displacement
-        atom.position[index] -= 2 * displacement; // +h - 2h = -h
+        positions[index] -= 2 * displacement; // +h - 2h = -h
         center_of_mass_backward[i] -= displacement_over_M * atom.mass[j];
-        nep.find_dipole(atom.type, atom.cell, atom.position, dipole_backward);
+        nep.find_dipole(atom.type, atom.cell, positions, dipole_backward);
 
         for (int k = 0; k < N_components; k++) {
           dipole_gradient[i * N_components + j * values_per_atom + k] =
@@ -240,7 +277,7 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
               one_over_two_displacements;
         }
         // Restore positions
-        atom.position[index] = old_position;
+        positions[index] = old_position;
         center_of_mass_forward[i] = old_center_of_mass;
         center_of_mass_backward[i] = old_center_of_mass;
       }
@@ -280,36 +317,36 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
     for (int i = 0; i < N_cartesian; i++) {
       for (int j = 0; j < atom.N; j++) {
         index = atom.N * i + j; // idx of position to change
-        old_position = atom.position[index];
+        old_position = positions[index];
         old_center_of_mass = center_of_mass_forward_one_h[i];
 
         // --- Forward displacement
         // Step one displacement forward
-        atom.position[index] += displacement; // + h
+        positions[index] += displacement; // + h
         center_of_mass_forward_one_h[i] +=
             displacement_over_M * atom.mass[j]; // center of mass gets moved by
                                                 // +h/N in the same direction
-        nep.find_dipole(atom.type, atom.cell, atom.position,
+        nep.find_dipole(atom.type, atom.cell, positions,
                         dipole_forward_one_h);
         // Step two displacements forward
-        atom.position[index] += displacement; // + 2h total
+        positions[index] += displacement; // + 2h total
         center_of_mass_forward_two_h[i] +=
             2 * displacement_over_M *
             atom.mass[j]; // center of mass gest moved by
                           // +2h/N in the same direction
-        nep.find_dipole(atom.type, atom.cell, atom.position,
+        nep.find_dipole(atom.type, atom.cell, positions,
                         dipole_forward_two_h);
 
         // --- Backwards displacement
-        atom.position[index] -= 3 * displacement; // 2h - 3h = -h
+        positions[index] -= 3 * displacement; // 2h - 3h = -h
         center_of_mass_backward_one_h[i] -= displacement_over_M * atom.mass[j];
-        nep.find_dipole(atom.type, atom.cell, atom.position,
+        nep.find_dipole(atom.type, atom.cell, positions,
                         dipole_backward_one_h);
 
-        atom.position[index] -= displacement; // -h - h = -2h
+        positions[index] -= displacement; // -h - h = -2h
         center_of_mass_backward_two_h[i] -=
             2 * displacement_over_M * atom.mass[j];
-        nep.find_dipole(atom.type, atom.cell, atom.position,
+        nep.find_dipole(atom.type, atom.cell, positions,
                         dipole_backward_two_h);
 
         for (int k = 0; k < N_components; k++) {
@@ -325,7 +362,7 @@ std::vector<double> NEPY::getDipoleGradient(double displacement, int method,
               one_over_displacement;
         }
         // Restore positions
-        atom.position[index] = old_position;
+        positions[index] = old_position;
         center_of_mass_forward_one_h[i] = old_center_of_mass;
         center_of_mass_forward_two_h[i] = old_center_of_mass;
         center_of_mass_backward_one_h[i] = old_center_of_mass;
@@ -382,6 +419,10 @@ std::vector<double> NEPY::getPolarizabilityGradient(double displacement, std::ve
   std::vector<double> polarizability_backward_one_h(6);
   std::vector<double> polarizability_backward_two_h(6);
 
+  // Displace a copy, so that an evaluation that throws leaves atom.position
+  // unchanged.
+  std::vector<double> positions(atom.position);
+
   // Positions are in order [x1, ..., xN, y1, ..., yN, ...]
   int index = 0;
   double old_position = 0.0;
@@ -398,25 +439,25 @@ std::vector<double> NEPY::getPolarizabilityGradient(double displacement, std::ve
     for (int j = 0; j < atom.N; j++) {
       // Positions have order x1, ..., xN, y1,...,yN, z1,...,zN
       index = atom.N * i + j; // idx of position to change
-      old_position = atom.position[index];
+      old_position = positions[index];
 
       // --- Forward displacement
       // Step one displacement forward
-      atom.position[index] += displacement; // + h
-      nep.find_polarizability(atom.type, atom.cell, atom.position,
+      positions[index] += displacement; // + h
+      nep.find_polarizability(atom.type, atom.cell, positions,
                       polarizability_forward_one_h);
       // Step two displacements forward
-      atom.position[index] += displacement; // + 2h total
-      nep.find_polarizability(atom.type, atom.cell, atom.position,
+      positions[index] += displacement; // + 2h total
+      nep.find_polarizability(atom.type, atom.cell, positions,
                       polarizability_forward_two_h);
 
       // --- Backwards displacement
-      atom.position[index] -= 3 * displacement; // 2h - 3h = -h
-      nep.find_polarizability(atom.type, atom.cell, atom.position,
+      positions[index] -= 3 * displacement; // 2h - 3h = -h
+      nep.find_polarizability(atom.type, atom.cell, positions,
                       polarizability_backward_one_h);
 
-      atom.position[index] -= displacement; // -h - h = -2h
-      nep.find_polarizability(atom.type, atom.cell, atom.position,
+      positions[index] -= displacement; // -h - h = -2h
+      nep.find_polarizability(atom.type, atom.cell, positions,
                       polarizability_backward_two_h);
 
       // --- Compute gradient ---
@@ -429,7 +470,7 @@ std::vector<double> NEPY::getPolarizabilityGradient(double displacement, std::ve
             one_over_displacement;
       }
       // Restore positions
-      atom.position[index] = old_position;
+      positions[index] = old_position;
     }
   }
   // polarizability gradient component p_x refers to cartesian direction x
@@ -530,6 +571,7 @@ void NEPY::setPositions(std::vector<double> positions) {
    @param positions           List of positions.
   */
   _requireSize("position components", positions.size(), (std::size_t)atom.N * 3);
+  _requireFinitePositions(positions);
   for (int i = 0; i < atom.N * 3; i++) {
     atom.position[i] = positions[i];
   }
@@ -542,8 +584,21 @@ void NEPY::setCell(std::vector<double> cell) {
    @param Cell                Cell vectors.
   */
   _requireSize("cell components", cell.size(), 9);
+  _requireValidCell(cell);
   for (int i = 0; i < 9; i++) {
     atom.cell[i] = cell[i];
+  }
+}
+
+void NEPY::setPbc(std::vector<bool> pbc) {
+  /**
+   @brief Sets the periodic boundary conditions.
+   @details A direction that is not periodic has no periodic images.
+   @param pbc                 Whether the cell is periodic along each cell vector.
+  */
+  _requireSize("pbc components", pbc.size(), 3);
+  for (int d = 0; d < 3; d++) {
+    nep.pbc[d] = pbc[d];
   }
 }
 
@@ -609,6 +664,7 @@ PYBIND11_MODULE(_nepy, m) {
       .def("set_positions", &NEPY::setPositions, "Set atom positions",
            py::arg("positions"))
       .def("set_cell", &NEPY::setCell, "Set cell", py::arg("cell"))
+      .def("set_pbc", &NEPY::setPbc, "Set periodic boundary conditions", py::arg("pbc"))
       .def("set_masses", &NEPY::setMasses, "Set masses", py::arg("masses"))
       .def("set_temperature", &NEPY::setTemperature, "Set temperature",
            py::arg("temperature"))

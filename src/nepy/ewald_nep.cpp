@@ -18,11 +18,14 @@ The k-space part of the Ewald summation
 ------------------------------------------------------------------------------*/
 
 #include "ewald_nep.h"
+#include "neighbor_nep.h"
 #include <cmath>
 #include <vector>
 
 namespace {
 
+// The Ewald sum applies to a structure periodic in all three directions.
+const bool all_periodic[3] = {true, true, true};
 const double K_C_SP_ = 14.399645; // 1/(4*PI*epsilon_0)
 
 void cross_product(const double a[3], const double b[3], double c[3])
@@ -360,12 +363,15 @@ void EwaldNep::find_force(
   const int N,
   const double* box,
   const std::vector<double>& charge,
-  const std::vector<double>& position_per_atom,
+  const std::vector<double>& unwrapped_position,
   std::vector<double>& D_real,
   std::vector<double>& force_per_atom,
   std::vector<double>& virial_per_atom,
   std::vector<double>& potential_per_atom)
 {
+  // The phase k * r loses its precision for a coordinate many cell lengths away.
+  const std::vector<double> position_per_atom =
+    wrap_positions(N, box, all_periodic, unwrapped_position);
   find_k_and_G(box);
   find_structure_factor(
     num_kpoints,
@@ -406,12 +412,15 @@ void EwaldNep::find_force_vdw(
   const int N,
   const double* box,
   const std::vector<double>& c6_sqrt,
-  const std::vector<double>& position_per_atom,
+  const std::vector<double>& unwrapped_position,
   std::vector<double>& D_C6,
   std::vector<double>& force_per_atom,
   std::vector<double>& virial_per_atom,
   std::vector<double>& potential_per_atom)
 {
+  // The phase k * r loses its precision for a coordinate many cell lengths away.
+  const std::vector<double> position_per_atom =
+    wrap_positions(N, box, all_periodic, unwrapped_position);
   find_k_and_G_vdw(box);
   find_structure_factor(
     num_kpoints,

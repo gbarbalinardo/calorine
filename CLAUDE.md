@@ -303,7 +303,11 @@ works without it, and `get_entropy` then computes with NumPy on the CPU.
   center of mass correction of the dipole gradient.
   A `NEPY` object is bound to a fixed number of atoms, its setters writing into buffers they
   cannot resize, so a change in the number of atoms rebuilds it.
+  A setter that raises, for example on an invalid cell, may leave part of the update in `NEPY`.
+  `_sync_nepy` then clears `_nepy_atoms`, and the next sync rebuilds `NEPY`.
   Every sync that changes something clears `self.results`.
+  `pbc` is part of the comparison, and `_update_pbc` passes it to `NEPY.set_pbc`.
+  `_setup_nepy` in `calorine/nep/nep.py` passes it as well.
   For a temperature model it also compares the temperature, the `temperature` parameter taking
   precedence over `atoms.info['temperature']`, against `_nepy_temperature`.
   `CPUNEP.check_state` and `GPUNEP.check_state` report a change of `atoms.info['temperature']`,
@@ -737,6 +741,18 @@ Nothing in `src/nepy/` calls `exit`.
 An `exit` call ends the Python interpreter without a message, since `CPUNEP` and `_setup_nepy`
 send the output of the backend to a temporary file or to `os.devnull`.
 
+The neighbor lists of `neighbor_nep.cpp` follow `NEP::pbc`, as `get_expanded_box` of GPUMD does.
+A direction that is not periodic has one image and no minimum image convention.
+The cell list places an atom outside the cell along such a direction in the first or the last bin.
+The cell vector along such a direction may be zero, and `get_cell(complete=True)` completes it.
+`CPUNEP` then leaves out `stress` and `stresses`, which need the volume.
+`_require_cell_vectors_along_periodic_directions` refuses a zero cell vector along a periodic
+direction, which the completion would turn into images 1 Å apart.
+The Ewald sum of a qNEP model and the dispersion sum of a van der Waals model run over the images
+in all three directions.
+`NEP::compute` refuses either model unless all three directions are periodic, as gpumd refuses a
+qNEP model.
+
 `NEP::init_from_file` reads `nep.txt` in format 1 and in the legacy format.
 For format 1, `read_format_1_records` collects the fields and the blocks first, and
 `get_header_line` returns the line of a field by its name, which the legacy branch reads in
@@ -757,6 +773,18 @@ A comment on the first line is accepted in format 1 only, as in `read_model`.
 A new fixed-size array sized by a header value needs a check there as well.
 The radial cutoff is limited to 100 Å, the limit GPUMD sets in training, since a cutoff of a few
 thousand Å overflows the `int` neighbor count.
+`NEPY` refuses a position that is not finite, a cell without a finite, positive volume and a cell
+with a face of infinite area, in the constructor and in its setters, and
+`find_neighbor_list` refuses a cell so thin that the search over periodic images could count more
+neighbors of one atom than an `int` holds.
+`get_expanded_box` refuses the cells for which this holds for a single atom, before it converts
+the number of images to an `int`.
+It also refuses a cell whose thickness along any direction, periodic or not, is below 1e-6 times
+its longest vector, since the positions lose about that ratio in relative precision through the
+inverse of the cell.
+The search over periodic images and both Ewald sums move the atoms into the cell along the
+periodic directions through `wrap_positions` first, since an image vector or the phase `k * r` is lost to rounding next to a
+coordinate many cell lengths away.
 Numbers are read in the classic locale, independent of the locale that a library such as
 matplotlib may set for the process.
 

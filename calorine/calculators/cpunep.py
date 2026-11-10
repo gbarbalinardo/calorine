@@ -12,8 +12,8 @@ import _nepy
 from calorine.nep.model import _check_model_is_supported, _get_nep_contents, \
     _require_cpu_support
 from calorine.nep.nep import _check_components_polarizability_gradient, \
-        _polarizability_gradient_to_3x3, _require_temperature_model, _resolve_temperature, \
-        _temperature_system_changes
+        _polarizability_gradient_to_3x3, _require_cell_vectors_along_periodic_directions, \
+        _require_temperature_model, _resolve_temperature, _temperature_system_changes
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 from ._dftd3 import ParameterCheckMixin, dftd3_values, parse_dftd3
 
@@ -25,12 +25,23 @@ class CPUNEP(ParameterCheckMixin, Calculator):
     Potential, dipole, polarizability and qNEP models are read, as are van der Waals models,
     ``model nep_vdw`` in format 1 of ``nep.txt`` and ``nep4_vdw`` and ``nep4_zbl_vdw`` in the
     legacy format.
+
+    A direction along which ``atoms.pbc`` is ``False`` has no periodic images, and an atom may
+    lie outside the cell along it.
+    The cell may have no vector along such a direction, and is then completed by ASE.
+    A cell with fewer than three vectors has no volume, and the calculator then gives no stress.
+    A periodic direction requires a cell vector.
+    The Ewald sum of a qNEP model and the dispersion sum of a van der Waals model run over the
+    images in all three directions.
+    Such a model raises :class:`ValueError` for a structure that is not periodic in all three
+    directions.
+    Evaluate a molecule or a slab with such a model by setting ``atoms.pbc = True`` and adding
+    vacuum along the directions that are not periodic.
+
     A van der Waals model adds its dispersion term to the energy, forces and stress.
     That term is a reciprocal-space sum whose cost grows as the number of atoms times the
     volume of the cell, so it is slow for large cells and for a molecule in a large box.
     It is periodic, so the energy of a molecule depends on the size of the box.
-    The ``nep`` executable evaluates a structure marked ``pbc="F F F"`` by a direct sum without
-    periodic images instead.
     The per-atom energies and stresses assign each atom its own contribution to the dispersion
     sum.
     GPUMD divides that sum equally among the atoms, so only the totals agree with GPUMD.
@@ -265,6 +276,7 @@ class CPUNEP(ParameterCheckMixin, Calculator):
                         positions,
                         masses,
                     )
+        self._update_pbc()
         self._nepy_atoms = self.atoms.copy()
         # _sync_nepy sets the temperature, which may be given only after construction.
         self._nepy_temperature = None
@@ -287,6 +299,7 @@ class CPUNEP(ParameterCheckMixin, Calculator):
             raise ValueError('Atoms must be defined when calculating properties.')
         if self.atoms.cell.rank == 0:
             raise ValueError('Atoms must have a defined cell.')
+        _require_cell_vectors_along_periodic_directions(self.atoms)
         self._check_species(self.atoms)
 
     def _sync_nepy(self):
@@ -301,7 +314,9 @@ class CPUNEP(ParameterCheckMixin, Calculator):
 
         A NEPY object is bound to a fixed number of atoms, since its setters
         write into buffers that they cannot resize. It is therefore rebuilt
-        whenever the number of atoms changes.
+        whenever the number of atoms changes. It is also rebuilt at the next
+        sync after a setter raised, since NEPY may then hold part of the
+        update.
 
         The temperature input of a temperature model is compared against
         :attr:`_nepy_temperature`, the value that NEPY last received.
@@ -322,13 +337,12 @@ class CPUNEP(ParameterCheckMixin, Calculator):
             self._nepy_temperature = temperature
             self.results = {}
 
-        # `nep_cpu` always treats the cell as periodic and does not consume the
-        # initial charges or magnetic moments.
+        # `nep_cpu` does not consume the initial charges or magnetic moments.
         changes = compare_atoms(
             self._nepy_atoms,
             self.atoms,
             tol=0,
-            excluded_properties={'pbc', 'initial_charges', 'initial_magmoms'},
+            excluded_properties={'initial_charges', 'initial_magmoms'},
         )
         # ASE does not track the masses, which NEPY uses for the center of mass
         # correction of the dipole gradient.
@@ -338,14 +352,21 @@ class CPUNEP(ParameterCheckMixin, Calculator):
         if not changes and not masses_changed:
             return
 
-        if 'numbers' in changes:
-            self._update_symbols()
-        if 'numbers' in changes or masses_changed:
-            self._update_masses()
-        if 'positions' in changes:
-            self._update_positions()
-        if 'cell' in changes:
-            self._update_cell()
+        try:
+            if 'numbers' in changes:
+                self._update_symbols()
+            if 'numbers' in changes or masses_changed:
+                self._update_masses()
+            if 'positions' in changes:
+                self._update_positions()
+            if 'cell' in changes:
+                self._update_cell()
+            if 'pbc' in changes:
+                self._update_pbc()
+        except Exception:
+            # NEPY may hold part of the update, so the next sync rebuilds it.
+            self._nepy_atoms = None
+            raise
 
         self._nepy_atoms = self.atoms.copy()
         # The cached results belong to the structure that was replaced.
@@ -380,6 +401,10 @@ class CPUNEP(ParameterCheckMixin, Calculator):
         c = self.atoms.get_cell(complete=True).flatten()
         cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
         self.nepy.set_cell(cell)
+
+    def _update_pbc(self):
+        """Update the periodic boundary conditions in NEPY."""
+        self.nepy.set_pbc(self.atoms.pbc.tolist())
 
     def _update_positions(self):
         """Update atom positions in NEPY."""
@@ -441,26 +466,26 @@ class CPUNEP(ParameterCheckMixin, Calculator):
             energies_per_atom = np.array(energies)
             energy = energies_per_atom.sum()
             forces_per_atom = np.array(forces).reshape(-1, natoms).T
-            # NEPY's per-atom virial is a raw, row-major full-3x3 tensor
-            # [xx,xy,xz,yx,yy,yz,zx,zy,zz]; documented in src/nepy/nep.h and
-            # matching the accumulation pattern in src/nepy/nep.cpp. Given
-            # that layout, `.reshape((3,3))` below is already correctly
-            # oriented, and ASE's own `full_3x3_to_voigt_6_stress` produces
-            # a correct ASE-Voigt-6 `stress` -- independently confirmed
-            # empirically via isolated shear strains, each producing a
-            # stress response concentrated at the expected component.
-            virials_per_atom = np.array(virials).reshape(-1, natoms).T
-            stresses_per_atom = virials_per_atom / self.atoms.get_volume()
-            stress = -(np.sum(virials_per_atom, axis=0) / self.atoms.get_volume()).reshape((3, 3))
-            stress = full_3x3_to_voigt_6_stress(stress)
-
             self.results['energy'] = energy
             if self.model_type == 'temperature':
                 self.results['free_energy'] = energy
             self.results['energies'] = energies_per_atom
             self.results['forces'] = forces_per_atom
-            self.results['stress'] = stress
-            self.results['stresses'] = stresses_per_atom
+            # A cell with fewer than three vectors has no volume, and hence no stress.
+            if self.atoms.cell.rank == 3:
+                volume = self.atoms.get_volume()
+                # NEPY's per-atom virial is a raw, row-major full-3x3 tensor
+                # [xx,xy,xz,yx,yy,yz,zx,zy,zz]; documented in src/nepy/nep.h and
+                # matching the accumulation pattern in src/nepy/nep.cpp. Given
+                # that layout, `.reshape((3,3))` below is already correctly
+                # oriented, and ASE's own `full_3x3_to_voigt_6_stress` produces
+                # a correct ASE-Voigt-6 `stress` -- independently confirmed
+                # empirically via isolated shear strains, each producing a
+                # stress response concentrated at the expected component.
+                virials_per_atom = np.array(virials).reshape(-1, natoms).T
+                stress = -(np.sum(virials_per_atom, axis=0) / volume).reshape((3, 3))
+                self.results['stress'] = full_3x3_to_voigt_6_stress(stress)
+                self.results['stresses'] = virials_per_atom / volume
 
             if 'charge' in self.model_type:
                 charges_per_atom = np.array(charges)

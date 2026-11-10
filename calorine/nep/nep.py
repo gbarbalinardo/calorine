@@ -21,6 +21,18 @@ from calorine.nep.model import (
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
 
+def _require_cell_vectors_along_periodic_directions(structure: Atoms) -> None:
+    """Raises a ValueError for a periodic direction along which the cell has no vector.
+
+    ASE completes such a cell with a vector of length 1 Å, which would place the periodic
+    images 1 Å apart.
+    """
+    for direction, (vector, periodic) in enumerate(zip(structure.cell, structure.pbc)):
+        if periodic and not vector.any():
+            raise ValueError(
+                f'The periodic direction {direction} has a cell vector of length zero.')
+
+
 def _get_atomic_properties(
     structure: Atoms,
 ) -> tuple[list[float], list[str], list[float]]:
@@ -46,6 +58,7 @@ def _get_atomic_properties(
     if structure.cell.rank == 0:
         warnings.warn('Using default unit cell (cubic with side 100 Å).')
         set_default_cell(structure)
+    _require_cell_vectors_along_periodic_directions(structure)
 
     c = structure.get_cell(complete=True).flatten()
     cell = [c[0], c[3], c[6], c[1], c[4], c[7], c[2], c[5], c[8]]
@@ -108,6 +121,7 @@ def _setup_nepy(
             with contextlib.redirect_stdout(f):
                 with contextlib.redirect_stderr(f):
                     nepy = _nepy.NEPY(*arguments)
+    nepy.set_pbc(structure.pbc.tolist())
     if requires_temperature and model_type == 'temperature':
         nepy.set_temperature(temperature)
     return nepy

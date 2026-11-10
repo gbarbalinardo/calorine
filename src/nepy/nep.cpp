@@ -679,6 +679,18 @@ void find_descriptor_small_box(
   }
 }
 
+// The Ewald sum of a qNEP model and the reciprocal-space sum of a van der Waals model run over
+// the periodic images in all three directions. gpumd refuses a qNEP model in a box that is not
+// periodic in all three directions as well.
+void require_periodic_box(const bool* pbc, const std::string& model)
+{
+  if (!pbc[0] || !pbc[1] || !pbc[2]) {
+    throw std::invalid_argument(
+      "A " + model + " model needs a box that is periodic in all three directions. Set "
+      "atoms.pbc = True and add vacuum along the directions that are not periodic.");
+  }
+}
+
 void zero_total_charge(const int N, double* g_charge)
 {
   double mean_charge = 0.0;
@@ -2889,6 +2901,9 @@ void NEP::compute(
   if (paramb.charge_mode != 0) {
     throw std::runtime_error("Cannot use this compute for a qNEP model.");
   }
+  if (paramb.vdw) {
+    require_periodic_box(pbc, "van der Waals");
+  }
 
   const std::size_t N = type.size();
   const int size_x12 = N * MN;
@@ -2919,7 +2934,7 @@ void NEP::compute(
   }
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   if (paramb.vdw) {
@@ -2993,6 +3008,7 @@ void NEP::compute(
   if (paramb.charge_mode == 0) {
     throw std::runtime_error("Can only use this compute for a qNEP model.");
   }
+  require_periodic_box(pbc, "qNEP");
 
   const std::size_t N = type.size();
   const std::size_t size_x12 = N * MN;
@@ -3035,7 +3051,7 @@ void NEP::compute(
   }
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   find_descriptor_small_box(
@@ -3144,7 +3160,7 @@ void NEP::add_dftd3(
   set_dftd3_para_all(xc, rc_potential, rc_coordination_number);
 
   find_growing_neighbor_list_small_box(
-    dftd3.rc_radial, dftd3.rc_angular, N, dftd3.MN, box, position, num_cells, ebox,
+    dftd3.rc_radial, dftd3.rc_angular, N, dftd3.MN, box, pbc, position, num_cells, ebox,
     dftd3.NN_radial, dftd3.NL_radial, dftd3.NN_angular, dftd3.NL_angular, dftd3.r12);
   // The neighbor list stores the radial x12, y12, z12 and then the angular x12, y12, z12, each
   // N * MN long.
@@ -3247,7 +3263,7 @@ void NEP::find_descriptor(
   allocate_memory(N);
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   if (paramb.charge_mode > 0) {
@@ -3289,7 +3305,7 @@ void NEP::find_latent_space(
   allocate_memory(N);
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   find_descriptor_small_box(
@@ -3321,7 +3337,7 @@ void NEP::find_B_projection(
 
   allocate_memory(N);
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   find_descriptor_small_box(
@@ -3364,7 +3380,7 @@ void NEP::find_dipole(
   }
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   find_descriptor_small_box(
@@ -3431,7 +3447,7 @@ void NEP::find_polarizability(
   }
 
   find_neighbor_list_small_box(
-    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, position, num_cells, ebox, NN_radial, NL_radial,
+    paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
 
   find_descriptor_small_box(

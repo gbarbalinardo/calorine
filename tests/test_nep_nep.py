@@ -197,6 +197,25 @@ def test_get_potential_forces_and_virials_debug(PbTe):
     assert np.allclose(virials, expected_virials, atol=1e-12, rtol=0)
 
 
+@pytest.mark.parametrize('value', [np.nan, np.inf])
+@pytest.mark.parametrize('quantity', ['positions', 'cell'])
+def test_get_potential_forces_and_virials_non_finite_structure(PbTe, quantity, value):
+    """A position or a cell vector that is not finite is refused."""
+    if quantity == 'positions':
+        PbTe.positions[0, 0] = value
+    else:
+        cell = PbTe.cell.array.copy()
+        cell[0, 0] = value
+        PbTe.set_cell(cell)
+    nep4 = 'tests/nep_models/nep4_v3.9.5_PbTe.txt'
+    message = {
+        'positions': 'The positions must be finite',
+        'cell': 'The cell must have a finite, positive volume',
+    }[quantity]
+    with pytest.raises(ValueError, match=message):
+        get_potential_forces_and_virials(PbTe, model_filename=nep4)
+
+
 def test_get_potential_forces_and_virials_no_potential(PbTe):
     """Tries to get potentials, forces and virials without specifying potential"""
     with pytest.raises(ValueError) as e:
