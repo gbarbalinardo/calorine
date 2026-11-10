@@ -577,6 +577,21 @@ def test_run_custom_md(PbTe, calculator, custom_parameters, system_temporary_dir
         assert os.listdir(system_temporary_directory) == []
 
 
+@pytest.mark.gpumd
+def test_run_custom_md_returns_stress_without_kinetic_contribution(custom_parameters):
+    """The stress of the atoms that run_custom_md returns is the stress of CPUNEP on the same
+    frame, without the kinetic contribution that the stress= field of dump_xyz carries."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.5, cubic=True)
+    structure.rattle(stdev=0.05, seed=1)
+    structure.calc = GPUNEP(nep4_fname)
+    frame = structure.calc.run_custom_md(custom_parameters, return_last_atoms=True)
+    stress = frame.get_stress()
+    reference = frame.copy()
+    reference.calc = CPUNEP(nep4_fname)
+    # The kinetic contribution in stress= reaches 8e-4 eV/Å^3 here.
+    assert np.allclose(stress, reference.get_stress(), atol=1e-6, rtol=0)
+
+
 @pytest.mark.parametrize(
     'calculator',
     [(4, True)],
