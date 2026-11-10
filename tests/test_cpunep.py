@@ -23,6 +23,7 @@ from calorine.nep import (
     get_dipole_gradient,
     get_polarizability_gradient,
     get_descriptors,
+    get_potential_forces_and_virials,
     read_model,
 )
 
@@ -752,6 +753,179 @@ def test_get_potential_and_forces_no_cell():
     with pytest.raises(ValueError) as e:
         atoms.get_potential_energy()
     assert 'Atoms must have a defined cell.' in str(e)
+
+
+def _set_non_finite_value(structure: Atoms, quantity: str, value: float):
+    """Sets the first component of the first position or cell vector to ``value``."""
+    if quantity == 'positions':
+        structure.positions[0, 0] = value
+    else:
+        cell = structure.cell.array.copy()
+        cell[0, 0] = value
+        structure.set_cell(cell)
+
+
+_NON_FINITE_MESSAGES = {
+    'positions': 'The positions must be finite',
+    'cell': 'The cell must have a finite, positive volume',
+}
+
+
+@pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize('quantity', ['positions', 'cell'])
+def test_non_finite_structure_raises_after_evaluation(PbTeBulk, NEP4File, quantity, value):
+    """A structure changed in place to a non-finite value is refused before the evaluation."""
+    PbTeBulk.calc = CPUNEP(NEP4File)
+    PbTeBulk.get_potential_energy()
+    _set_non_finite_value(PbTeBulk, quantity, value)
+    with pytest.raises(ValueError, match=_NON_FINITE_MESSAGES[quantity]):
+        PbTeBulk.get_potential_energy()
+
+
+@pytest.mark.parametrize('value', [np.nan, np.inf])
+@pytest.mark.parametrize('quantity', ['positions', 'cell'])
+def test_non_finite_structure_raises_on_setup(PbTeBulk, NEP4File, quantity, value):
+    """A structure that is non-finite from the start is refused when NEPY is built."""
+    _set_non_finite_value(PbTeBulk, quantity, value)
+    with pytest.raises(ValueError, match=_NON_FINITE_MESSAGES[quantity]):
+        CPUNEP(NEP4File, atoms=PbTeBulk)
+
+
+# A cell of 4 Å takes the neighbor search over periodic images and one of 64 Å the binned search.
+# Powers of two keep the fractional coordinates exact.
+@pytest.mark.parametrize('cell_length', [4.0, 64.0])
+@pytest.mark.parametrize('shift', [2.0**60, -2.0**60])
+def test_large_coordinate_is_wrapped(NEP4File, cell_length, shift):
+    """A coordinate many cell lengths away gives the energy of its image in the cell."""
+    structure = Atoms('PbTe', positions=[(0, 0, 0), (0, 0, 2)], cell=cell_length * np.eye(3),
+                      pbc=True)
+    structure.calc = CPUNEP(NEP4File)
+    expected = structure.get_potential_energy()
+    structure.positions[1, 0] += shift
+    assert structure.get_potential_energy() == pytest.approx(expected, abs=1e-10)
+
+
+@pytest.mark.parametrize('model_filename, symbols', [
+    ('tests/nep_models/nep_cm1.txt', 'BaTiO3'),
+    ('tests/nep_models/nep_cm2.txt', 'BaTiO3'),
+    ('tests/nep_models/nep4_vdw_PbTe.txt', 'PbTePbTePb'),
+])
+def test_large_coordinate_is_wrapped_in_reciprocal_space(model_filename, symbols):
+    """A coordinate many cell lengths away gives the energy of its image in the cell, also in the
+    reciprocal-space sum."""
+    # Offsets of multiples of 1/8 Å stay exact next to a shift of 2**40 Å.
+    positions = [(0.125, 0.25, 0.375), (2, 2, 2), (0, 2, 2), (2, 0, 2), (2, 2, 0)]
+    structure = Atoms(symbols, positions=positions, cell=4.0 * np.eye(3), pbc=True)
+    structure.calc = CPUNEP(model_filename)
+    expected = structure.get_potential_energy()
+    structure.positions[0, 0] += 2.0**40
+    assert structure.get_potential_energy() == pytest.approx(expected, abs=1e-10)
+
+
+@pytest.mark.parametrize('cell', [
+    1e200 * np.eye(3),
+    1e-200 * np.eye(3),
+    [[4, 0, 0], [8, 0, 0], [0, 0, 4]],
+    [[1e200, 0, 0], [0, 1e200, 0], [0, 0, 1e-250]],
+])
+def test_cell_without_finite_positive_volume_raises(PbTeBulk, NEP4File, cell):
+    """A cell whose volume is zero or not representable, or with a face whose area is not, is
+    refused."""
+    PbTeBulk.set_cell(cell)
+    with pytest.raises(ValueError, match='The cell must have a finite, positive volume'):
+        CPUNEP(NEP4File, atoms=PbTeBulk)
+    PbTeBulk.set_cell(4 * np.eye(3))
+    PbTeBulk.calc = CPUNEP(NEP4File)
+    PbTeBulk.get_potential_energy()
+    PbTeBulk.set_cell(cell)
+    with pytest.raises(ValueError, match='The cell must have a finite, positive volume'):
+        PbTeBulk.get_potential_energy()
+
+
+def _shift_atom_and_set_nan_cell(structure):
+    structure.positions[0] += 0.3
+    cell = structure.cell.array.copy()
+    cell[0, 0] = np.nan
+    structure.set_cell(cell)
+
+
+def _shift_atom_and_set_coplanar_cell(structure):
+    structure.positions[0] += 0.3
+    cell = structure.cell.array.copy()
+    cell[2] = cell[0] + cell[1]
+    structure.set_cell(cell)
+
+
+def _swap_species_and_set_nan_position(structure):
+    structure.numbers[[0, 1]] = structure.numbers[[1, 0]]
+    structure.positions[2, 0] = np.nan
+
+
+@pytest.mark.parametrize('refused_change', [
+    _shift_atom_and_set_nan_cell,
+    _shift_atom_and_set_coplanar_cell,
+    _swap_species_and_set_nan_position,
+])
+def test_restored_structure_after_refused_change(PbTeBulk, NEP4File, refused_change):
+    """A structure restored after a refused change gives the energy of a new calculator."""
+    structure = PbTeBulk.repeat(2)
+    structure.rattle(0.05, seed=1)
+    original = structure.copy()
+    structure.calc = CPUNEP(NEP4File)
+    structure.get_potential_energy()
+    refused_change(structure)
+    with pytest.raises(ValueError):
+        structure.get_potential_energy()
+    structure.numbers = original.numbers
+    structure.positions = original.positions
+    structure.set_cell(original.cell)
+    original.calc = CPUNEP(NEP4File)
+    assert structure.get_potential_energy() == pytest.approx(original.get_potential_energy(),
+                                                             abs=1e-10)
+
+
+def test_thin_cell_raises(PbTeBulk, NEP4File):
+    """A cell too thin for the cutoff to search over its periodic images is refused."""
+    PbTeBulk.set_cell(1e-4 * np.eye(3), scale_atoms=True)
+    PbTeBulk.calc = CPUNEP(NEP4File)
+    with pytest.raises(ValueError, match='The cell is too thin for the cutoff'):
+        PbTeBulk.get_potential_energy()
+
+
+def test_thin_cell_raises_for_number_of_atoms(NEP4File):
+    """A cell is refused when its periodic images times the number of atoms exceed an int."""
+    # The radial cutoff of 8 Å gives 1100 images per direction, 1.33e9 in total, which an int
+    # holds, while twice that number does not.
+    structure = Atoms('PbTe', scaled_positions=[(0, 0, 0), (0.5, 0.5, 0.5)],
+                      cell=16 / 1099.5 * np.eye(3), pbc=True)
+    structure.calc = CPUNEP(NEP4File)
+    with pytest.raises(ValueError, match='The cell is too thin for the cutoff'):
+        structure.get_potential_energy()
+
+
+@pytest.mark.parametrize('model_filename, get_gradient', [
+    ('tests/nep_models/nep4_dipole_water.txt',
+     lambda calculator: calculator.get_dipole_gradient(method='central difference')),
+    ('tests/nep_models/nep4_dipole_water.txt',
+     lambda calculator: calculator.get_dipole_gradient(
+         method='second order central difference')),
+    ('tests/nep_models/nep4_polarizability_water.txt',
+     lambda calculator: calculator.get_polarizability_gradient()),
+])
+def test_gradient_after_refused_cell(model_filename, get_gradient):
+    """A gradient refused for a thin cell leaves the positions of NEPY unchanged."""
+    structure = read('tests/example_files/dipole/test.xyz')
+    cell = structure.cell.copy()
+    calculator = CPUNEP(model_filename)
+    calculator.atoms = structure.copy()
+    calculator.atoms.set_cell(1e-4 * np.eye(3), scale_atoms=False)
+    with pytest.raises(ValueError, match='The cell is too thin for the cutoff'):
+        get_gradient(calculator)
+    calculator.atoms.set_cell(cell, scale_atoms=False)
+    reference = CPUNEP(model_filename)
+    reference.atoms = structure.copy()
+    np.testing.assert_allclose(get_gradient(calculator), get_gradient(reference),
+                               atol=1e-10, rtol=0)
 
 
 def test_get_potential_and_forces_no_potential():
@@ -2136,6 +2310,21 @@ def test_nepy_setters_reject_wrong_size(NEP4File, setter, argument):
     assert len(nepy.get_descriptors()) == 2 * dimension
 
 
+@pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+def test_nepy_rejects_non_finite_positions(NEP4File, value):
+    """The constructor and set_positions refuse a position that is not finite."""
+    cell = [6.0, 0, 0, 0, 6.0, 0, 0, 0, 6.0]
+    positions = [value, 1.5, 0.0, 0.0, 0.0, 0.0]
+    with pytest.raises(ValueError, match='The positions must be finite'):
+        _nepy.NEPY(NEP4File, 2, cell, ['Pb', 'Te'], positions, [207.2, 127.6])
+    nepy = make_nepy(NEP4File)
+    descriptors = nepy.get_descriptors()
+    with pytest.raises(ValueError, match='The positions must be finite'):
+        nepy.set_positions(positions)
+    # The object must be untouched.
+    assert np.array_equal(nepy.get_descriptors(), descriptors)
+
+
 @pytest.mark.parametrize('symbols', [['Pb', 'C'], ['C', 'C']])
 def test_nepy_rejects_unsupported_species(NEP4File, symbols):
     """An unsupported species must raise rather than end the process."""
@@ -2748,3 +2937,165 @@ def test_temperature_can_be_set_after_construction():
     reference = _aucu_supercell()
     reference.calc = CPUNEP(TEMPERATURE_FILES[0], temperature=400)
     assert atoms.get_potential_energy() == reference.get_potential_energy()
+
+
+PBTE_MODEL = 'tests/nep_models/format_1/nep4_PbTe.txt'
+
+
+def _PbTe_cluster(cell, pbc=False):
+    """Returns a rattled cluster of 8 atoms, 6.46 Å across, in the given cell."""
+    cluster = bulk('PbTe', 'rocksalt', a=6.46, cubic=True)
+    cluster.rattle(0.1, seed=11)
+    cluster.positions += 1.0
+    cluster.set_cell(cell)
+    cluster.pbc = pbc
+    return cluster
+
+
+def _PbTe_slab(repeat, height, pbc=(True, True, False)):
+    """Returns a rattled slab of PbTe, periodic in x and y, with a cell of the given height."""
+    slab = bulk('PbTe', 'rocksalt', a=6.46, cubic=True).repeat(repeat)
+    slab.rattle(0.1, seed=13)
+    slab.cell[2, 2] = height
+    slab.pbc = pbc
+    return slab
+
+
+def _energy_and_forces(structure, **kwargs):
+    structure = structure.copy()
+    structure.calc = CPUNEP(PBTE_MODEL, **kwargs)
+    return structure.get_potential_energy(), structure.get_forces()
+
+
+@pytest.mark.parametrize('cell', [
+    [3.0] * 3,
+    [8.0] * 3,
+    [30.0] * 3,
+    [[8.0, 0.0, 0.0], [3.0, 8.0, 0.0], [1.0, 2.0, 8.0]],
+])
+def test_non_periodic_cluster_does_not_see_its_images(cell):
+    """A cluster with pbc=False does not interact with its images, whatever the size of the
+    cell, also when it extends beyond the cell."""
+    reference_energy, reference_forces = _energy_and_forces(_PbTe_cluster([60.0] * 3, True))
+    energy, forces = _energy_and_forces(_PbTe_cluster(cell))
+    assert energy == pytest.approx(reference_energy, abs=1e-10)
+    assert np.allclose(forces, reference_forces, rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize('repeat', [(1, 1, 2), (4, 4, 2)])
+@pytest.mark.parametrize('height', [5.0, 12.92])
+def test_slab_is_periodic_along_periodic_directions_only(repeat, height):
+    """A slab with pbc=(True, True, False) has no images along z, and the energy equals that
+    of the slab in a periodic cell with enough vacuum."""
+    reference_energy, reference_forces = _energy_and_forces(
+        _PbTe_slab(repeat, 60.0, pbc=True))
+    energy, forces = _energy_and_forces(_PbTe_slab(repeat, height))
+    assert energy == pytest.approx(reference_energy, abs=1e-9)
+    assert np.allclose(forces, reference_forces, rtol=0, atol=1e-10)
+
+
+def test_slab_with_two_cell_vectors_has_no_stress():
+    """A slab whose cell has no vector along the non-periodic direction gives the energy and
+    forces of the slab in a complete cell, and no stress, since its volume is not defined."""
+    reference_energy, reference_forces = _energy_and_forces(_PbTe_slab((2, 2, 2), 60.0))
+    slab = _PbTe_slab((2, 2, 2), 0.0)
+    assert slab.cell.rank == 2
+    slab.calc = CPUNEP(PBTE_MODEL)
+    assert slab.get_potential_energy() == pytest.approx(reference_energy, abs=1e-9)
+    assert np.allclose(slab.get_forces(), reference_forces, rtol=0, atol=1e-10)
+    with pytest.raises(PropertyNotImplementedError):
+        slab.get_stress()
+
+
+def test_periodic_direction_without_cell_vector_raises():
+    """A periodic direction along which the cell has no vector is refused."""
+    slab = _PbTe_slab((1, 1, 2), 0.0, pbc=True)
+    slab.calc = CPUNEP(PBTE_MODEL)
+    with pytest.raises(ValueError, match='periodic direction 2 has a cell vector of length zero'):
+        slab.get_potential_energy()
+    with pytest.raises(ValueError, match='periodic direction 2 has a cell vector of length zero'):
+        get_potential_forces_and_virials(slab, PBTE_MODEL)
+
+
+@pytest.mark.parametrize('thickness, message', [
+    (0.0, 'The cell must have a finite, positive volume'),
+    (1e-310, 'The cell is too thin'),
+    (1e-200, 'The cell is too thin'),
+    (1e-8, 'The cell is too thin'),
+])
+def test_near_coplanar_cell_raises(thickness, message):
+    """A cell whose thickness along a direction is far below the length of its vectors is
+    refused, since the inverse of the cell loses the precision of the positions."""
+    cluster = _PbTe_cluster([[10, 0, 0], [0, 10, 0], [10, 10, thickness]])
+    cluster.calc = CPUNEP(PBTE_MODEL)
+    with pytest.raises(ValueError, match=message):
+        cluster.get_potential_energy()
+    with pytest.raises(ValueError, match=message):
+        get_potential_forces_and_virials(cluster, PBTE_MODEL)
+
+
+def test_changing_pbc_clears_results():
+    """A change of pbc reaches the backend, also for a structure changed in place."""
+    cluster = _PbTe_cluster([8.0] * 3, pbc=True)
+    cluster.calc = CPUNEP(PBTE_MODEL)
+    periodic_energy = cluster.get_potential_energy()
+    cluster.pbc = False
+    non_periodic_energy = cluster.get_potential_energy()
+    reference_energy, _ = _energy_and_forces(_PbTe_cluster([60.0] * 3, True))
+    assert non_periodic_energy == pytest.approx(reference_energy, abs=1e-10)
+    assert abs(non_periodic_energy - periodic_energy) > 0.1
+    cluster.pbc = True
+    assert cluster.get_potential_energy() == periodic_energy
+
+
+def test_non_periodic_cluster_with_dftd3():
+    """The DFT-D3 correction does not see the images of a cluster with pbc=False."""
+    dftd3 = dict(functional='pbe', potential_cutoff=12, coordination_number_cutoff=6)
+    reference_energy, reference_forces = _energy_and_forces(
+        _PbTe_cluster([80.0] * 3, True), dftd3=dftd3)
+    for cell in [[8.0] * 3, [40.0] * 3]:
+        energy, forces = _energy_and_forces(_PbTe_cluster(cell), dftd3=dftd3)
+        assert energy == pytest.approx(reference_energy, abs=1e-10)
+        assert np.allclose(forces, reference_forces, rtol=0, atol=1e-10)
+
+
+def test_non_periodic_cluster_with_functions_of_calorine_nep():
+    """get_descriptors and get_potential_forces_and_virials honor pbc."""
+    reference = _PbTe_cluster([60.0] * 3, True)
+    cluster = _PbTe_cluster([8.0] * 3)
+    assert np.allclose(
+        get_descriptors(cluster, PBTE_MODEL), get_descriptors(reference, PBTE_MODEL),
+        rtol=0, atol=1e-12)
+    for value, reference_value in zip(
+        get_potential_forces_and_virials(cluster, PBTE_MODEL),
+        get_potential_forces_and_virials(reference, PBTE_MODEL),
+    ):
+        assert np.allclose(value, reference_value, rtol=0, atol=1e-10)
+
+
+@pytest.mark.parametrize('model', [
+    'tests/nep_models/nep_cm1.txt',
+    'tests/nep_models/nep_cm2.txt',
+    'tests/nep_models/nep4_vdw_PbTe.txt',
+])
+def test_long_range_model_refuses_non_periodic_direction(model):
+    """A qNEP or van der Waals model sums over periodic images and refuses pbc=False."""
+    symbols = read_model(model).types
+    structure = bulk('NaCl', 'rocksalt', a=6.0, cubic=True)
+    structure.symbols = [symbols[i % len(symbols)] for i in range(len(structure))]
+    structure.pbc = (True, True, False)
+    structure.calc = CPUNEP(model)
+    with pytest.raises(ValueError, match='periodic in all three directions') as error:
+        structure.get_potential_energy()
+    assert 'Set atoms.pbc = True and add vacuum' in str(error.value)
+
+
+@pytest.mark.gpumd
+@pytest.mark.parametrize('pbc', [False, (True, True, False), (True, False, True)])
+def test_non_periodic_directions_agree_with_gpunep(tmpdir, pbc):
+    """CPUNEP and GPUNEP agree for a structure that is not periodic in every direction."""
+    structure = _PbTe_slab((1, 1, 2), 12.92, pbc=pbc)
+    energy, forces = _energy_and_forces(structure)
+    structure.calc = GPUNEP(PBTE_MODEL, directory=str(tmpdir))
+    assert energy == pytest.approx(structure.get_potential_energy(), abs=1e-4)
+    assert np.allclose(forces, structure.get_forces(), rtol=0, atol=1e-4)

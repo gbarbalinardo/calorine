@@ -23,12 +23,22 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 #pragma once
 #include <vector>
 
+// pbc[3] tells whether the box is periodic along each of its three vectors. A direction that is
+// not periodic has no images.
+
+// Returns the positions, stored as all x, then all y, then all z, moved into the cell by
+// lattice vectors along the periodic directions. box holds the cell in the layout of the NEP
+// class.
+std::vector<double> wrap_positions(
+  const int N, const double* box, const bool* pbc, const std::vector<double>& position);
+
 void find_neighbor_list_small_box(
   const double rc_radial,
   const double rc_angular,
   const int N,
   const int MN, 
   const std::vector<double>& box,
+  const bool* pbc,
   const std::vector<double>& position,
   int* num_cells,
   double* ebox,
@@ -47,6 +57,7 @@ void find_growing_neighbor_list_small_box(
   const int N,
   int& MN,
   const std::vector<double>& box,
+  const bool* pbc,
   const std::vector<double>& position,
   int* num_cells,
   double* ebox,

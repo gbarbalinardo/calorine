@@ -39,6 +39,7 @@ public:
   void _getCenterOfMass(std::vector<double> center_of_mass);
   void setPositions(std::vector<double> positions);
   void setCell(std::vector<double> cell);
+  void setPbc(std::vector<bool> pbc);
   void setMasses(std::vector<double> masses);
   void setTemperature(double temperature);
   void setSymbols(std::vector<std::string> atom_symbols);

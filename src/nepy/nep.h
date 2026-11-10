@@ -214,6 +214,8 @@ public:
   );
 
   int num_atoms = 0;
+  // whether the box is periodic along each of its three vectors
+  bool pbc[3] = {true, true, true};
   int num_cells[3];
   double ebox[18];
   ParaMB paramb;
