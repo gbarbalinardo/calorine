@@ -376,6 +376,8 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         Returns
         -------
             The last snapshot if :attr:`return_last_atoms` is ``True``.
+            Its stress is the negative virial divided by the volume, without the kinetic
+            contribution.
         """
         if self._use_temporary_directory and not return_last_atoms:
             raise ValueError('Refusing to run in temporary directory '
@@ -394,8 +396,9 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
                 return None
             self.execute()
             if return_last_atoms:
-                return ase_read(os.path.join(self._directory, 'movie.xyz'),
-                                format='extxyz', index=-1)
+                frame = self._read_last_frame()
+                _, frame.calc.results['stress'] = self._get_potential_energy_and_stresses(frame)
+                return frame
         return None
 
     def calculate(self, atoms=None, properties=None, system_changes=all_changes):
