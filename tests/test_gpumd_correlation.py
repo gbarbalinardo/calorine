@@ -26,7 +26,7 @@ def test_read_msd_header_with_blank_line(tmpdir):
 
     msd = read_msd(str(p))
     assert list(msd.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(msd) == 1
 
@@ -46,7 +46,7 @@ def test_read_msd_header_with_bare_hash_line(tmpdir):
 
     msd = read_msd(str(p))
     assert list(msd.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(msd) == 1
 
@@ -77,25 +77,25 @@ def test_read_msd(file, ngroups):
     msd = read_msd(file)
     print(msd.columns)
     if ngroups > 1:
-        columns = ['time']
+        columns = ['time_ps']
         for group in range(ngroups):
             columns.extend([
-                f'msd_x_{group}',
-                f'msd_y_{group}',
-                f'msd_z_{group}',
-                f'sdc_x_{group}',
-                f'sdc_y_{group}',
-                f'sdc_z_{group}',
+                f'msdx_{group}',
+                f'msdy_{group}',
+                f'msdz_{group}',
+                f'sdcx_{group}',
+                f'sdcy_{group}',
+                f'sdcz_{group}',
             ])
     else:
         columns = [
-            'time',
-            'msd_x',
-            'msd_y',
-            'msd_z',
-            'sdc_x',
-            'sdc_y',
-            'sdc_z',
+            'time_ps',
+            'msdx',
+            'msdy',
+            'msdz',
+            'sdcx',
+            'sdcy',
+            'sdcz',
         ]
     columns_check = msd.columns == columns
     assert columns_check.all()
@@ -110,17 +110,17 @@ def test_read_msd_single_row(tmpdir):
     p.write('0 1 2 3 4 5 6\n')
     msd = read_msd(str(p))
     columns_check = msd.columns == [
-        'time',
-        'msd_x',
-        'msd_y',
-        'msd_z',
-        'sdc_x',
-        'sdc_y',
-        'sdc_z',
+        'time_ps',
+        'msdx',
+        'msdy',
+        'msdz',
+        'sdcx',
+        'sdcy',
+        'sdcz',
     ]
     assert columns_check.all()
     assert isinstance(msd.index[0], int)
-    assert isinstance(msd['msd_x'][0], np.float64)
+    assert isinstance(msd['msdx'][0], np.float64)
     assert msd.index[0] == 0
 
 
@@ -128,17 +128,17 @@ def test_read_msd_nan():
     """Reads a msd.out file filed with nans. Should this raise a warning?"""
     msd = read_msd('tests/example_files/msd_nan.out')
     columns_check = msd.columns == [
-        'time',
-        'msd_x',
-        'msd_y',
-        'msd_z',
-        'sdc_x',
-        'sdc_y',
-        'sdc_z',
+        'time_ps',
+        'msdx',
+        'msdy',
+        'msdz',
+        'sdcx',
+        'sdcy',
+        'sdcz',
     ]
     assert columns_check.all()
     assert isinstance(msd.index[0], int)
-    assert isinstance(msd['msd_x'][0], np.float64)
+    assert isinstance(msd['msdx'][0], np.float64)
     assert msd.index[0] == 0
 
 
@@ -173,7 +173,7 @@ def test_read_msd_with_header(tmpdir):
 
     msd = read_msd(str(p))
     assert list(msd.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(msd) == 2
 
@@ -194,11 +194,11 @@ def test_read_msd_with_header_multiple_groups(tmpdir):
         f.write(row)
 
     msd = read_msd(str(p))
-    expected = ['time']
+    expected = ['time_ps']
     for group in range(2):
         expected.extend([
-            f'msd_x_{group}', f'msd_y_{group}', f'msd_z_{group}',
-            f'sdc_x_{group}', f'sdc_y_{group}', f'sdc_z_{group}',
+            f'msdx_{group}', f'msdy_{group}', f'msdz_{group}',
+            f'sdcx_{group}', f'sdcy_{group}', f'sdcz_{group}',
         ])
     assert list(msd.columns) == expected
 
@@ -219,12 +219,12 @@ def test_read_msd_with_header_single_group_suffixed(tmpdir):
 
     msd = read_msd(str(p))
     assert list(msd.columns) == [
-        'time', 'msd_x_0', 'msd_y_0', 'msd_z_0', 'sdc_x_0', 'sdc_y_0', 'sdc_z_0',
+        'time_ps', 'msdx_0', 'msdy_0', 'msdz_0', 'sdcx_0', 'sdcy_0', 'sdcz_0',
     ]
 
 
 def test_read_msd_header_unrecognized_column(tmpdir):
-    """An unrecognized column token is carried through under its own name."""
+    """A column token that GPUMD does not define keeps its label."""
     p = tmpdir.join('msd.out')
     header = '# columns time_ps msdx msdy msdz sdcx sdcy bogus_column\n'
     row = ' '.join(str(v) for v in range(7)) + '\n'
@@ -233,7 +233,7 @@ def test_read_msd_header_unrecognized_column(tmpdir):
         f.write(row)
     msd = read_msd(str(p))
     assert list(msd.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'bogus_column',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'bogus_column',
     ]
 
 
@@ -278,7 +278,7 @@ def test_read_msd_header_only_no_rows(tmpdir):
     msd = read_msd(str(p))
     assert len(msd) == 0
     assert list(msd.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'sdcz',
     ]
 
 
@@ -291,7 +291,7 @@ def test_read_sdc_no_header(tmpdir):
             f.write(' '.join(str(v) for v in range(7)) + '\n')
     sdc = read_sdc(str(p))
     assert list(sdc.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(sdc) == 10
 
@@ -302,10 +302,10 @@ def test_read_sdc_single_row(tmpdir):
     p.write('0 1 2 3 4 5 6\n')
     sdc = read_sdc(str(p))
     assert list(sdc.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert isinstance(sdc.index[0], int)
-    assert isinstance(sdc['vac_x'][0], np.float64)
+    assert isinstance(sdc['vacx'][0], np.float64)
 
 
 def test_read_sdc_malformed_file(tmpdir):
@@ -337,13 +337,13 @@ def test_read_sdc_with_header(tmpdir):
 
     sdc = read_sdc(str(p))
     assert list(sdc.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(sdc) == 2
 
 
 def test_read_sdc_header_unrecognized_column(tmpdir):
-    """An unrecognized column token is carried through under its own name."""
+    """A column token that GPUMD does not define keeps its label."""
     p = tmpdir.join('sdc.out')
     header = '# columns time_ps vacx vacy vacz sdcx sdcy bogus_column\n'
     row = ' '.join(str(v) for v in range(7)) + '\n'
@@ -352,7 +352,7 @@ def test_read_sdc_header_unrecognized_column(tmpdir):
         f.write(row)
     sdc = read_sdc(str(p))
     assert list(sdc.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'bogus_column',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'bogus_column',
     ]
 
 
@@ -397,12 +397,12 @@ def test_read_sdc_header_only_no_rows(tmpdir):
     sdc = read_sdc(str(p))
     assert len(sdc) == 0
     assert list(sdc.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'sdcz',
     ]
 
 
 # --- read_viscosity ---
-_viscosity_columns = ['time'] + [
+_viscosity_columns = ['time_ps'] + [
     f'sacf_{c}' for c in ['xx', 'yy', 'zz', 'xy', 'xz', 'yz', 'yx', 'zx', 'zy']
 ] + [
     f'visc_{c}' for c in ['xx', 'yy', 'zz', 'xy', 'xz', 'yz', 'yx', 'zx', 'zy']
@@ -468,7 +468,7 @@ def test_read_viscosity_with_header(tmpdir):
 
 
 def test_read_viscosity_header_unrecognized_column(tmpdir):
-    """An unrecognized column token is carried through under its own name."""
+    """A column token that GPUMD does not define keeps its label."""
     p = tmpdir.join('viscosity.out')
     header = '# columns time_ps sacf_xx sacf_yy bogus_column\n'
     row = ' '.join(str(v) for v in range(4)) + '\n'
@@ -476,7 +476,7 @@ def test_read_viscosity_header_unrecognized_column(tmpdir):
         f.write(header)
         f.write(row)
     viscosity = read_viscosity(str(p))
-    assert list(viscosity.columns) == ['time', 'sacf_xx', 'sacf_yy', 'bogus_column']
+    assert list(viscosity.columns) == ['time_ps', 'sacf_xx', 'sacf_yy', 'bogus_column']
 
 
 def test_read_viscosity_header_missing_columns_line(tmpdir):
@@ -558,8 +558,8 @@ def test_read_shc_single_group(tmpdir):
     _write_shc_file(p, num_correlation_rows=3, num_frequency_rows=2)
 
     correlation, shc = read_shc(str(p))
-    assert list(correlation.columns) == ['time', 'ki', 'ko']
-    assert list(shc.columns) == ['omega', 'shc_i', 'shc_o']
+    assert list(correlation.columns) == ['time_ps', 'ki', 'ko']
+    assert list(shc.columns) == ['omega_THz', 'shc_i', 'shc_o']
     assert len(correlation) == 3
     assert len(shc) == 2
     # the split point: row 3 (index 2) is the last correlation row, row 4
@@ -577,8 +577,8 @@ def test_read_shc_multiple_groups(tmpdir):
     _write_shc_file(p, num_correlation_rows=3, num_frequency_rows=2, num_groups=2)
 
     correlation, shc = read_shc(str(p))
-    assert list(correlation.columns) == ['time', 'ki_1', 'ko_1', 'ki_2', 'ko_2']
-    assert list(shc.columns) == ['omega', 'shc_i_1', 'shc_o_1', 'shc_i_2', 'shc_o_2']
+    assert list(correlation.columns) == ['time_ps', 'ki_1', 'ko_1', 'ki_2', 'ko_2']
+    assert list(shc.columns) == ['omega_THz', 'shc_i_1', 'shc_o_1', 'shc_i_2', 'shc_o_2']
     assert len(correlation) == 3
     assert len(shc) == 2
     # the first block in the file is GPUMD group 1
@@ -595,8 +595,8 @@ def test_read_shc_single_total_row(tmpdir):
     _write_shc_file(p, num_correlation_rows=1, num_frequency_rows=0)
 
     correlation, shc = read_shc(str(p))
-    assert list(correlation.columns) == ['time', 'ki', 'ko']
-    assert list(shc.columns) == ['omega', 'shc_i', 'shc_o']
+    assert list(correlation.columns) == ['time_ps', 'ki', 'ko']
+    assert list(shc.columns) == ['omega_THz', 'shc_i', 'shc_o']
     assert len(correlation) == 1
     assert len(shc) == 0
 
@@ -624,21 +624,21 @@ def test_read_shc_header_missing_required_field(tmpdir):
 
 
 def test_read_shc_header_unrecognized_correlation_column(tmpdir):
-    """An unrecognized column token is carried through under its own name."""
+    """A column token that GPUMD does not define keeps its label."""
     p = tmpdir.join('shc.out')
     _write_shc_file(p, num_correlation_rows=1, num_frequency_rows=1,
                     correlation_columns='time_ps ki bogus_column')
     correlation, _ = read_shc(str(p))
-    assert list(correlation.columns) == ['time', 'ki', 'bogus_column']
+    assert list(correlation.columns) == ['time_ps', 'ki', 'bogus_column']
 
 
 def test_read_shc_header_unrecognized_shc_column(tmpdir):
-    """An unrecognized column token is carried through under its own name."""
+    """A column token that GPUMD does not define keeps its label."""
     p = tmpdir.join('shc.out')
     _write_shc_file(p, num_correlation_rows=1, num_frequency_rows=1,
                     shc_columns='omega_THz shc_i bogus_column')
     _, shc = read_shc(str(p))
-    assert list(shc.columns) == ['omega', 'shc_i', 'bogus_column']
+    assert list(shc.columns) == ['omega_THz', 'shc_i', 'bogus_column']
 
 
 def test_read_shc_row_count_mismatch(tmpdir):
@@ -663,8 +663,8 @@ def test_read_shc_header_only_no_rows(tmpdir):
     _write_shc_file(p, num_correlation_rows=0, num_frequency_rows=0)
 
     correlation, shc = read_shc(str(p))
-    assert list(correlation.columns) == ['time', 'ki', 'ko']
-    assert list(shc.columns) == ['omega', 'shc_i', 'shc_o']
+    assert list(correlation.columns) == ['time_ps', 'ki', 'ko']
+    assert list(shc.columns) == ['omega_THz', 'shc_i', 'shc_o']
     assert len(correlation) == 0
     assert len(shc) == 0
 

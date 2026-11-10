@@ -525,7 +525,7 @@ def test_run_custom_md_with_temperature_model(tmp_path):
                         ('run', 50)])
     thermo = read_thermo(str(tmp_path / 'thermo.out'))
     assert len(thermo) == 5
-    assert np.all(np.isfinite(thermo['potential_energy']))
+    assert np.all(np.isfinite(thermo['PE']))
 
 
 def test_init_with_nonexistent_model():
@@ -599,12 +599,12 @@ def test_run_custom_md_compute_sdc_produces_readable_sdc_out(
 
     df = read_sdc(sdc_path)
     assert list(df.columns) == [
-        'time', 'vac_x', 'vac_y', 'vac_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'vacx', 'vacy', 'vacz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(df) == 5
     assert np.all(np.isfinite(df.to_numpy()))
-    assert df.time.iloc[0] == 0
-    assert (df.time.diff().dropna() >= 0).all()
+    assert df.time_ps.iloc[0] == 0
+    assert (df.time_ps.diff().dropna() >= 0).all()
 
 
 @pytest.mark.parametrize(
@@ -628,7 +628,7 @@ def test_run_custom_md_compute_viscosity_produces_readable_viscosity_out(
         assert f.readline().startswith('#')
 
     df = read_viscosity(viscosity_path)
-    expected_columns = ['time']
+    expected_columns = ['time_ps']
     expected_columns += [
         f'sacf_{c}' for c in ['xx', 'yy', 'zz', 'xy', 'xz', 'yz', 'yx', 'zx', 'zy']
     ]
@@ -638,8 +638,8 @@ def test_run_custom_md_compute_viscosity_produces_readable_viscosity_out(
     assert list(df.columns) == expected_columns
     assert len(df) == 5
     assert np.all(np.isfinite(df.to_numpy()))
-    assert df.time.iloc[0] == 0
-    assert (df.time.diff().dropna() >= 0).all()
+    assert df.time_ps.iloc[0] == 0
+    assert (df.time_ps.diff().dropna() >= 0).all()
 
 
 @pytest.mark.parametrize(
@@ -664,12 +664,12 @@ def test_run_custom_md_compute_msd_produces_readable_msd_out(
 
     df = read_msd(msd_path)
     assert list(df.columns) == [
-        'time', 'msd_x', 'msd_y', 'msd_z', 'sdc_x', 'sdc_y', 'sdc_z',
+        'time_ps', 'msdx', 'msdy', 'msdz', 'sdcx', 'sdcy', 'sdcz',
     ]
     assert len(df) == 5
     assert np.all(np.isfinite(df.to_numpy()))
-    assert df.time.iloc[0] == 0
-    assert (df.time.diff().dropna() >= 0).all()
+    assert df.time_ps.iloc[0] == 0
+    assert (df.time_ps.diff().dropna() >= 0).all()
 
 
 @pytest.mark.parametrize(
@@ -693,12 +693,12 @@ def test_run_custom_md_dump_thermo_produces_readable_thermo_out(
         assert f.readline().startswith('#')
 
     df = read_thermo(thermo_path)
-    assert 'time' in df.columns
+    assert 'time_ps' in df.columns
     assert len(df) == 3
-    assert np.all(np.isfinite(df[['time', 'temperature', 'volume', 'pressure']].to_numpy()))
+    assert np.all(np.isfinite(df[['time_ps', 'T', 'volume', 'pressure']].to_numpy()))
     # `dump_thermo 10` with `time_step 1` fs
-    np.testing.assert_allclose(df.time.to_numpy(), [0.010, 0.020, 0.030])
-    assert (df.time.diff().dropna() >= 0).all()
+    np.testing.assert_allclose(df.time_ps.to_numpy(), [0.010, 0.020, 0.030])
+    assert (df.time_ps.diff().dropna() >= 0).all()
 
 
 @pytest.mark.parametrize(
@@ -722,8 +722,8 @@ def test_run_custom_md_compute_shc_produces_readable_shc_out(
         assert f.readline().startswith('#')
 
     correlation, shc = read_shc(shc_path)
-    assert list(correlation.columns) == ['time', 'ki', 'ko']
-    assert list(shc.columns) == ['omega', 'shc_i', 'shc_o']
+    assert list(correlation.columns) == ['time_ps', 'ki', 'ko']
+    assert list(shc.columns) == ['omega_THz', 'shc_i', 'shc_o']
     assert len(correlation) == 2 * 100 - 1  # Nc = 100
     assert len(shc) == 5  # num_omega
     assert np.all(np.isfinite(correlation.to_numpy()))
@@ -751,7 +751,7 @@ def test_run_custom_md_compute_dpdt_produces_readable_dpdt_out(calculator, dpdt_
         assert f.readline().startswith('#')
 
     df = read_dpdt(dpdt_path)
-    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(df.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
     assert len(df) == 5
     assert np.all(np.isfinite(df.to_numpy()))
 
@@ -772,9 +772,9 @@ def test_run_custom_md_dump_dipole_produces_readable_dipole_out(H2O, dipole_para
         assert f.readline().startswith('#')
 
     df = read_dipole(dipole_path)
-    assert list(df.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(df.columns) == ['time_ps', 'step', 'dipole_x', 'dipole_y', 'dipole_z']
     assert len(df) == 5
-    assert np.all(np.isfinite(df[['mu_x', 'mu_y', 'mu_z']].to_numpy()))
+    assert np.all(np.isfinite(df[['dipole_x', 'dipole_y', 'dipole_z']].to_numpy()))
 
 
 @pytest.mark.gpumd
@@ -795,9 +795,11 @@ def test_run_custom_md_dump_polarizability_produces_readable_polarizability_out(
         assert f.readline().startswith('#')
 
     df = read_polarizability(polarizability_path)
-    assert list(df.columns) == ['time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert list(df.columns) == [
+        'time_ps', 'step', 'pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']
     assert len(df) == 5
-    assert np.all(np.isfinite(df[['xx', 'yy', 'zz', 'xy', 'yz', 'xz']].to_numpy()))
+    assert np.all(np.isfinite(
+        df[['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']].to_numpy()))
 
 
 @pytest.mark.parametrize(

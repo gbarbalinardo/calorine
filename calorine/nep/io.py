@@ -15,49 +15,24 @@ from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, BEC_FULL9_ORDER, \
     nep_reduced6_to_ase_voigt6
 
 
-# GPUMD names of the loss.out columns. A dipole and a polarizability model share
-# the RMSE_P names, since the column count of a file without header cannot tell
-# the two apart.
-_LOSS_HEADER_COLUMN_TAGS = {
-    'total': 'total_loss',
-    'rmse_energy_train': 'RMSE_E_train',
-    'rmse_force_train': 'RMSE_F_train',
-    'rmse_virial_train': 'RMSE_V_train',
-    'rmse_charge_train': 'RMSE_Q_train',
-    'rmse_bec_train': 'RMSE_Z_train',
-    'rmse_dipole_train': 'RMSE_P_train',
-    'rmse_polarizability_train': 'RMSE_P_train',
-    'rmse_ediff_train': 'RMSE_Ediff_train',
-    'rmse_energy_test': 'RMSE_E_test',
-    'rmse_force_test': 'RMSE_F_test',
-    'rmse_virial_test': 'RMSE_V_test',
-    'rmse_charge_test': 'RMSE_Q_test',
-    'rmse_bec_test': 'RMSE_Z_test',
-    'rmse_dipole_test': 'RMSE_P_test',
-    'rmse_polarizability_test': 'RMSE_P_test',
-    'rmse_ediff_test': 'RMSE_Ediff_test',
-}
-
-
 def _loss_tags_from_column_count(ncols: int) -> list[str]:
     """Returns the column names of a loss.out file written without header."""
     if ncols == 6:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_P_train'
-        tags += ' RMSE_P_test'
+        # the column count cannot tell a dipole model from a polarizability model
+        tags = 'rmse_tensor_train rmse_tensor_test'
     elif ncols == 10:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train'
-        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test'
+        tags = 'rmse_energy_train rmse_force_train rmse_virial_train'
+        tags += ' rmse_energy_test rmse_force_test rmse_virial_test'
     elif ncols == 14:
-        tags = 'total_loss L1 L2'
-        tags += ' RMSE_E_train RMSE_F_train RMSE_V_train RMSE_Q_train RMSE_Z_train'
-        tags += ' RMSE_E_test RMSE_F_test RMSE_V_test RMSE_Q_test RMSE_Z_test'
+        tags = 'rmse_energy_train rmse_force_train rmse_virial_train'
+        tags += ' rmse_charge_train rmse_bec_train'
+        tags += ' rmse_energy_test rmse_force_test rmse_virial_test'
+        tags += ' rmse_charge_test rmse_bec_test'
     else:
         raise ValueError(
             f'Input file contains {ncols} data columns. Expected 6, 10 or 14 columns.'
         )
-    return ['generation'] + tags.split()
+    return ['generation', 'total', 'L1', 'L2'] + tags.split()
 
 
 def read_loss(filename: str) -> DataFrame:
@@ -65,16 +40,15 @@ def read_loss(filename: str) -> DataFrame:
     More information concerning file format, content and units can be found `here
     <https://gpumd.org/nep/output_files/loss_out.html>`__.
 
-    The column names come from the ``# columns`` line of the header that GPUMD writes before
-    the rows of each run.
-    They are translated to ``total_loss``, ``L1``, ``L2``, and ``RMSE_<X>_train`` and
-    ``RMSE_<X>_test``.
-    Here ``<X>`` is ``E``, ``F``, ``V``, ``Q``, ``Z`` or ``Ediff`` for the energy, force,
-    virial, charge, Born effective charge and energy difference, and ``P`` for the dipole as
-    well as the polarizability.
-    A column name without translation is kept as written.
+    The columns carry the names of the ``# columns`` line of the header that GPUMD writes
+    before the rows of each run, such as ``total``, ``L1``, ``L2``, ``rmse_energy_train`` and
+    ``rmse_dipole_test``.
     A file without header is read by its number of columns, which is 6 for a dipole or
-    polarizability model, 10 for a potential and 14 for a potential with charges.
+    polarizability model, 10 for a potential and 14 for a potential with charges, under the
+    names GPUMD gives the columns at the same positions.
+    The two RMSE columns of a file with 6 columns are named ``rmse_tensor_train`` and
+    ``rmse_tensor_test``, since the column count cannot tell a dipole model from a
+    polarizability model.
 
     The data frame is indexed by the generation number, which is read from the first column of
     the file.
@@ -94,7 +68,7 @@ def read_loss(filename: str) -> DataFrame:
         input file name
 
     """
-    header = _read_gpumd_header(filename, _LOSS_HEADER_COLUMN_TAGS)
+    header = _read_gpumd_header(filename)
     df = _read_gpumd_table(filename, header, _loss_tags_from_column_count)
     generations = df.pop('generation').to_numpy().astype(int)
     # a restart of nep counts from the start again, while neppo continues the count

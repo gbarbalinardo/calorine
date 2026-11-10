@@ -697,18 +697,21 @@ NEP89 is allowed through.
 every reader that understands one goes through it.
 GPUMD opens these files in append mode and writes one header per `run`, so a file can hold several
 blocks, each with its own `dt_output` and `num_atoms`.
-`read_thermo` lays the blocks end to end, giving a `time` column that runs across the whole file
-and normalizing each block by its own atom count.
+`read_thermo` lays the blocks end to end, giving a `time_ps` column that runs across the whole
+file and normalizing each block by its own atom count.
 `read_msd`, `read_sdc`, `read_viscosity` and `read_shc` refuse to combine them instead, their
 output being one correlation function per run.
 The normalization of `read_thermo` divides the derived `volume` and the columns named in
 `_THERMO_NORMALIZABLE_COLUMNS`.
-That constant holds GPUMD labels, which `read_thermo` translates through
-`_THERMO_HEADER_COLUMN_TAGS`.
-Column names come from the `columns` line through a per-reader map of the GPUMD spellings, and an
-unrecognized name is carried through unchanged, so a column GPUMD adds later still arrives.
+Column names are the labels of the `columns` line as written, with no translation.
 The column-count layouts (9, 12, 15 or 18 for `thermo.out`) are only a fallback, for a file
-written without a header.
+written without a header, and use the GPUMD label of the column at each position.
+A time column of a header reader keeps the unit of its label: `time_ps` in ps and `time_fs` in
+fs, the latter being the column of `read_dpdt`.
+`read_hac` reads a file without header and names its time column `time`.
+`read_thermo`, `read_dipole` and `read_polarizability` add a `time_ps` column built from
+`dt_output`.
+`calorine.tools.spectra` takes the time step from either column.
 Each block takes the names of its own `columns` line, and a column absent from a block is NaN in
 the rows of that block.
 The columns of the data frame are the union of those of the blocks, in the order of first
@@ -885,11 +888,10 @@ uses instead of assuming one of the existing helpers applies.
 ### Reading loss files
 
 `calorine.nep.read_loss` takes the column names from the `# columns` header line of `loss.out`
-through `_read_gpumd_header`, translating the GPUMD names via `_LOSS_HEADER_COLUMN_TAGS` onto
-`total_loss`, `L1`, `L2` and `RMSE_<X>_train`/`RMSE_<X>_test`.
-Dipole and polarizability both map to `RMSE_P`, since a file without header cannot tell them
-apart.
-A file without header is read by its column count, 6, 10 or 14.
+through `_read_gpumd_header`, as written, such as `total`, `L1`, `L2` and `rmse_energy_train`.
+A file without header is read by its column count, 6, 10 or 14, under the GPUMD labels.
+A file with 6 columns names its RMSE columns `rmse_tensor_train` and `rmse_tensor_test`, since
+the column count cannot tell a dipole model from a polarizability model.
 The index is the generation column.
 A restart is recognized by a generation that does not exceed the one before it, and the run it
 starts is offset by the last generation of the run before it.
@@ -899,7 +901,6 @@ The headers take no part in this, since a generation never decreases within one 
 Runs whose column names differ are read as the union of their columns, as for `thermo.out`.
 neppo writes the coexistence columns of muNEP only in the calls to `Trainer.train` whose loss
 holds the term.
-A dipole run followed by a polarizability run is combined, both being `RMSE_P`.
 `format_version` is not checked.
 Check what an existing function actually does before writing a helper around a data quirk, since it
 may already be immune for a reason its docstring does not state.

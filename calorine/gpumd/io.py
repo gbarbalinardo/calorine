@@ -11,7 +11,7 @@ from pandas import DataFrame
 from ._header import (
     _insert_time_column, _offset_time_column, _read_gpumd_header,
     _read_gpumd_header_blocks, _read_gpumd_table, _require_header_key,
-    _require_single_block, _resolve_normalization, _translate_header_columns,
+    _require_single_block, _resolve_normalization,
 )
 
 
@@ -61,29 +61,15 @@ def _reject_reserved_column_tags(tags: list[str], filename: str) -> None:
         )
 
 
-# Maps the raw base column tokens GPUMD writes in the `msd.out` header (see
-# https://gpumd.org/gpumd/output_files/msd_out.html) onto the column names
-# calorine has historically used. When MSD is computed over multiple groups,
-# each base token is suffixed with `_<group index>` (e.g. `msdx_0`), which
-# `_translate_header_columns` splits off before the lookup and reattaches
-# after it.
-# The keys are GPUMD names, and the values are calorine names.
-_MSD_HEADER_BASE_COLUMN_TAGS = {
-    'time_ps': 'time',
-    'msdx': 'msd_x',
-    'msdy': 'msd_y',
-    'msdz': 'msd_z',
-    'sdcx': 'sdc_x',
-    'sdcy': 'sdc_y',
-    'sdcz': 'sdc_z',
-}
-
-
 def read_msd(filename: str) -> DataFrame:
     """Parses a file in ``msd.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
     content and units can be found `here
     <https://gpumd.org/gpumd/output_files/msd_out.html>`__.
+
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
 
     GPUMD writes one header per ``run`` and appends to the same file.
     Each block is a separate correlation function, so a file holding more
@@ -101,27 +87,14 @@ def read_msd(filename: str) -> DataFrame:
                 f'Input file contains {ncols} data columns.'
                 f' Expected {1+ngroups*6} columns (1+6*ngroups).'
             )
-        fields = 'msd_x msd_y msd_z sdc_x sdc_y sdc_z'.split()
+        fields = 'msdx msdy msdz sdcx sdcy sdcz'.split()
         if ngroups == 1:
-            return ['time'] + fields
-        return ['time'] + [f'{field}_{g}' for g in range(ngroups) for field in fields]
+            return ['time_ps'] + fields
+        return ['time_ps'] + [f'{field}_{g}' for g in range(ngroups) for field in fields]
 
-    header = _read_gpumd_header(filename, _MSD_HEADER_BASE_COLUMN_TAGS,
-                                group_suffixes=True)
+    header = _read_gpumd_header(filename)
     _require_single_block(header.blocks, filename, 'compute_msd')
     return _read_gpumd_table(filename, header, legacy_tags)
-
-
-# The keys are GPUMD names, and the values are calorine names.
-_SDC_HEADER_COLUMN_TAGS = {
-    'time_ps': 'time',
-    'vacx': 'vac_x',
-    'vacy': 'vac_y',
-    'vacz': 'vac_z',
-    'sdcx': 'sdc_x',
-    'sdcy': 'sdc_y',
-    'sdcz': 'sdc_z',
-}
 
 
 def read_sdc(filename: str) -> DataFrame:
@@ -129,6 +102,10 @@ def read_sdc(filename: str) -> DataFrame:
     content as a data frame. More information concerning file format,
     content and units can be found `here
     <https://gpumd.org/gpumd/output_files/sdc_out.html>`__.
+
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
 
     GPUMD writes one header per ``run`` and appends to the same file.
     Each block is a separate correlation function, so a file holding more
@@ -141,17 +118,11 @@ def read_sdc(filename: str) -> DataFrame:
     """
     def legacy_tags(ncols):
         return _require_column_count(
-            ncols, 'time vac_x vac_y vac_z sdc_x sdc_y sdc_z'.split())
+            ncols, 'time_ps vacx vacy vacz sdcx sdcy sdcz'.split())
 
-    header = _read_gpumd_header(filename, _SDC_HEADER_COLUMN_TAGS)
+    header = _read_gpumd_header(filename)
     _require_single_block(header.blocks, filename, 'compute_sdc')
     return _read_gpumd_table(filename, header, legacy_tags)
-
-
-# The keys are GPUMD names, and the values are calorine names. The nine
-# `sacf_*` and nine `visc_*` columns keep the names GPUMD gives them, and are
-# carried through by `_translate_header_columns`.
-_VISCOSITY_HEADER_COLUMN_TAGS = {'time_ps': 'time'}
 
 
 def read_viscosity(filename: str) -> DataFrame:
@@ -159,6 +130,10 @@ def read_viscosity(filename: str) -> DataFrame:
     content as a data frame. More information concerning file format,
     content and units can be found `here
     <https://gpumd.org/gpumd/output_files/viscosity_out.html>`__.
+
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
 
     GPUMD writes one header per ``run`` and appends to the same file.
     Each block is a separate correlation function, so a file holding more
@@ -171,11 +146,11 @@ def read_viscosity(filename: str) -> DataFrame:
     """
     def legacy_tags(ncols):
         return _require_column_count(ncols, (
-            'time sacf_xx sacf_yy sacf_zz sacf_xy sacf_xz sacf_yz sacf_yx sacf_zx sacf_zy'
+            'time_ps sacf_xx sacf_yy sacf_zz sacf_xy sacf_xz sacf_yz sacf_yx sacf_zx sacf_zy'
             ' visc_xx visc_yy visc_zz visc_xy visc_xz visc_yz visc_yx visc_zx visc_zy'
         ).split())
 
-    header = _read_gpumd_header(filename, _VISCOSITY_HEADER_COLUMN_TAGS)
+    header = _read_gpumd_header(filename)
     _require_single_block(header.blocks, filename, 'compute_viscosity')
     return _read_gpumd_table(filename, header, legacy_tags)
 
@@ -222,11 +197,6 @@ def read_hac(filename: str,
     return df
 
 
-# The keys are GPUMD names, and the values are calorine names.
-_SHC_CORRELATION_COLUMN_TAGS = {'time_ps': 'time', 'ki': 'ki', 'ko': 'ko'}
-_SHC_SPECTRAL_COLUMN_TAGS = {'omega_THz': 'omega', 'shc_i': 'shc_i', 'shc_o': 'shc_o'}
-
-
 def _read_shc_header(filename: str) -> tuple[int, int, int, int, list[str], list[str]]:
     """Parses the leading ``#``-prefixed header block of ``shc.out`` and
     returns the number of correlation rows, of frequency rows, of output
@@ -254,8 +224,8 @@ def _read_shc_header(filename: str) -> tuple[int, int, int, int, list[str], list
         int(num_frequency_rows[0]),
         int(raw['num_output_groups'][0]) if 'num_output_groups' in raw else 1,
         n_rows,
-        _translate_header_columns(columns_correlation, _SHC_CORRELATION_COLUMN_TAGS),
-        _translate_header_columns(columns_shc, _SHC_SPECTRAL_COLUMN_TAGS),
+        list(columns_correlation),
+        list(columns_shc),
     )
 
 
@@ -264,10 +234,12 @@ def read_shc(filename: str) -> tuple[DataFrame, DataFrame]:
     ``compute_shc`` keyword) and returns the correlation and spectral blocks
     as two data frames.
 
+    The columns carry the names of the ``columns_correlation`` and
+    ``columns_shc`` lines of the header.
     When the calculation covers more than one output group, the
     ``ki``/``ko``/``shc_i``/``shc_o`` columns are suffixed with the group
     index GPUMD assigns, which runs from 1 (``ki_1``, ``ko_1``, ``ki_2``,
-    ...); the shared ``time``/``omega`` grid is not suffixed.
+    ...), and the shared ``time_ps``/``omega_THz`` grid is not suffixed.
 
     GPUMD writes one header per ``run`` and appends to the same file.
     Each block is a separate correlation function, so a file holding more
@@ -285,12 +257,12 @@ def read_shc(filename: str) -> tuple[DataFrame, DataFrame]:
     Returns
     -------
     correlation: DataFrame
-        DataFrame with columns ``time``, ``ki``, ``ko`` (suffixed with the
+        DataFrame with columns ``time_ps``, ``ki``, ``ko`` (suffixed with the
         group index, e.g. ``ki_1``, when the calculation covers multiple
         output groups).
 
     shc: DataFrame
-        DataFrame with columns ``omega``, ``shc_i``, ``shc_o`` (suffixed
+        DataFrame with columns ``omega_THz``, ``shc_i``, ``shc_o`` (suffixed
         with the group index when the calculation covers multiple output
         groups).
     """
@@ -338,44 +310,13 @@ def read_shc(filename: str) -> tuple[DataFrame, DataFrame]:
     return DataFrame(correlation), DataFrame(shc)
 
 
-# Maps the raw column tokens GPUMD writes in the `thermo.out` header (see
-# https://gpumd.org/gpumd/output_files/thermo_out.html) onto the column
-# names calorine has historically used. `T`/`KE` and their quantum
-# thermostat counterparts `T_target`/`KE_quantum` (written when
-# `integrate.type >= 31`) both map onto the same calorine tags, since they
-# occupy the same column position and mean the same thing to a consumer.
-# The keys are GPUMD names, and the values are calorine names.
-_THERMO_HEADER_COLUMN_TAGS = {
-    'T': 'temperature',
-    'T_target': 'temperature',
-    'KE': 'kinetic_energy',
-    'KE_quantum': 'kinetic_energy',
-    'PE': 'potential_energy',
-    'sxx': 'stress_xx',
-    'syy': 'stress_yy',
-    'szz': 'stress_zz',
-    'syz': 'stress_yz',
-    'sxz': 'stress_xz',
-    'sxy': 'stress_xy',
-    'ax': 'cell_xx',
-    'ay': 'cell_xy',
-    'az': 'cell_xz',
-    'bx': 'cell_yx',
-    'by': 'cell_yy',
-    'bz': 'cell_yz',
-    'cx': 'cell_zx',
-    'cy': 'cell_zy',
-    'cz': 'cell_zz',
-}
-
-# The GPUMD labels of the columns of the file that `normalize` divides by the atom count.
-# Each label is translated through _THERMO_HEADER_COLUMN_TAGS, and a column the file does not carry
-# is skipped.
+# The columns of the file that `normalize` divides by the atom count. A column
+# the file does not carry is skipped.
 _THERMO_NORMALIZABLE_COLUMNS = ('KE', 'KE_quantum', 'PE')
 
 
 # The columns :func:`read_thermo` adds to those the file carries.
-_THERMO_DERIVED_COLUMNS = ('time', 'volume', 'pressure',
+_THERMO_DERIVED_COLUMNS = ('time_ps', 'volume', 'pressure',
                            'cell_length_1', 'cell_length_2', 'cell_length_3',
                            'cell_angle_12', 'cell_angle_13', 'cell_angle_23')
 
@@ -385,10 +326,13 @@ def read_thermo(filename: str, normalize: bool | None = None,
     """Parses a file in ``thermo.out`` format from GPUMD and returns the
     content as a data frame. More information concerning file format,
     content and units can be found `here
-    <https://gpumd.org/gpumd/output_files/thermo_out.html>`__. Additionally,
-    the time (in ps), the pressure (in GPa), the volume (in Å\\ :sup:`3`,
-    per atom when normalized), the
-    lengths of the three cell vectors (``cell_length_1`` to
+    <https://gpumd.org/gpumd/output_files/thermo_out.html>`__.
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, 9, 12, 15 or 18,
+    under the names GPUMD gives the columns at the same positions.
+    Additionally, the time (``time_ps``, in ps), the pressure (in GPa), the
+    volume (in Å\\ :sup:`3`, per atom when normalized), the lengths of the
+    three cell vectors (``cell_length_1`` to
     ``cell_length_3``, in Å) and the angles between them (``cell_angle_12``,
     ``cell_angle_13`` and ``cell_angle_23``, in degrees) are included.
     A header that names one of those derived columns itself, or names any
@@ -396,13 +340,20 @@ def read_thermo(filename: str, normalize: bool | None = None,
 
     GPUMD writes one header per ``run`` and appends to the same file.
     The blocks are laid end to end, each contributing its own ``dt_output``
-    and ``num_atoms``, so ``time`` runs across the whole file and each block
+    and ``num_atoms``, so ``time_ps`` runs across the whole file and each block
     is normalized by its own atom count.
     Blocks with different columns are read as the union of their columns, in
     the order in which they first appear.
     A column is NaN in the rows of a block that does not name it.
     The derived columns take the off-diagonal cell components of a block with
     an orthogonal cell as zero.
+
+    Read the temperature as ``df['T']``.
+    ``df.T`` is the transpose of the data frame.
+    A path-integral run writes ``T_target`` and ``KE_quantum`` in place of
+    ``T`` and ``KE``.
+    A file holding a classical and a path-integral run thus has NaN gaps in
+    each of these columns, which ``df['T'].fillna(df['T_target'])`` fills.
 
     Parameters
     ----------
@@ -424,18 +375,10 @@ def read_thermo(filename: str, normalize: bool | None = None,
     """
     def legacy_tags(ncols):
         layouts = {
-            9: 'temperature kinetic_energy potential_energy'
-               ' stress_xx stress_yy stress_zz'
-               ' cell_xx cell_yy cell_zz',
-            12: 'temperature kinetic_energy potential_energy'
-                ' stress_xx stress_yy stress_zz stress_yz stress_xz stress_xy'
-                ' cell_xx cell_yy cell_zz',
-            15: 'temperature kinetic_energy potential_energy'
-                ' stress_xx stress_yy stress_zz'
-                ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz',
-            18: 'temperature kinetic_energy potential_energy'
-                ' stress_xx stress_yy stress_zz stress_yz stress_xz stress_xy'
-                ' cell_xx cell_xy cell_xz cell_yx cell_yy cell_yz cell_zx cell_zy cell_zz',
+            9: 'T KE PE sxx syy szz ax by cz',
+            12: 'T KE PE sxx syy szz syz sxz sxy ax by cz',
+            15: 'T KE PE sxx syy szz ax ay az bx by bz cx cy cz',
+            18: 'T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz',
         }
         if ncols not in layouts:
             raise ValueError(
@@ -444,17 +387,17 @@ def read_thermo(filename: str, normalize: bool | None = None,
             )
         return layouts[ncols].split()
 
-    header = _read_gpumd_header(filename, _THERMO_HEADER_COLUMN_TAGS,
-                                required=('num_atoms', 'dt_output'))
+    header = _read_gpumd_header(filename, required=('num_atoms', 'dt_output'))
     if header.tags is not None:
         _reject_reserved_column_tags(header.tags, filename)
     df = _read_gpumd_table(filename, header, legacy_tags)
     if header.tags is None and len(df) == 0:
         return df
 
-    required = ['kinetic_energy', 'potential_energy',
-                'stress_xx', 'stress_yy', 'stress_zz', 'cell_xx', 'cell_yy', 'cell_zz']
+    required = ['PE', 'sxx', 'syy', 'szz', 'ax', 'by', 'cz']
     missing = [tag for tag in required if tag not in df]
+    if 'KE' not in df and 'KE_quantum' not in df:
+        missing.insert(0, 'KE')
     if missing:
         raise ValueError(
             f'`{filename}` is missing the columns {", ".join(missing)}.'
@@ -463,25 +406,21 @@ def read_thermo(filename: str, normalize: bool | None = None,
     divisor = _resolve_normalization(
         normalize, natoms, header.blocks, len(df), filename, 'natoms')
     if divisor is not None:
-        normalizable_columns = dict.fromkeys(
-            _THERMO_HEADER_COLUMN_TAGS.get(label, label) for label in _THERMO_NORMALIZABLE_COLUMNS)
-        for column in normalizable_columns:
+        for column in _THERMO_NORMALIZABLE_COLUMNS:
             if column in df:
                 df[column] /= divisor
 
-    df = _insert_time_column(df, header.blocks)
+    df = _insert_time_column(df, header.blocks, filename)
 
-    if 'cell_xy' in df:
-        components = ['cell_xx', 'cell_xy', 'cell_xz',
-                      'cell_yx', 'cell_yy', 'cell_yz',
-                      'cell_zx', 'cell_zy', 'cell_zz']
+    if 'ay' in df:
+        components = ['ax', 'ay', 'az', 'bx', 'by', 'bz', 'cx', 'cy', 'cz']
         # the rows of a block with an orthogonal cell have no off-diagonal components
-        off_diagonal = [c for c in components if c not in ('cell_xx', 'cell_yy', 'cell_zz')]
+        off_diagonal = [c for c in components if c not in ('ax', 'by', 'cz')]
         cell = df[components].fillna(dict.fromkeys(off_diagonal, 0.0))
         cell = cell.to_numpy().reshape(-1, 3, 3)
     else:
         cell = np.zeros((len(df), 3, 3))
-        cell[:, [0, 1, 2], [0, 1, 2]] = df[['cell_xx', 'cell_yy', 'cell_zz']].to_numpy()
+        cell[:, [0, 1, 2], [0, 1, 2]] = df[['ax', 'by', 'cz']].to_numpy()
 
     lengths = np.linalg.norm(cell, axis=2)
     cosines = np.einsum('nij,nkj->nik', cell, cell) / (
@@ -491,7 +430,7 @@ def read_thermo(filename: str, normalize: bool | None = None,
     df['volume'] = np.abs(np.linalg.det(cell))
     if divisor is not None:
         df['volume'] /= divisor
-    df['pressure'] = (df.stress_xx + df.stress_yy + df.stress_zz) / 3
+    df['pressure'] = (df.sxx + df.syy + df.szz) / 3
     for i in range(3):
         df[f'cell_length_{i + 1}'] = lengths[:, i]
     for i, j in ((0, 1), (0, 2), (1, 2)):
@@ -754,22 +693,22 @@ def read_mcmd(filename: str, accumulate: bool = True) -> DataFrame:
     return df
 
 
-# The keys are GPUMD names, and the values are calorine names.
-_DPDT_HEADER_COLUMN_TAGS = {
-    'time_fs': 'time',
-    'dpdt_x': 'dPx', 'dpdt_y': 'dPy', 'dpdt_z': 'dPz',
-    'P_x': 'Px', 'P_y': 'Py', 'P_z': 'Pz',
-}
+# The signal columns of `dpdt.out` and `dipole.out`, which `calorine.tools.spectra` reads.
+_DPDT_COLUMNS = ('dpdt_x', 'dpdt_y', 'dpdt_z')
+_POLARIZATION_COLUMNS = ('P_x', 'P_y', 'P_z')
+_DIPOLE_COLUMNS = ('dipole_x', 'dipole_y', 'dipole_z')
 
 
 def read_dpdt(fname: str) -> DataFrame:
     """Read a GPUMD ``dpdt.out`` file.
 
-    The time column is converted from fs (as written by GPUMD) to ps.
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
 
     GPUMD writes one header per ``run`` and appends to the same file.
     The blocks are laid end to end, each contributing its own
-    ``dt_output``, so ``time`` runs across the whole file.
+    ``dt_output``, so ``time_fs`` runs across the whole file.
 
     Parameters
     ----------
@@ -779,35 +718,32 @@ def read_dpdt(fname: str) -> DataFrame:
     Returns
     -------
     DataFrame
-        DataFrame with columns ``time`` (ps), ``dPx``, ``dPy``, ``dPz``
-        (time derivatives of the polarization in e·Å/fs), and ``Px``, ``Py``,
-        ``Pz`` (polarization components in e·Å).
+        DataFrame with columns ``time_fs`` (fs), ``dpdt_x``, ``dpdt_y``,
+        ``dpdt_z`` (time derivatives of the polarization in e·Å/fs), and
+        ``P_x``, ``P_y``, ``P_z`` (polarization components in e·Å).
     """
-    header = _read_gpumd_header(fname, _DPDT_HEADER_COLUMN_TAGS)
+    header = _read_gpumd_header(fname)
     if len(header.blocks) > 1:
-        # `time` comes from the file, so the spacing is needed only to lay a
+        # `time_fs` comes from the file, so the spacing is needed only to lay a
         # second block after the first.
         for block in header.blocks:
             _require_header_key(block.lines, 'dt_output', fname)
-    df = _read_gpumd_table(fname, header,
-                           lambda ncols: 'time dPx dPy dPz Px Py Pz'.split())
-    df['time'] *= 1e-3
+    df = _read_gpumd_table(
+        fname, header,
+        lambda ncols: ['time_fs', *_DPDT_COLUMNS, *_POLARIZATION_COLUMNS])
     return _offset_time_column(df, header.blocks)
-
-
-# The keys are GPUMD names, and the values are calorine names.
-_DIPOLE_HEADER_COLUMN_TAGS = {
-    'step': 'step',
-    'dipole_x': 'mu_x', 'dipole_y': 'mu_y', 'dipole_z': 'mu_z',
-}
 
 
 def read_dipole(fname: str) -> DataFrame:
     r"""Read a GPUMD ``dipole.out`` file written by the ``dump_dipole`` keyword.
 
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
+
     GPUMD writes one header per ``run`` and appends to the same file.
     The blocks are laid end to end, each contributing its own
-    ``dt_output``, so ``time`` runs across the whole file.
+    ``dt_output``, so ``time_ps`` runs across the whole file.
     The ``step`` column is the counter GPUMD wrote, which restarts at every
     ``run``.
 
@@ -819,38 +755,33 @@ def read_dipole(fname: str) -> DataFrame:
     Returns
     -------
     DataFrame
-        DataFrame with columns ``step`` (int), ``mu_x``, ``mu_y``, ``mu_z``
+        DataFrame with columns ``step`` (int), ``dipole_x``, ``dipole_y``, ``dipole_z``
         (dipole moment :math:`\mu` for molecules, or polarization **P** for extended systems,
-        in e·Å). If a header is present in the ``dipole.out`` file, the ``time`` in ps is
-        also included as a column.
+        in e·Å). If a header is present in the ``dipole.out`` file, the time in ps is
+        also included as the column ``time_ps``.
     """
-    header = _read_gpumd_header(fname, _DIPOLE_HEADER_COLUMN_TAGS,
-                                required=('num_atoms', 'dt_output'))
-    df = _read_gpumd_table(fname, header,
-                           lambda ncols: 'step mu_x mu_y mu_z'.split())
+    header = _read_gpumd_header(fname, required=('num_atoms', 'dt_output'))
+    df = _read_gpumd_table(fname, header, lambda ncols: ['step', *_DIPOLE_COLUMNS])
     if len(df):
         df['step'] = df['step'].astype(int)
-    return _insert_time_column(df, header.blocks)
+    return _insert_time_column(df, header.blocks, fname)
 
 
-# The keys are GPUMD names, and the values are calorine names.
-_POLARIZABILITY_HEADER_COLUMN_TAGS = {
-    'step': 'step',
-    'pol_xx': 'xx', 'pol_yy': 'yy', 'pol_zz': 'zz',
-    'pol_xy': 'xy', 'pol_yz': 'yz',
-    'pol_zx': 'xz',
-    # GPUMD's header calls the `xz` component `zx`, while calorine calls it
-    # `xz`.
-}
+# The susceptibility columns of `polarizability.out`, which `normalize` divides.
+_POLARIZABILITY_COLUMNS = ('pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx')
 
 
 def read_polarizability(fname: str, normalize: bool | None = None,
                         scale: float = None) -> DataFrame:
     r"""Read a GPUMD ``polarizability.out`` file written by ``dump_polarizability``.
 
+    The columns carry the names of the ``columns`` line of the header.
+    A file without header is read by its number of columns, under the names
+    GPUMD gives the columns at the same positions.
+
     GPUMD writes one header per ``run`` and appends to the same file.
     The blocks are laid end to end, each contributing its own ``dt_output``
-    and ``num_atoms``, so ``time`` runs across the whole file. The ``step``
+    and ``num_atoms``, so ``time_ps`` runs across the whole file. The ``step``
     column is the counter GPUMD wrote, which restarts at every ``run``.
 
     Parameters
@@ -877,24 +808,21 @@ def read_polarizability(fname: str, normalize: bool | None = None,
     -------
     DataFrame
         DataFrame with columns ``step`` (int) and the six independent components
-        ``xx``, ``yy``, ``zz``, ``xy``, ``yz``, ``xz`` of the polarizability
+        ``pol_xx``, ``pol_yy``, ``pol_zz``, ``pol_xy``, ``pol_yz``, ``pol_zx`` of the
+        polarizability
         :math:`\alpha` (molecules) or susceptibility :math:`\chi` (extended
         systems), in the same units as the TNEP training data (typically Å^3 or
         bohr^3 per atom when :attr:`scale` equals the number of atoms).
-        The off-diagonal order follows the GPUMD ``polarizability.out`` file
-        (xy, yz, xz). If a header is present in the ``polarizability.out`` file, the
-        ``time`` in ps is also included as a column.
+        If a header is present in the ``polarizability.out`` file, the time in ps
+        is also included as the column ``time_ps``.
     """
-    header = _read_gpumd_header(fname, _POLARIZABILITY_HEADER_COLUMN_TAGS,
-                                required=('num_atoms', 'dt_output'))
-    df = _read_gpumd_table(fname, header,
-                           lambda ncols: 'step xx yy zz xy yz xz'.split())
+    header = _read_gpumd_header(fname, required=('num_atoms', 'dt_output'))
+    df = _read_gpumd_table(fname, header, lambda ncols: ['step', *_POLARIZABILITY_COLUMNS])
     if len(df):
         df['step'] = df['step'].astype(int)
     scale = _resolve_normalization(
         normalize, scale, header.blocks, len(df), fname, 'scale')
     if scale is not None:
-        cols = [col for col in _POLARIZABILITY_HEADER_COLUMN_TAGS.values()
-                if col != 'step' and col in df.columns]
+        cols = [col for col in _POLARIZABILITY_COLUMNS if col in df.columns]
         df[cols] = df[cols].to_numpy() / scale[:, None]
-    return _insert_time_column(df, header.blocks)
+    return _insert_time_column(df, header.blocks, fname)

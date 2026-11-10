@@ -33,7 +33,7 @@ def dpdt_df():
 
 def test_read_dpdt_columns(dpdt_df):
     """DataFrame should have the seven expected column names."""
-    assert list(dpdt_df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(dpdt_df.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
 
 
 def test_read_dpdt_shape(dpdt_df):
@@ -41,17 +41,17 @@ def test_read_dpdt_shape(dpdt_df):
     assert dpdt_df.shape == (250, 7)
 
 
-def test_read_dpdt_time_conversion(dpdt_df):
-    """Time column should be converted from fs to ps (x1e-3)."""
-    assert np.allclose(dpdt_df['time'].iloc[0], 0.001, rtol=0.0, atol=1e-10)
-    assert np.allclose(dpdt_df['time'].iloc[-1], 0.25, rtol=0.0, atol=1e-10)
+def test_read_dpdt_time_is_in_femtoseconds(dpdt_df):
+    """The time column is in fs, as written in the file."""
+    assert np.allclose(dpdt_df['time_fs'].iloc[0], 1.0, rtol=0.0, atol=1e-10)
+    assert np.allclose(dpdt_df['time_fs'].iloc[-1], 250.0, rtol=0.0, atol=1e-10)
 
 
 def test_read_dpdt_values(dpdt_df):
     """Spot-check a few values against the raw file."""
-    assert np.allclose(dpdt_df['dPx'].iloc[0], -9.10887, rtol=0.0, atol=1e-5)
-    assert np.allclose(dpdt_df['Pz'].iloc[0], -4.08236, rtol=0.0, atol=1e-5)
-    assert np.allclose(dpdt_df['dPy'].iloc[-1], -1.59105, rtol=0.0, atol=1e-5)
+    assert np.allclose(dpdt_df['dpdt_x'].iloc[0], -9.10887, rtol=0.0, atol=1e-5)
+    assert np.allclose(dpdt_df['P_z'].iloc[0], -4.08236, rtol=0.0, atol=1e-5)
+    assert np.allclose(dpdt_df['dpdt_y'].iloc[-1], -1.59105, rtol=0.0, atol=1e-5)
 
 
 # ── Kramers-Kronig ───────────────────────────────────────────────────────────
@@ -212,7 +212,7 @@ def test_read_dpdt_file_not_found():
 
 def test_read_dpdt_with_header(tmp_path):
     """Header-driven parsing: column names come from the header's
-    `# columns` line and are translated to calorine's historical names."""
+    `# columns` line, as written."""
     p = tmp_path / 'dpdt.out'
     header = (
         '# compute_dpdt 4\n'
@@ -226,10 +226,10 @@ def test_read_dpdt_with_header(tmp_path):
     p.write_text(header + row + row)
 
     df = read_dpdt(str(p))
-    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(df.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
     assert len(df) == 2
-    assert np.isclose(df['time'].iloc[0], 0.0)
-    assert np.isclose(df['dPx'].iloc[0], 1.0)
+    assert np.isclose(df['time_fs'].iloc[0], 0.0)
+    assert np.isclose(df['dpdt_x'].iloc[0], 1.0)
 
 
 def test_read_dpdt_with_header_single_row(tmp_path):
@@ -244,7 +244,7 @@ def test_read_dpdt_with_header_single_row(tmp_path):
     p.write_text(header + row)
 
     df = read_dpdt(str(p))
-    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(df.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
     assert len(df) == 1
 
 
@@ -260,7 +260,7 @@ def test_read_dpdt_lays_the_run_blocks_end_to_end(tmp_path):
               '8 0 0 0 0 0 0\n16 0 0 0 0 0 0\n')
     p.write_text(block1 + block2)
     df = read_dpdt(str(p))
-    np.testing.assert_allclose(df.time.to_numpy(), [0.002, 0.004, 0.012, 0.020])
+    np.testing.assert_allclose(df.time_fs.to_numpy(), [2.0, 4.0, 12.0, 20.0])
 
 
 def test_read_dpdt_header_only_no_rows(tmp_path):
@@ -269,7 +269,7 @@ def test_read_dpdt_header_only_no_rows(tmp_path):
     p = tmp_path / 'dpdt.out'
     p.write_text('# columns time_fs dpdt_x dpdt_y dpdt_z P_x P_y P_z\n')
     dpdt = read_dpdt(str(p))
-    assert list(dpdt.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(dpdt.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
     assert len(dpdt) == 0
 
 
@@ -280,10 +280,10 @@ def test_read_dpdt_single_row(tmp_path):
     p.write_text('0 1 2 3 4 5 6\n')
 
     df = read_dpdt(str(p))
-    assert list(df.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'Pz']
+    assert list(df.columns) == ['time_fs', 'dpdt_x', 'dpdt_y', 'dpdt_z', 'P_x', 'P_y', 'P_z']
     assert len(df) == 1
-    assert np.isclose(df['time'].iloc[0], 0.0)
-    assert np.isclose(df['dPx'].iloc[0], 1.0)
+    assert np.isclose(df['time_fs'].iloc[0], 0.0)
+    assert np.isclose(df['dpdt_x'].iloc[0], 1.0)
 
 
 def test_read_dpdt_with_header_row_count_mismatch(tmp_path):
@@ -304,7 +304,15 @@ def test_read_dpdt_header_unrecognized_column(tmp_path):
     row = ' '.join(str(v) for v in range(7)) + '\n'
     p.write_text(header + row)
     dpdt = read_dpdt(str(p))
-    assert list(dpdt.columns) == ['time', 'dPx', 'dPy', 'dPz', 'Px', 'Py', 'bogus_column']
+    assert list(dpdt.columns) == [
+        'time_fs',
+        'dpdt_x',
+        'dpdt_y',
+        'dpdt_z',
+        'P_x',
+        'P_y',
+        'bogus_column',
+    ]
 
 
 def test_read_dpdt_header_missing_columns_line(tmp_path):
@@ -442,7 +450,7 @@ def test_get_dielectric_function_missing_columns():
     """Signal missing required columns should raise ValueError."""
     from pandas import DataFrame as DF
     with pytest.raises(ValueError, match='missing columns'):
-        get_dielectric_function(DF({'time': [0.02, 0.04], 'dPx': [0.0, 1.0]}),
+        get_dielectric_function(DF({'time_ps': [0.02, 0.04], 'dpdt_x': [0.0, 1.0]}),
                                 _VOLUME, _TEMPERATURE, column='dP')
 
 
@@ -453,10 +461,20 @@ def test_get_dielectric_function_unknown_column():
         get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='bad')
 
 
+def test_get_dielectric_function_dt_from_time_fs_equals_dt_from_time_ps():
+    """A time column in fs gives the same result as the same series in ps."""
+    raw = read_dpdt(dpdt_file)
+    in_ps = raw.rename(columns={'time_fs': 'time_ps'})
+    in_ps['time_ps'] = in_ps['time_ps'] * 1e-3
+    df_fs = get_dielectric_function(raw, _VOLUME, _TEMPERATURE, column='dP')
+    df_ps = get_dielectric_function(in_ps, _VOLUME, _TEMPERATURE, column='dP')
+    np.testing.assert_allclose(df_fs.to_numpy(), df_ps.to_numpy(), rtol=1e-9)
+
+
 def test_get_dielectric_function_missing_time_no_dt():
     """Step-indexed signal without explicit dt should raise ValueError."""
     from pandas import DataFrame as DF
-    step_df = DF({'dPx': np.zeros(10), 'dPy': np.zeros(10), 'dPz': np.zeros(10)})
+    step_df = DF({'dpdt_x': np.zeros(10), 'dpdt_y': np.zeros(10), 'dpdt_z': np.zeros(10)})
     with pytest.raises(ValueError, match='dt must be provided'):
         get_dielectric_function(step_df, _VOLUME, _TEMPERATURE, column='dP')
 

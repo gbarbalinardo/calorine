@@ -20,7 +20,7 @@ def dipole_df():
 
 
 def test_read_dipole_columns(dipole_df):
-    assert list(dipole_df.columns) == ['step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(dipole_df.columns) == ['step', 'dipole_x', 'dipole_y', 'dipole_z']
 
 
 def test_read_dipole_step_dtype(dipole_df):
@@ -32,13 +32,13 @@ def test_read_dipole_shape(dipole_df):
 
 
 def test_read_dipole_values(dipole_df):
-    assert np.isclose(dipole_df['mu_x'].iloc[0], -9.10887, rtol=0, atol=1e-5)
-    assert np.isclose(dipole_df['mu_z'].iloc[0], -4.08236, rtol=0, atol=1e-5)
+    assert np.isclose(dipole_df['dipole_x'].iloc[0], -9.10887, rtol=0, atol=1e-5)
+    assert np.isclose(dipole_df['dipole_z'].iloc[0], -4.08236, rtol=0, atol=1e-5)
     assert dipole_df['step'].iloc[0] == 1
 
 
 def test_read_dipole_dtypes(dipole_df):
-    for col in ['mu_x', 'mu_y', 'mu_z']:
+    for col in ['dipole_x', 'dipole_y', 'dipole_z']:
         assert dipole_df[col].dtype == np.float64
 
 
@@ -49,7 +49,7 @@ def test_read_dipole_file_not_found():
 
 def test_read_dipole_with_header(tmp_path):
     """Header-driven parsing: column names come from the header's
-    `# columns` line and are translated to calorine's historical names."""
+    `# columns` line, as written."""
     p = tmp_path / 'dipole.out'
     header = (
         '# dump_dipole 4\n'
@@ -63,10 +63,10 @@ def test_read_dipole_with_header(tmp_path):
     p.write_text(header + row + row)
 
     df = read_dipole(str(p))
-    assert list(df.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(df.columns) == ['time_ps', 'step', 'dipole_x', 'dipole_y', 'dipole_z']
     assert len(df) == 2
     assert df['step'].iloc[0] == 0
-    assert np.isclose(df['mu_x'].iloc[0], 1.0)
+    assert np.isclose(df['dipole_x'].iloc[0], 1.0)
 
 
 def test_read_dipole_with_header_single_row(tmp_path):
@@ -82,7 +82,7 @@ def test_read_dipole_with_header_single_row(tmp_path):
     p.write_text(header + row)
 
     df = read_dipole(str(p))
-    assert list(df.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(df.columns) == ['time_ps', 'step', 'dipole_x', 'dipole_y', 'dipole_z']
     assert len(df) == 1
 
 
@@ -96,7 +96,7 @@ def test_read_dipole_header_only_no_rows(tmp_path):
         '# columns step dipole_x dipole_y dipole_z\n'
     )
     dipole = read_dipole(str(p))
-    assert list(dipole.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(dipole.columns) == ['time_ps', 'step', 'dipole_x', 'dipole_y', 'dipole_z']
     assert len(dipole) == 0
 
 
@@ -107,10 +107,10 @@ def test_read_dipole_single_row(tmp_path):
     p.write_text('1 -9.10887 6.6864 -4.08236\n')
 
     df = read_dipole(str(p))
-    assert list(df.columns) == ['step', 'mu_x', 'mu_y', 'mu_z']
+    assert list(df.columns) == ['step', 'dipole_x', 'dipole_y', 'dipole_z']
     assert len(df) == 1
     assert df['step'].iloc[0] == 1
-    assert np.isclose(df['mu_x'].iloc[0], -9.10887)
+    assert np.isclose(df['dipole_x'].iloc[0], -9.10887)
 
 
 def test_read_dipole_with_header_row_count_mismatch(tmp_path):
@@ -139,7 +139,27 @@ def test_read_dipole_header_unrecognized_column(tmp_path):
     row = ' '.join(str(v) for v in range(5)) + '\n'
     p.write_text(header + row)
     dipole = read_dipole(str(p))
-    assert list(dipole.columns) == ['time', 'step', 'mu_x', 'mu_y', 'mu_z', 'bogus_column']
+    assert list(dipole.columns) == [
+        'time_ps',
+        'step',
+        'dipole_x',
+        'dipole_y',
+        'dipole_z',
+        'bogus_column',
+    ]
+
+
+@pytest.mark.parametrize('reader, columns', [
+    (read_dipole, 'step dipole_x dipole_y dipole_z time_ps'),
+    (read_polarizability, 'step pol_xx pol_yy pol_zz pol_xy pol_yz pol_zx time_ps'),
+])
+def test_header_naming_the_time_column_raises(tmp_path, reader, columns):
+    """A header may not name the time_ps column that the reader builds itself."""
+    p = tmp_path / 'output.out'
+    header = f'# num_atoms 4\n# dt_output 4 fs\n# columns {columns}\n'
+    p.write_text(header + ' '.join('1' for _ in columns.split()) + '\n')
+    with pytest.raises(ValueError, match='names the column time_ps'):
+        reader(str(p))
 
 
 def test_read_dipole_header_missing_columns_line(tmp_path):
@@ -186,7 +206,15 @@ def polarizability_df():
 
 
 def test_read_polarizability_columns(polarizability_df):
-    assert list(polarizability_df.columns) == ['step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert list(polarizability_df.columns) == [
+        'step',
+        'pol_xx',
+        'pol_yy',
+        'pol_zz',
+        'pol_xy',
+        'pol_yz',
+        'pol_zx',
+    ]
 
 
 def test_read_polarizability_step_dtype(polarizability_df):
@@ -198,13 +226,13 @@ def test_read_polarizability_shape(polarizability_df):
 
 
 def test_read_polarizability_values(polarizability_df):
-    assert np.isclose(polarizability_df['xx'].iloc[0], 1.23456789e+01, rtol=1e-6)
-    assert np.isclose(polarizability_df['xy'].iloc[0], 2.34567890e-01, rtol=1e-6)
+    assert np.isclose(polarizability_df['pol_xx'].iloc[0], 1.23456789e+01, rtol=1e-6)
+    assert np.isclose(polarizability_df['pol_xy'].iloc[0], 2.34567890e-01, rtol=1e-6)
     assert polarizability_df['step'].iloc[4] == 5
 
 
 def test_read_polarizability_dtypes(polarizability_df):
-    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
+    for col in ['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']:
         assert polarizability_df[col].dtype == np.float64
 
 
@@ -218,21 +246,21 @@ def test_read_polarizability_scale():
     df_raw = read_polarizability(polarizability_file)
     df_scaled = read_polarizability(polarizability_file, scale=2.0)
     assert df_scaled['step'].equals(df_raw['step'])
-    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
+    for col in ['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']:
         np.testing.assert_allclose(df_scaled[col].to_numpy(),
                                    df_raw[col].to_numpy() / 2.0, rtol=1e-12)
 
 
-def test_read_polarizability_carried_through_column_is_not_scaled(tmp_path):
-    """`scale` applies to the susceptibility components, and leaves a column
-    the map does not know alone."""
+def test_read_polarizability_scale_leaves_other_columns_alone(tmp_path):
+    """`scale` applies to the susceptibility components and leaves any other
+    column alone."""
     p = tmp_path / 'polarizability.out'
     p.write_text(
         '# format_version 1\n# num_atoms 4\n# dt_output 1.0e+01 fs\n'
         '# columns step pol_xx pol_yy pol_zz pol_xy pol_yz pol_zx time_fs\n'
         '10 4.0 8.0 12.0 0.0 0.0 0.0 10.0\n20 4.0 8.0 12.0 0.0 0.0 0.0 20.0\n')
     df = read_polarizability(str(p), normalize=True)
-    assert df.xx.iloc[0] == 1.0
+    assert df.pol_xx.iloc[0] == 1.0
     assert df.time_fs.iloc[0] == 10.0
 
 
@@ -275,7 +303,7 @@ def test_read_dipole_lays_the_run_blocks_end_to_end(tmp_path):
               '1 0 0 0\n2 0 0 0\n')
     p.write_text(block1 + block2)
     df = read_dipole(str(p))
-    np.testing.assert_allclose(df.time.to_numpy(), [0.002, 0.004, 0.012, 0.020])
+    np.testing.assert_allclose(df.time_ps.to_numpy(), [0.002, 0.004, 0.012, 0.020])
     np.testing.assert_array_equal(df.step.to_numpy(), [1, 3, 1, 2])
 
 
@@ -290,7 +318,7 @@ def test_read_polarizability_header_only_no_rows(tmp_path):
     )
     polarizability = read_polarizability(str(p))
     assert list(polarizability.columns) == [
-        'time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz',
+        'time_ps', 'step', 'pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx',
     ]
     assert len(polarizability) == 0
 
@@ -302,17 +330,17 @@ def test_read_polarizability_single_row(tmp_path):
     p.write_text('1 2.0 3.0 4.0 5.0 6.0 7.0\n')
 
     df = read_polarizability(str(p))
-    assert list(df.columns) == ['step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert list(df.columns) == ['step', 'pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']
     assert len(df) == 1
     assert df['step'].iloc[0] == 1
-    assert np.isclose(df['xx'].iloc[0], 2.0)
+    assert np.isclose(df['pol_xx'].iloc[0], 2.0)
 
 
 def test_read_polarizability_with_header(tmp_path):
     """Header-driven parsing: column names come from the `# columns` line of
-    the header; the `pol_zx` token of GPUMD maps to the `xz` column of
-    calorine. The `num_atoms` line of the header supplies the divisor when
-    `scale` is not passed explicitly."""
+    the header, as written.
+    The `num_atoms` line of the header supplies the divisor when `scale` is
+    not passed explicitly."""
     p = tmp_path / 'polarizability.out'
     header = (
         '# dump_polarizability 4\n'
@@ -326,11 +354,20 @@ def test_read_polarizability_with_header(tmp_path):
     p.write_text(header + row + row)
 
     df = read_polarizability(str(p), normalize=True)
-    assert list(df.columns) == ['time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert list(df.columns) == [
+        'time_ps',
+        'step',
+        'pol_xx',
+        'pol_yy',
+        'pol_zz',
+        'pol_xy',
+        'pol_yz',
+        'pol_zx',
+    ]
     assert len(df) == 2
     assert df['step'].iloc[0] == 0
-    # 7th raw column (pol_zx) -> xz, auto-scaled by num_atoms=4: 6.0 / 4
-    assert np.isclose(df['xz'].iloc[0], 1.5)
+    # 7th raw column (pol_zx), auto-scaled by num_atoms=4: 6.0 / 4
+    assert np.isclose(df['pol_zx'].iloc[0], 1.5)
 
 
 def test_read_polarizability_with_header_single_row(tmp_path):
@@ -346,7 +383,16 @@ def test_read_polarizability_with_header_single_row(tmp_path):
     p.write_text(header + row)
 
     df = read_polarizability(str(p), scale=1)
-    assert list(df.columns) == ['time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']
+    assert list(df.columns) == [
+        'time_ps',
+        'step',
+        'pol_xx',
+        'pol_yy',
+        'pol_zz',
+        'pol_xy',
+        'pol_yz',
+        'pol_zx',
+    ]
     assert len(df) == 1
     assert df['step'].iloc[0] == 0
 
@@ -365,7 +411,7 @@ def test_read_polarizability_with_header_scale(tmp_path):
     df_raw = read_polarizability(str(p), normalize=True)  # divided by 4.0
     df_scaled = read_polarizability(str(p), scale=2.0)  # divided by 2.0
     assert df_scaled['step'].equals(df_raw['step'])
-    for col in ['xx', 'yy', 'zz', 'xy', 'yz', 'xz']:
+    for col in ['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx']:
         np.testing.assert_allclose(df_scaled[col].to_numpy(),
                                    df_raw[col].to_numpy() * 2.0, rtol=1e-12)
 
@@ -397,7 +443,7 @@ def test_read_polarizability_header_unrecognized_column(tmp_path):
     p.write_text(header + row)
     polarizability = read_polarizability(str(p))
     assert list(polarizability.columns) == [
-        'time', 'step', 'xx', 'yy', 'zz', 'xy', 'yz', 'bogus_column',
+        'time_ps', 'step', 'pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'bogus_column',
     ]
 
 

@@ -24,7 +24,7 @@ def sinusoidal_dipole():
     """Isotropic 3-component dipole with a clear 5 THz peak (≈167 cm⁻¹)."""
     t = np.arange(_N) * _DT
     sig = np.sin(2 * np.pi * 5e-3 * t)  # 5 THz in THz·ps units
-    return DataFrame({'time': t, 'mu_x': sig, 'mu_y': sig, 'mu_z': sig})
+    return DataFrame({'time_ps': t, 'dipole_x': sig, 'dipole_y': sig, 'dipole_z': sig})
 
 
 @pytest.fixture
@@ -34,8 +34,8 @@ def sinusoidal_polarizability():
     signal = np.sin(2 * np.pi * 3e-3 * t)
     pol = np.zeros((_N, 6))
     pol[:, 0] = pol[:, 1] = pol[:, 2] = signal   # pure isotropic (gamma non-zero, beta=0)
-    df = DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
-    df.insert(0, 'time', t)
+    df = DataFrame(pol, columns=['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx'])
+    df.insert(0, 'time_ps', t)
     return df
 
 
@@ -46,13 +46,13 @@ def anisotropic_polarizability():
     signal = np.sin(2 * np.pi * 4e-3 * t)
     pol = np.zeros((_N, 6))
     pol[:, 3] = signal   # only alpha_xy: traceless, so gamma=0
-    return DataFrame(pol, columns=['xx', 'yy', 'zz', 'xy', 'yz', 'xz'])
+    return DataFrame(pol, columns=['pol_xx', 'pol_yy', 'pol_zz', 'pol_xy', 'pol_yz', 'pol_zx'])
 
 
 def test_constant_time_column_is_rejected(sinusoidal_polarizability):
     """A constant time column is uniformly spaced with dt = 0."""
     df = sinusoidal_polarizability.copy()
-    df['time'] = 0.0
+    df['time_ps'] = 0.0
     with pytest.raises(ValueError) as e:
         get_raman_spectrum(df)
     assert 'positive' in str(e.value)
@@ -163,7 +163,8 @@ def test_ir_window_size_default_exceeds_trajectory_raises(sinusoidal_dipole):
 def test_ir_column_mu_vs_dP_differ(sinusoidal_dipole):
     """column='mu' (derivative=False) and column='dP' (derivative=True) should differ."""
     df_mu = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
-    dP_df = sinusoidal_dipole.rename(columns={'mu_x': 'dPx', 'mu_y': 'dPy', 'mu_z': 'dPz'})
+    dP_df = sinusoidal_dipole.rename(
+        columns={'dipole_x': 'dpdt_x', 'dipole_y': 'dpdt_y', 'dipole_z': 'dpdt_z'})
     df_dP = get_ir_spectrum(dP_df, volume=_VOL, temperature=_TEMP, column='dP')
     assert not np.allclose(df_mu['epsilon_imag'].to_numpy(),
                            df_dP['epsilon_imag'].to_numpy())
@@ -181,7 +182,7 @@ def test_ir_unknown_column(sinusoidal_dipole):
 
 def test_ir_missing_time_no_dt(sinusoidal_dipole):
     """Step-indexed signal without explicit dt should raise ValueError."""
-    step_df = sinusoidal_dipole.rename(columns={'time': 'step'})
+    step_df = sinusoidal_dipole.rename(columns={'time_ps': 'step'})
     with pytest.raises(ValueError, match='dt must be provided'):
         get_ir_spectrum(step_df, column='mu')
 
@@ -199,7 +200,7 @@ def test_ir_dt_auto_extracted_from_time_column(sinusoidal_dipole):
 
 def test_ir_no_time_column_no_dt(sinusoidal_dipole):
     """Signal without a time column and no explicit dt should raise ValueError."""
-    no_time_df = sinusoidal_dipole.drop(columns=['time'])
+    no_time_df = sinusoidal_dipole.drop(columns=['time_ps'])
     with pytest.raises(ValueError, match='dt must be provided'):
         get_ir_spectrum(no_time_df, column='mu')
 
@@ -259,6 +260,27 @@ def test_raman_polarized_column_added(sinusoidal_polarizability):
     assert np.isfinite(df['raman_polarized'].to_numpy()).all()
 
 
+@pytest.mark.parametrize('column, n_in, n_out', [
+    ('pol_xy', [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+    ('pol_yz', [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+    ('pol_zx', [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+])
+def test_raman_polarized_reads_the_off_diagonal_component_of_the_geometry(column, n_in, n_out):
+    """The polarized intensity of a crossed geometry comes from its off-diagonal
+    component alone."""
+    t = np.arange(_N) * _DT
+    pol = DataFrame(0.0, index=range(_N), columns=['pol_xx', 'pol_yy', 'pol_zz',
+                                                   'pol_xy', 'pol_yz', 'pol_zx'])
+    pol[column] = np.sin(2 * np.pi * 4e-3 * t)
+    pol.insert(0, 'time_ps', t)
+    crossed = get_raman_spectrum(pol, polarization_in=np.array(n_in),
+                                 polarization_out=np.array(n_out))
+    assert crossed['raman_polarized'].max() > 0
+    parallel = get_raman_spectrum(pol, polarization_in=np.array(n_in),
+                                  polarization_out=np.array(n_in))
+    assert parallel['raman_polarized'].max() < 1e-20
+
+
 def test_raman_polarized_column_absent_without_vectors(raman_df):
     assert 'raman_polarized' not in raman_df.columns
 
@@ -274,7 +296,7 @@ def test_raman_t_sigma_changes_result(sinusoidal_polarizability):
 def test_raman_missing_columns():
     """DataFrame missing required columns should raise ValueError."""
     with pytest.raises(ValueError, match='missing columns'):
-        get_raman_spectrum(DataFrame({'xx': np.ones(100), 'yy': np.ones(100)}), _DT)
+        get_raman_spectrum(DataFrame({'pol_xx': np.ones(100), 'pol_yy': np.ones(100)}), _DT)
 
 
 def test_raman_invalid_polarization_shape(sinusoidal_polarizability):
@@ -286,7 +308,7 @@ def test_raman_invalid_polarization_shape(sinusoidal_polarizability):
 
 def test_raman_missing_time_no_dt(sinusoidal_polarizability):
     """Step-indexed polarizability without explicit dt should raise ValueError."""
-    step_df = sinusoidal_polarizability.rename(columns={'time': 'step'})
+    step_df = sinusoidal_polarizability.rename(columns={'time_ps': 'step'})
     with pytest.raises(ValueError, match='dt must be provided'):
         get_raman_spectrum(step_df)
 
@@ -294,7 +316,7 @@ def test_raman_missing_time_no_dt(sinusoidal_polarizability):
 def test_raman_non_uniform_time_column(sinusoidal_polarizability):
     """A time column that is not uniformly spaced cannot supply `dt`."""
     df = sinusoidal_polarizability.copy()
-    df.loc[df.index[-1], 'time'] = df['time'].iloc[-1] * 2
+    df.loc[df.index[-1], 'time_ps'] = df['time_ps'].iloc[-1] * 2
     with pytest.raises(ValueError) as e:
         get_raman_spectrum(df)
     assert 'not uniformly spaced' in str(e)
@@ -315,7 +337,7 @@ def test_raman_dt_auto_extracted_from_time_column(sinusoidal_polarizability):
 
 def test_raman_no_time_column_no_dt(sinusoidal_polarizability):
     """Polarizability without a time column and no explicit dt should raise ValueError."""
-    no_time_df = sinusoidal_polarizability.drop(columns=['time'])
+    no_time_df = sinusoidal_polarizability.drop(columns=['time_ps'])
     with pytest.raises(ValueError, match='dt must be provided'):
         get_raman_spectrum(no_time_df)
 
@@ -482,7 +504,7 @@ def test_qc_combination_formula(raman_for_qc):
 def test_ir_3d_derivative_true():
     t = np.arange(_N) * _DT
     sig = np.sin(2 * np.pi * 5e-3 * t)
-    dP_df = DataFrame({'time': t, 'dPx': sig, 'dPy': sig, 'dPz': sig})
+    dP_df = DataFrame({'time_ps': t, 'dpdt_x': sig, 'dpdt_y': sig, 'dpdt_z': sig})
     df = get_ir_spectrum(dP_df, volume=_VOL, temperature=_TEMP, column='dP')
     assert set(df.columns) == {
         'angular_frequency', 'wavenumber_invcm', 'epsilon_imag', 'conductivity'
@@ -503,7 +525,8 @@ def test_ir_polarized_anisotropic_selects_component():
     """Polarization along x selects the x component; y gives near-zero for an x-only signal."""
     t = np.arange(_N) * _DT
     sig_x = np.sin(2 * np.pi * 5e-3 * t)
-    signal_df = DataFrame({'time': t, 'mu_x': sig_x, 'mu_y': np.zeros(_N), 'mu_z': np.zeros(_N)})
+    signal_df = DataFrame({'time_ps': t, 'dipole_x': sig_x, 'dipole_y': np.zeros(_N),
+                           'dipole_z': np.zeros(_N)})
     df_x = get_ir_spectrum(signal_df, volume=_VOL, temperature=_TEMP,
                            column='mu', polarization=np.array([1.0, 0.0, 0.0]))
     df_y = get_ir_spectrum(signal_df, volume=_VOL, temperature=_TEMP,
@@ -533,10 +556,10 @@ def anisotropic_dipole():
     t = np.arange(_N) * _DT
     rng = np.random.default_rng(0)
     return DataFrame({
-        'time': t,
-        'mu_x': 1.0 * np.sin(2 * np.pi * 5e-3 * t) + 0.1 * rng.normal(size=_N),
-        'mu_y': 0.7 * np.sin(2 * np.pi * 7e-3 * t) + 0.1 * rng.normal(size=_N),
-        'mu_z': 0.4 * np.sin(2 * np.pi * 9e-3 * t) + 0.1 * rng.normal(size=_N),
+        'time_ps': t,
+        'dipole_x': 1.0 * np.sin(2 * np.pi * 5e-3 * t) + 0.1 * rng.normal(size=_N),
+        'dipole_y': 0.7 * np.sin(2 * np.pi * 7e-3 * t) + 0.1 * rng.normal(size=_N),
+        'dipole_z': 0.4 * np.sin(2 * np.pi * 9e-3 * t) + 0.1 * rng.normal(size=_N),
     })
 
 
@@ -587,7 +610,8 @@ def exponential_dipole():
     noise = rng.normal(size=_N) * np.sqrt(1 - a ** 2)
     for k in range(1, _N):
         x[k] = a * x[k - 1] + noise[k]
-    return DataFrame({'time': np.arange(_N) * _DT, 'mu_x': x, 'mu_y': 0.0, 'mu_z': 0.0})
+    return DataFrame({'time_ps': np.arange(_N) * _DT, 'dipole_x': x, 'dipole_y': 0.0,
+                      'dipole_z': 0.0})
 
 
 def _static_limit(df, column):
@@ -599,7 +623,7 @@ def _static_limit(df, column):
 
 def test_static_limit_matches_fluctuation_formula(exponential_dipole):
     """The absolute magnitude must satisfy eps_s - 1 = <M^2> / (eps0 V kB T)."""
-    mu_SI = exponential_dipole['mu_x'].to_numpy() * e_SI * 1e-10
+    mu_SI = exponential_dipole['dipole_x'].to_numpy() * e_SI * 1e-10
     expected = np.var(mu_SI) / (eps0_SI * _VOL * 1e-30 * kB_SI * _TEMP)
     ir = get_ir_spectrum(exponential_dipole, volume=_VOL, temperature=_TEMP, column='mu',
                          polarization=np.array([1.0, 0.0, 0.0]))
@@ -607,3 +631,15 @@ def test_static_limit_matches_fluctuation_formula(exponential_dipole):
                                      column='mu', return_real_part=False)
     assert _static_limit(ir, 'epsilon_imag') == pytest.approx(expected, rel=0.02)
     assert _static_limit(tensor, 'epsilon_imag_xx') == pytest.approx(expected, rel=0.02)
+
+
+def test_ir_dt_from_time_fs_equals_dt_from_time_ps(sinusoidal_dipole):
+    """A time_fs column in fs gives the same dt as the same series in time_ps."""
+    df_fs = sinusoidal_dipole.rename(columns={'time_ps': 'time_fs'})
+    df_fs['time_fs'] = df_fs['time_fs'] * 1e3
+    df_ps = get_ir_spectrum(sinusoidal_dipole, column='mu')
+    df_from_fs = get_ir_spectrum(df_fs, column='mu')
+    np.testing.assert_allclose(df_from_fs['wavenumber_invcm'].to_numpy(),
+                               df_ps['wavenumber_invcm'].to_numpy(), rtol=1e-12)
+    np.testing.assert_allclose(df_from_fs['ir_intensity'].to_numpy(),
+                               df_ps['ir_intensity'].to_numpy(), rtol=1e-12)
