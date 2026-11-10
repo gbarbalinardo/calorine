@@ -38,6 +38,9 @@ from pandas import DataFrame
 from scipy.signal import correlate
 from ase.units import _k as kB_SI, _e as e_SI, _eps0 as eps0_SI, _c as c_SI, _hbar as hbar_SI
 
+from calorine.gpumd.io import (_DIPOLE_COLUMNS, _DPDT_COLUMNS, _POLARIZABILITY_COLUMNS,
+                               _POLARIZATION_COLUMNS)
+
 _rad_s_to_thz = 1e-12
 _rad_s_to_invcm = 1 / (2 * np.pi * c_SI * 100)
 
@@ -82,21 +85,27 @@ def _parse_polarization_pair(polarization_in, polarization_out):
 # ── Signal column mapping ──────────────────────────────────────────────────────
 
 _SIGNAL_COLS = {
-    'dP': (['dPx', 'dPy', 'dPz'], True),
-    'P':  (['Px', 'Py', 'Pz'], False),
-    'mu': (['mu_x', 'mu_y', 'mu_z'], False),
+    'dP': (list(_DPDT_COLUMNS), True),
+    'P':  (list(_POLARIZATION_COLUMNS), False),
+    'mu': (list(_DIPOLE_COLUMNS), False),
 }
+
+# The time columns the readers of :mod:`calorine.gpumd.io` write, with the
+# factor that converts each to ps.
+_TIME_COLUMNS_TO_PS = {'time_ps': 1.0, 'time_fs': 1e-3}
 
 
 def _extract_dt(df, dt):
     """Return dt (ps), auto-extracting from the DataFrame's time column when not given."""
     if dt is None:
-        if 'time' not in df.columns:
+        time_columns = [c for c in _TIME_COLUMNS_TO_PS if c in df.columns]
+        if not time_columns:
             raise ValueError(
                 'dt must be provided when the DataFrame has no time column '
                 f'(got columns: {list(df.columns)!r})'
             )
-        diffs = df['time'].diff().dropna()
+        time_column = time_columns[0]
+        diffs = (df[time_column] * _TIME_COLUMNS_TO_PS[time_column]).diff().dropna()
         if diffs.empty:
             raise ValueError(
                 'dt must be provided when the DataFrame has fewer than two rows '
@@ -225,19 +234,20 @@ def get_ir_spectrum(
         the input is a time derivative:
 
         ``'dP'`` (default)
-            Uses ``dPx``, ``dPy``, ``dPz`` from :func:`~calorine.gpumd.read_dpdt`
+            Uses ``dpdt_x``, ``dpdt_y``, ``dpdt_z`` from :func:`~calorine.gpumd.read_dpdt`
             (qNEP); signal is :math:`\mathrm{d}P/\mathrm{d}t` in e·Å/fs.
         ``'P'``
-            Uses ``Px``, ``Py``, ``Pz`` from :func:`~calorine.gpumd.read_dpdt`
+            Uses ``P_x``, ``P_y``, ``P_z`` from :func:`~calorine.gpumd.read_dpdt`
             (qNEP); signal is the polarization :math:`P(t)` in e·Å.
         ``'mu'``
-            Uses ``mu_x``, ``mu_y``, ``mu_z`` from
+            Uses ``dipole_x``, ``dipole_y``, ``dipole_z`` from
             :func:`~calorine.gpumd.read_dipole` (TNEP); signal is the dipole
             moment :math:`\mu(t)` in e·Å.
 
     dt
         Time between consecutive frames in ps.  Auto-extracted from the
-        ``time`` column when present (i.e. for :func:`~calorine.gpumd.read_dpdt`
+        ``time_fs`` or ``time_ps`` column when present (i.e. for
+        :func:`~calorine.gpumd.read_dpdt`
         output).  Must be supplied explicitly for step-indexed inputs such as
         :func:`~calorine.gpumd.read_dipole` output.
     polarization
@@ -303,9 +313,6 @@ def get_ir_spectrum(
 
 # ── Raman spectrum ─────────────────────────────────────────────────────────────
 
-_POL_COLS = ['xx', 'yy', 'zz', 'yz', 'xz', 'xy']
-
-
 def get_raman_spectrum(
     polarizability: DataFrame,
     dt: float = None,
@@ -319,14 +326,15 @@ def get_raman_spectrum(
     Parameters
     ----------
     polarizability
-        DataFrame with columns ``xx``, ``yy``, ``zz``, ``xy``, ``yz``, ``xz``
+        DataFrame with columns ``pol_xx``, ``pol_yy``, ``pol_zz``, ``pol_xy``,
+        ``pol_yz``, ``pol_zx``
         containing the polarizability :math:`\alpha` (molecules) or susceptibility
         :math:`\chi` (extended systems), as returned by
         :func:`~calorine.gpumd.read_polarizability`.  Units are those of the
         TNEP training data (typically bohr³).
     dt
         Time between consecutive frames in ps.  Auto-extracted from the
-        ``time`` column when present (i.e. for
+        ``time_ps`` or ``time_fs`` column when present (i.e. for
         :func:`~calorine.gpumd.read_polarizability` output with a header).
         Must be supplied explicitly for header-less/step-indexed input.
     polarization_in
@@ -363,23 +371,24 @@ def get_raman_spectrum(
         If both polarization vectors are given, also contains
         ``raman_polarized``.
     """
-    missing = [c for c in _POL_COLS if c not in polarizability.columns]
+    missing = [c for c in _POLARIZABILITY_COLUMNS if c not in polarizability.columns]
     if missing:
         raise ValueError(f'polarizability is missing columns: {missing}')
     dt = _extract_dt(polarizability, dt)
 
     # Remove mean (Rayleigh component) before computing fluctuation spectrum.
-    pol = polarizability[_POL_COLS] - polarizability[_POL_COLS].mean()
+    pol = polarizability[list(_POLARIZABILITY_COLUMNS)]
+    pol = pol - pol.mean()
 
     n_in, n_out = _parse_polarization_pair(polarization_in, polarization_out)
 
     # Isotropic component gamma(t) = Tr[alpha(t)] / 3.
-    gamma = (pol['xx'] + pol['yy'] + pol['zz']).to_numpy() / 3.0
+    gamma = (pol['pol_xx'] + pol['pol_yy'] + pol['pol_zz']).to_numpy() / 3.0
 
     # Traceless part beta = alpha - gamma*I.
-    beta_xx = pol['xx'].to_numpy() - gamma
-    beta_yy = pol['yy'].to_numpy() - gamma
-    beta_zz = pol['zz'].to_numpy() - gamma
+    beta_xx = pol['pol_xx'].to_numpy() - gamma
+    beta_yy = pol['pol_yy'].to_numpy() - gamma
+    beta_zz = pol['pol_zz'].to_numpy() - gamma
     # Off-diagonal elements are unchanged: beta_xy = alpha_xy, etc.
 
     with np.errstate(invalid='ignore', divide='ignore'):
@@ -394,9 +403,12 @@ def get_raman_spectrum(
             _compute_correlation_function(beta_xx, beta_xx)
             + _compute_correlation_function(beta_yy, beta_yy)
             + _compute_correlation_function(beta_zz, beta_zz)
-            + 2.0 * _compute_correlation_function(pol['yz'].to_numpy(), pol['yz'].to_numpy())
-            + 2.0 * _compute_correlation_function(pol['xz'].to_numpy(), pol['xz'].to_numpy())
-            + 2.0 * _compute_correlation_function(pol['xy'].to_numpy(), pol['xy'].to_numpy())
+            + 2.0 * _compute_correlation_function(
+                pol['pol_yz'].to_numpy(), pol['pol_yz'].to_numpy())
+            + 2.0 * _compute_correlation_function(
+                pol['pol_zx'].to_numpy(), pol['pol_zx'].to_numpy())
+            + 2.0 * _compute_correlation_function(
+                pol['pol_xy'].to_numpy(), pol['pol_xy'].to_numpy())
         )
         _, L_aniso = _acf_to_psd(acf_aniso, dt, t_sigma, window_size)
 
@@ -407,12 +419,12 @@ def get_raman_spectrum(
     # Polarization-resolved spectrum: s(t) = n_out . alpha(t) . n_in.
     # s = sum_ij n_out_i * alpha_ij * n_in_j; use symmetry alpha_ij = alpha_ji.
     if n_in is not None:
-        s = (n_in[0]*n_out[0] * pol['xx'].to_numpy()
-             + n_in[1]*n_out[1] * pol['yy'].to_numpy()
-             + n_in[2]*n_out[2] * pol['zz'].to_numpy()
-             + (n_in[1]*n_out[2] + n_in[2]*n_out[1]) * pol['yz'].to_numpy()
-             + (n_in[0]*n_out[2] + n_in[2]*n_out[0]) * pol['xz'].to_numpy()
-             + (n_in[0]*n_out[1] + n_in[1]*n_out[0]) * pol['xy'].to_numpy())
+        s = (n_in[0]*n_out[0] * pol['pol_xx'].to_numpy()
+             + n_in[1]*n_out[1] * pol['pol_yy'].to_numpy()
+             + n_in[2]*n_out[2] * pol['pol_zz'].to_numpy()
+             + (n_in[1]*n_out[2] + n_in[2]*n_out[1]) * pol['pol_yz'].to_numpy()
+             + (n_in[0]*n_out[2] + n_in[2]*n_out[0]) * pol['pol_zx'].to_numpy()
+             + (n_in[0]*n_out[1] + n_in[1]*n_out[0]) * pol['pol_xy'].to_numpy())
         with np.errstate(invalid='ignore', divide='ignore'):
             acf_pol = _compute_correlation_function(s, s)
             _, L_pol = _acf_to_psd(acf_pol, dt, t_sigma, window_size)
@@ -563,19 +575,20 @@ def get_dielectric_function(
         the input is a time derivative:
 
         ``'dP'`` (default)
-            Uses ``dPx``, ``dPy``, ``dPz`` from :func:`~calorine.gpumd.read_dpdt`
+            Uses ``dpdt_x``, ``dpdt_y``, ``dpdt_z`` from :func:`~calorine.gpumd.read_dpdt`
             (qNEP); input is :math:`\dot{\mathbf{P}}(t)` in e·Å/fs.
         ``'P'``
-            Uses ``Px``, ``Py``, ``Pz`` from :func:`~calorine.gpumd.read_dpdt`
+            Uses ``P_x``, ``P_y``, ``P_z`` from :func:`~calorine.gpumd.read_dpdt`
             (qNEP); input is the polarization :math:`\mathbf{P}(t)` in e·Å.
         ``'mu'``
-            Uses ``mu_x``, ``mu_y``, ``mu_z`` from
+            Uses ``dipole_x``, ``dipole_y``, ``dipole_z`` from
             :func:`~calorine.gpumd.read_dipole` (TNEP); input is the dipole
             moment :math:`\boldsymbol{\mu}(t)` in e·Å.
 
     dt
         Time between consecutive frames in ps.  Auto-extracted from the
-        ``time`` column when present (i.e. for :func:`~calorine.gpumd.read_dpdt`
+        ``time_fs`` or ``time_ps`` column when present (i.e. for
+        :func:`~calorine.gpumd.read_dpdt`
         output).  Must be supplied explicitly for step-indexed inputs such as
         :func:`~calorine.gpumd.read_dipole` output.
     t_sigma

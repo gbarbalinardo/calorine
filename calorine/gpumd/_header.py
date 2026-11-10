@@ -131,32 +131,10 @@ def _require_header_key(lines: dict, key: str, filename: str):
     return lines[key]
 
 
-def _translate_header_columns(tokens: list[str], tag_map: dict,
-                              group_suffixes: bool = False) -> list[str]:
-    """Translates each column token via ``tag_map``, carrying an absent token
-    through unchanged. With ``group_suffixes``, for output that GPUMD writes
-    per group, a trailing ``_<group index>`` is split off before the lookup
-    and reattached after it.
-    """
-    tags = []
-    for token in tokens:
-        if token in tag_map:
-            tags.append(tag_map[token])
-            continue
-        base, separator, index = token.rpartition('_')
-        if group_suffixes and separator and index.isdigit() and base in tag_map:
-            tags.append(f'{tag_map[base]}_{index}')
-            continue
-        tags.append(token)
-    return tags
-
-
-def _read_gpumd_header(filename: str, tag_map: dict, required: Iterable[str] = (),
-                       group_suffixes: bool = False) -> _GpumdHeader:
-    """Returns the header blocks of ``filename`` with the column names of
-    each translated. ``required`` names the lines every block has to carry
-    besides ``columns``, and ``group_suffixes`` is passed on to
-    :func:`_translate_header_columns`.
+def _read_gpumd_header(filename: str, required: Iterable[str] = ()) -> _GpumdHeader:
+    """Returns the header blocks of ``filename``, each with the column names
+    of its ``columns`` line as written. ``required`` names the lines every
+    block has to carry besides ``columns``.
     """
     blocks, n_rows = _read_gpumd_header_blocks(filename)
     if not blocks:
@@ -164,7 +142,7 @@ def _read_gpumd_header(filename: str, tag_map: dict, required: Iterable[str] = (
     for block in blocks:
         for key in (*required, 'columns'):
             _require_header_key(block.lines, key, filename)
-        block.tags = _translate_header_columns(block.lines['columns'], tag_map, group_suffixes)
+        block.tags = list(block.lines['columns'])
     # a run stopped before its first output leaves a block without rows behind
     block_tags = [block.tags for block in blocks if block.n_rows] or [blocks[0].tags]
     if all(tags == block_tags[0] for tags in block_tags):
@@ -273,27 +251,33 @@ def _block_spans(blocks: list[_HeaderBlock]):
         elapsed += block.n_rows * block.dt_output_fs
 
 
-def _insert_time_column(df: DataFrame, blocks: list[_HeaderBlock]) -> DataFrame:
-    """Inserts a ``time`` (ps) column, in place, synthesized from the
+def _insert_time_column(df: DataFrame, blocks: list[_HeaderBlock], filename: str) -> DataFrame:
+    """Inserts a ``time_ps`` column, in place, synthesized from the
     ``dt_output`` of each block, the first row of a block sitting one
     ``dt_output`` after the last row of the block before it.
+    Raises when the header of ``filename`` names that column itself.
     """
     if not blocks:
         return df
+    if 'time_ps' in df.columns:
+        raise ValueError(
+            f'The header of `{filename}` names the column time_ps, which the reader'
+            ' builds from `dt_output`.'
+        )
     times = [elapsed + (np.arange(block.n_rows) + 1) * block.dt_output_fs
              for block, _, elapsed in _block_spans(blocks)]
-    df.insert(0, 'time', np.concatenate(times) * 1e-3)  # fs -> ps
+    df.insert(0, 'time_ps', np.concatenate(times) * 1e-3)  # fs -> ps
     return df
 
 
 def _offset_time_column(df: DataFrame, blocks: list[_HeaderBlock]) -> DataFrame:
-    """Lays the ``time`` column GPUMD restarts at every ``run`` end to end,
-    in place.
+    """Lays the ``time_fs`` column GPUMD restarts at every ``run`` end to
+    end, in place.
     """
     if len(blocks) < 2:
         return df
     offsets = np.zeros(len(df))
     for block, start, elapsed in _block_spans(blocks):
         offsets[start:start + block.n_rows] = elapsed
-    df['time'] = df['time'].to_numpy() + offsets * 1e-3  # fs -> ps
+    df['time_fs'] = df['time_fs'].to_numpy() + offsets
     return df

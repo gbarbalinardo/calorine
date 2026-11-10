@@ -8,72 +8,72 @@ from calorine.gpumd import read_thermo
 
 # 9 columns --> orthorhombic cell pre GPUMD v3.3.1
 orthorombic_pre_gpumd_v331 = [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'cell_xx',
-                'cell_yy',
-                'cell_zz',
+                'T',
+                'KE',
+                'PE',
+                'sxx',
+                'syy',
+                'szz',
+                'ax',
+                'by',
+                'cz',
 ]
 
 # 15 columns --> triclinc cell pre GPUMD v3.3.1
 triclinic_pre_gpumd_v331 = [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'cell_xx',
-                'cell_xy',
-                'cell_xz',
-                'cell_yx',
-                'cell_yy',
-                'cell_yz',
-                'cell_zx',
-                'cell_zy',
-                'cell_zz',
+                'T',
+                'KE',
+                'PE',
+                'sxx',
+                'syy',
+                'szz',
+                'ax',
+                'ay',
+                'az',
+                'bx',
+                'by',
+                'bz',
+                'cx',
+                'cy',
+                'cz',
             ]
 
 # 12 columns --> orthorhombic cell GPUMD v3.3.1 forward
 orthorombic_post_gpumd_v331 = [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'stress_yz',
-                'stress_xz',
-                'stress_xy',
-                'cell_xx',
-                'cell_yy',
-                'cell_zz',
+                'T',
+                'KE',
+                'PE',
+                'sxx',
+                'syy',
+                'szz',
+                'syz',
+                'sxz',
+                'sxy',
+                'ax',
+                'by',
+                'cz',
             ]
 
 # 18 columns --> triclinic cell GPUMD v3.3.1 forward
 triclinic_post_gpumd_v331 = [
-                'temperature',
-                'kinetic_energy',
-                'potential_energy',
-                'stress_xx',
-                'stress_yy',
-                'stress_zz',
-                'stress_yz',
-                'stress_xz',
-                'stress_xy',
-                'cell_xx',
-                'cell_xy',
-                'cell_xz',
-                'cell_yx',
-                'cell_yy',
-                'cell_yz',
-                'cell_zx',
-                'cell_zy',
-                'cell_zz',
+                'T',
+                'KE',
+                'PE',
+                'sxx',
+                'syy',
+                'szz',
+                'syz',
+                'sxz',
+                'sxy',
+                'ax',
+                'ay',
+                'az',
+                'bx',
+                'by',
+                'bz',
+                'cx',
+                'cy',
+                'cz',
             ]
 
 
@@ -97,14 +97,14 @@ def test_read_thermo_committed_header_example_file():
     the inline-string fixtures used elsewhere), representative of real
     GPUMD >= 5.6 output."""
     thermo = read_thermo('tests/example_files/thermo_header_v5.7.out', normalize=True)
-    assert list(thermo.columns) == ['time'] + triclinic_post_gpumd_v331 + [
+    assert list(thermo.columns) == ['time_ps'] + triclinic_post_gpumd_v331 + [
         'volume', 'pressure',
         'cell_length_1', 'cell_length_2', 'cell_length_3',
         'cell_angle_12', 'cell_angle_13', 'cell_angle_23',
     ]
     assert len(thermo) == 5
-    assert np.isclose(thermo.kinetic_energy.iloc[0], 3.0987 / 8)
-    assert np.allclose(thermo.time.to_numpy(), (np.arange(5) + 1) * 1.0)
+    assert np.isclose(thermo.KE.iloc[0], 3.0987 / 8)
+    assert np.allclose(thermo.time_ps.to_numpy(), (np.arange(5) + 1) * 1.0)
     assert np.isclose(thermo.cell_length_1.iloc[0], 5.43)
     assert np.isclose(thermo.cell_angle_12.iloc[0], 90)
 
@@ -183,21 +183,21 @@ def test_read_thermo_with_header(tmpdir):
         f.write(row)
 
     df = read_thermo(str(p), normalize=True)
-    assert list(df.columns) == ['time'] + triclinic_post_gpumd_v331 + [
+    assert list(df.columns) == ['time_ps'] + triclinic_post_gpumd_v331 + [
         'volume', 'pressure',
         'cell_length_1', 'cell_length_2', 'cell_length_3',
         'cell_angle_12', 'cell_angle_13', 'cell_angle_23',
     ]
     assert len(df) == 2
-    assert np.isclose(df.kinetic_energy.iloc[0], 1 / 4)
-    assert np.isclose(df.potential_energy.iloc[0], 2 / 4)
+    assert np.isclose(df.KE.iloc[0], 1 / 4)
+    assert np.isclose(df.PE.iloc[0], 2 / 4)
     # row values 0..17 map onto T KE PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz
     assert np.isclose(df.pressure.iloc[0], (3 + 4 + 5) / 3)
     assert np.isclose(df.cell_length_1.iloc[0], np.sqrt(9 ** 2 + 10 ** 2 + 11 ** 2))
     assert np.isclose(df.cell_length_2.iloc[0], np.sqrt(12 ** 2 + 13 ** 2 + 14 ** 2))
     assert np.isclose(df.cell_length_3.iloc[0], np.sqrt(15 ** 2 + 16 ** 2 + 17 ** 2))
     # dt_output is 1.0 fs -> ps, and the first row sits one interval in
-    assert np.allclose(df.time.to_numpy(), (np.arange(2) + 1) * 1e-3)
+    assert np.allclose(df.time_ps.to_numpy(), (np.arange(2) + 1) * 1e-3)
 
 
 _TWO_BLOCK_THERMO = (
@@ -225,7 +225,7 @@ def test_read_thermo_lays_the_run_blocks_end_to_end(tmpdir):
     with open(p, 'w') as f:
         f.write(_TWO_BLOCK_THERMO)
     thermo = read_thermo(str(p))
-    np.testing.assert_allclose(thermo.time.to_numpy(), [0.01, 0.02, 0.07, 0.12])
+    np.testing.assert_allclose(thermo.time_ps.to_numpy(), [0.01, 0.02, 0.07, 0.12])
 
 
 def test_read_thermo_normalizes_each_run_block_by_its_own_num_atoms(tmpdir):
@@ -235,7 +235,7 @@ def test_read_thermo_normalizes_each_run_block_by_its_own_num_atoms(tmpdir):
     with open(p, 'w') as f:
         f.write(_TWO_BLOCK_THERMO)
     thermo = read_thermo(str(p), normalize=True)
-    np.testing.assert_allclose(thermo.kinetic_energy.to_numpy(),
+    np.testing.assert_allclose(thermo.KE.to_numpy(),
                                [1 / 4, 1 / 4, 1 / 8, 1 / 8])
 
 
@@ -270,25 +270,25 @@ def test_read_thermo_ignores_a_comment_that_is_not_a_gpumd_header(tmpdir):
         'cell_length_1', 'cell_length_2', 'cell_length_3',
         'cell_angle_12', 'cell_angle_13', 'cell_angle_23',
     ]
-    assert 'time' not in thermo
+    assert 'time_ps' not in thermo
 
 
-def test_read_thermo_header_column_clashing_with_a_derived_column(tmpdir):
-    """A carried-through column may not take the name of one read_thermo
+@pytest.mark.parametrize('derived_column', ['volume', 'time_ps'])
+def test_read_thermo_header_column_clashing_with_a_derived_column(tmpdir, derived_column):
+    """A column of the file may not take the name of one read_thermo
     derives."""
     p = tmpdir.join('thermo.out')
     header = (
         '# num_atoms 4\n'
         '# dt_output 1.0000000000e+00 fs\n'
         '# columns T KE PE sxx syy szz syz sxz sxy'
-        ' ax ay az bx by bz cx cy cz volume\n'
+        f' ax ay az bx by bz cx cy cz {derived_column}\n'
     )
     with open(p, 'w') as f:
         f.write(header)
         f.write(' '.join(str(v) for v in range(19)) + '\n')
-    with pytest.raises(ValueError) as e:
+    with pytest.raises(ValueError, match=f'{derived_column}, which `read_thermo` derives'):
         read_thermo(str(p))
-    assert 'volume' in str(e.value)
 
 
 def test_read_thermo_header_naming_a_column_twice(tmpdir):
@@ -331,8 +331,8 @@ def test_read_thermo_does_not_normalize_by_default(tmpdir):
     with open(p, 'w') as f:
         f.write(header)
         f.write(' '.join(str(v) for v in range(18)) + '\n')
-    assert np.isclose(read_thermo(str(p)).kinetic_energy.iloc[0], 1)
-    assert np.isclose(read_thermo(str(p), normalize=True).kinetic_energy.iloc[0], 1 / 4)
+    assert np.isclose(read_thermo(str(p)).KE.iloc[0], 1)
+    assert np.isclose(read_thermo(str(p), normalize=True).KE.iloc[0], 1 / 4)
 
 
 def test_read_thermo_normalize_without_a_header(tmpdir):
@@ -343,7 +343,7 @@ def test_read_thermo_normalize_without_a_header(tmpdir):
     with pytest.raises(ValueError) as e:
         read_thermo(str(p), normalize=True)
     assert 'no header' in str(e.value)
-    assert np.isclose(read_thermo(str(p), natoms=2).kinetic_energy.iloc[0], 1 / 2)
+    assert np.isclose(read_thermo(str(p), natoms=2).KE.iloc[0], 1 / 2)
 
 
 def test_read_thermo_natoms_argument_takes_precedence(tmpdir):
@@ -362,8 +362,8 @@ def test_read_thermo_natoms_argument_takes_precedence(tmpdir):
         f.write(row)
 
     df = read_thermo(str(p), natoms=2)
-    assert np.isclose(df.kinetic_energy.iloc[0], 1 / 2)
-    assert np.isclose(df.potential_energy.iloc[0], 2 / 2)
+    assert np.isclose(df.KE.iloc[0], 1 / 2)
+    assert np.isclose(df.PE.iloc[0], 2 / 2)
 
 
 def test_read_thermo_header_without_stress_or_cell_columns(tmpdir):
@@ -380,13 +380,13 @@ def test_read_thermo_header_without_stress_or_cell_columns(tmpdir):
         f.write('0 1 2\n')
     with pytest.raises(ValueError) as e:
         read_thermo(str(p))
-    assert 'stress_xx' in str(e.value)
-    assert 'cell_xx' in str(e.value)
+    assert 'sxx' in str(e.value)
+    assert 'ax' in str(e.value)
 
 
 def test_read_thermo_with_header_quantum_thermostat(tmpdir):
-    """T_target/KE_quantum (integrate.type >= 31) map onto the same
-    friendly temperature/kinetic_energy tags as T/KE."""
+    """T_target and KE_quantum (integrate.type >= 31) are columns of their own, and
+    KE_quantum is normalized like KE."""
     p = tmpdir.join('thermo.out')
     header = (
         '# num_atoms 10\n'
@@ -400,12 +400,13 @@ def test_read_thermo_with_header_quantum_thermostat(tmpdir):
         f.write(row)
 
     df = read_thermo(str(p), normalize=True)
-    assert list(df.columns) == ['time'] + triclinic_post_gpumd_v331 + [
+    expected = ['T_target', 'KE_quantum'] + triclinic_post_gpumd_v331[2:]
+    assert list(df.columns) == ['time_ps'] + expected + [
         'volume', 'pressure',
         'cell_length_1', 'cell_length_2', 'cell_length_3',
         'cell_angle_12', 'cell_angle_13', 'cell_angle_23',
     ]
-    assert np.isclose(df.kinetic_energy.iloc[0], 1 / 10)
+    assert np.isclose(df.KE_quantum.iloc[0], 1 / 10)
 
 
 def test_read_thermo_header_unrecognized_column(tmpdir):
@@ -424,7 +425,7 @@ def test_read_thermo_header_unrecognized_column(tmpdir):
         f.write(row)
     thermo = read_thermo(str(p))
     assert list(thermo.columns) == (
-        ['time'] + triclinic_post_gpumd_v331 + ['mu_e', 'Q']
+        ['time_ps'] + triclinic_post_gpumd_v331 + ['mu_e', 'Q']
         + ['volume', 'pressure',
            'cell_length_1', 'cell_length_2', 'cell_length_3',
            'cell_angle_12', 'cell_angle_13', 'cell_angle_23']
@@ -465,7 +466,7 @@ def test_read_thermo_derives_the_cell_of_an_orthogonal_block(tmpdir):
                 '# columns T KE PE sxx syy szz ax by cz\n')
         f.write('300 1 2 0 0 0 3 4 5\n')
     thermo = read_thermo(str(p))
-    assert np.isnan(thermo.cell_xy[1])
+    assert np.isnan(thermo.ay[1])
     assert thermo.volume.tolist() == pytest.approx([60, 60])
     for i, length in enumerate((3, 4, 5), start=1):
         assert thermo[f'cell_length_{i}'].tolist() == pytest.approx([length, length])
@@ -481,7 +482,7 @@ def test_read_thermo_block_names_a_column_twice(tmpdir):
         for block_columns in (columns.replace('PE', 'PE PE'), f'{columns} extra'):
             f.write(f'# num_atoms 4\n# dt_output 1 fs\n# columns {block_columns}\n')
             f.write(' '.join(['1.0'] * len(block_columns.split())) + '\n')
-    with pytest.raises(ValueError, match='names the columns potential_energy more than once'):
+    with pytest.raises(ValueError, match='names the columns PE more than once'):
         read_thermo(str(p))
 
 
@@ -594,8 +595,8 @@ def test_read_thermo_second_block_missing_columns(tmpdir):
 
 
 def test_read_thermo_classical_run_followed_by_a_path_integral_run(tmpdir):
-    """GPUMD names the first two columns differently for a path-integral run,
-    and read_thermo gives both spellings the same names, so the blocks agree."""
+    """GPUMD names the first two columns differently for a path-integral run.
+    The labels stay as written, and a column absent from a block is NaN in its rows."""
     rest = 'PE sxx syy szz syz sxz sxy ax ay az bx by bz cx cy cz'
     p = tmpdir.join('thermo.out')
     with open(p, 'w') as f:
@@ -604,8 +605,12 @@ def test_read_thermo_classical_run_followed_by_a_path_integral_run(tmpdir):
             f.write(' '.join(['8.0'] * 18) + '\n')
     thermo = read_thermo(str(p), normalize=True)
     assert len(thermo) == 2
-    assert np.allclose(thermo.time, [1e-3, 2e-3])
-    assert np.allclose(thermo.kinetic_energy, [2.0, 2.0])
+    assert np.allclose(thermo.time_ps, [1e-3, 2e-3])
+    assert np.allclose(thermo.KE.to_numpy()[0], 2.0)
+    assert np.isnan(thermo.KE.to_numpy()[1])
+    assert np.isnan(thermo.KE_quantum.to_numpy()[0])
+    assert np.allclose(thermo.KE_quantum.to_numpy()[1], 2.0)
+    assert np.allclose(thermo.PE, [2.0, 2.0])
 
 
 def test_read_thermo_keeps_a_column_name_with_a_numeric_suffix(tmpdir):
@@ -638,7 +643,7 @@ def test_read_thermo_header_only_no_rows(tmpdir):
     p.write(header)
     df = read_thermo(str(p))
     assert len(df) == 0
-    assert list(df.columns) == ['time'] + triclinic_post_gpumd_v331 + [
+    assert list(df.columns) == ['time_ps'] + triclinic_post_gpumd_v331 + [
         'volume', 'pressure',
         'cell_length_1', 'cell_length_2', 'cell_length_3',
         'cell_angle_12', 'cell_angle_13', 'cell_angle_23',
@@ -656,7 +661,7 @@ def test_read_thermo_header_only_missing_required_column(tmpdir):
     )
     with pytest.raises(ValueError) as e:
         read_thermo(str(p))
-    assert 'kinetic_energy' in str(e)
+    assert 'KE' in str(e)
 
 
 def test_read_thermo_triclinic_volume_sign(tmpdir):

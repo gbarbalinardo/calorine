@@ -179,15 +179,15 @@ def test_read_loss():
     """Reads a loss.out file"""
     loss = read_loss('tests/example_files/loss.out')
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_E_train',
-        'RMSE_F_train',
-        'RMSE_V_train',
-        'RMSE_E_test',
-        'RMSE_F_test',
-        'RMSE_V_test',
+        'rmse_energy_train',
+        'rmse_force_train',
+        'rmse_virial_train',
+        'rmse_energy_test',
+        'rmse_force_test',
+        'rmse_virial_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -199,11 +199,11 @@ def test_read_loss_polarizability():
     """Reads a loss.out file"""
     loss = read_loss('tests/example_files/loss_polarizability.out')
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_P_train',
-        'RMSE_P_test',
+        'rmse_tensor_train',
+        'rmse_tensor_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -215,19 +215,19 @@ def test_read_loss_qnep():
     """Reads a loss.out file"""
     loss = read_loss('tests/example_files/loss_qnep.out')
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_E_train',
-        'RMSE_F_train',
-        'RMSE_V_train',
-        'RMSE_Q_train',
-        'RMSE_Z_train',
-        'RMSE_E_test',
-        'RMSE_F_test',
-        'RMSE_V_test',
-        'RMSE_Q_test',
-        'RMSE_Z_test',
+        'rmse_energy_train',
+        'rmse_force_train',
+        'rmse_virial_train',
+        'rmse_charge_train',
+        'rmse_bec_train',
+        'rmse_energy_test',
+        'rmse_force_test',
+        'rmse_virial_test',
+        'rmse_charge_test',
+        'rmse_bec_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -241,15 +241,15 @@ def test_read_loss_single_row(tmpdir):
     p.write('100 2 3 4 5 6 7 8 9 10\n')
     loss = read_loss(str(p))
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_E_train',
-        'RMSE_F_train',
-        'RMSE_V_train',
-        'RMSE_E_test',
-        'RMSE_F_test',
-        'RMSE_V_test',
+        'rmse_energy_train',
+        'rmse_force_train',
+        'rmse_virial_train',
+        'rmse_energy_test',
+        'rmse_force_test',
+        'rmse_virial_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -262,11 +262,11 @@ def test_read_loss_single_polarizability_row(tmpdir):
     p.write('100 2 3 4 5 6\n')
     loss = read_loss(str(p))
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_P_train',
-        'RMSE_P_test',
+        'rmse_tensor_train',
+        'rmse_tensor_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -279,19 +279,19 @@ def test_read_loss_single_qnep_row(tmpdir):
     p.write('100 2 3 4 5 6 7 8 9 10 11 12 13 14\n')
     loss = read_loss(str(p))
     columns_check = loss.columns == [
-        'total_loss',
+        'total',
         'L1',
         'L2',
-        'RMSE_E_train',
-        'RMSE_F_train',
-        'RMSE_V_train',
-        'RMSE_Q_train',
-        'RMSE_Z_train',
-        'RMSE_E_test',
-        'RMSE_F_test',
-        'RMSE_V_test',
-        'RMSE_Q_test',
-        'RMSE_Z_test',
+        'rmse_energy_train',
+        'rmse_force_train',
+        'rmse_virial_train',
+        'rmse_charge_train',
+        'rmse_bec_train',
+        'rmse_energy_test',
+        'rmse_force_test',
+        'rmse_virial_test',
+        'rmse_charge_test',
+        'rmse_bec_test',
     ]
     assert columns_check.all()
     assert loss.index.dtype == int
@@ -345,17 +345,20 @@ _LOSS_QNEP_COLUMNS = (
 )
 _LOSS_EDIFF_COLUMNS = ' rmse_ediff_train rmse_ediff_test'
 _LOSS_NEP_TAGS = [
-    'total_loss', 'L1', 'L2',
-    'RMSE_E_train', 'RMSE_F_train', 'RMSE_V_train',
-    'RMSE_E_test', 'RMSE_F_test', 'RMSE_V_test',
+    'total', 'L1', 'L2',
+    'rmse_energy_train', 'rmse_force_train', 'rmse_virial_train',
+    'rmse_energy_test', 'rmse_force_test', 'rmse_virial_test',
 ]
 _LOSS_QNEP_TAGS = [
-    'total_loss', 'L1', 'L2',
-    'RMSE_E_train', 'RMSE_F_train', 'RMSE_V_train', 'RMSE_Q_train', 'RMSE_Z_train',
-    'RMSE_E_test', 'RMSE_F_test', 'RMSE_V_test', 'RMSE_Q_test', 'RMSE_Z_test',
+    'total', 'L1', 'L2',
+    'rmse_energy_train', 'rmse_force_train', 'rmse_virial_train',
+    'rmse_charge_train', 'rmse_bec_train',
+    'rmse_energy_test', 'rmse_force_test', 'rmse_virial_test', 'rmse_charge_test', 'rmse_bec_test',
 ]
-_LOSS_EDIFF_TAGS = ['RMSE_Ediff_train', 'RMSE_Ediff_test']
-_LOSS_TENSOR_TAGS = ['total_loss', 'L1', 'L2', 'RMSE_P_train', 'RMSE_P_test']
+_LOSS_EDIFF_TAGS = ['rmse_ediff_train', 'rmse_ediff_test']
+_LOSS_DIPOLE_TAGS = ['total', 'L1', 'L2', 'rmse_dipole_train', 'rmse_dipole_test']
+_LOSS_POLARIZABILITY_TAGS = [
+    'total', 'L1', 'L2', 'rmse_polarizability_train', 'rmse_polarizability_test']
 
 
 def _write_loss_with_header(path, runs):
@@ -375,8 +378,8 @@ def _write_loss_with_header(path, runs):
 @pytest.mark.parametrize('columns, expected_tags', [
     (_LOSS_NEP_COLUMNS, _LOSS_NEP_TAGS),
     (_LOSS_QNEP_COLUMNS, _LOSS_QNEP_TAGS),
-    ('rmse_dipole_train rmse_dipole_test', _LOSS_TENSOR_TAGS),
-    ('rmse_polarizability_train rmse_polarizability_test', _LOSS_TENSOR_TAGS),
+    ('rmse_dipole_train rmse_dipole_test', _LOSS_DIPOLE_TAGS),
+    ('rmse_polarizability_train rmse_polarizability_test', _LOSS_POLARIZABILITY_TAGS),
     (_LOSS_NEP_COLUMNS + _LOSS_EDIFF_COLUMNS, _LOSS_NEP_TAGS + _LOSS_EDIFF_TAGS),
     (_LOSS_QNEP_COLUMNS + _LOSS_EDIFF_COLUMNS, _LOSS_QNEP_TAGS + _LOSS_EDIFF_TAGS),
 ])
@@ -391,12 +394,12 @@ def test_read_loss_with_header(tmpdir, columns, expected_tags):
     assert loss.iloc[1].tolist() == [j + 200 for j in range(1, len(expected_tags) + 1)]
 
 
-def test_read_loss_with_header_carries_unknown_columns_through(tmpdir):
-    """Keeps a header column name that has no translation"""
+def test_read_loss_with_header_keeps_labels_as_written(tmpdir):
+    """Keeps the labels of the columns line exactly as written"""
     p = tmpdir.join('loss.out')
     _write_loss_with_header(p, [('rmse_dipole_train rmse_dipole_test rmse_new_train', [100])])
     loss = read_loss(str(p))
-    assert list(loss.columns) == _LOSS_TENSOR_TAGS + ['rmse_new_train']
+    assert list(loss.columns) == _LOSS_DIPOLE_TAGS + ['rmse_new_train']
 
 
 def test_read_loss_with_header_restart(tmpdir):
@@ -449,7 +452,7 @@ def test_read_loss_with_header_continued_generations_of_neppo(tmpdir):
     p.write('\n'.join(header + rows[:2] + header + rows[2:]) + '\n')
     loss = read_loss(str(p))
     assert list(loss.index) == [1, 2, 3, 4]
-    assert list(loss.total_loss) == [0.5, 0.4, 0.3, 0.2]
+    assert list(loss.total) == [0.5, 0.4, 0.3, 0.2]
 
 
 def test_read_loss_restart_at_equal_generation(tmpdir):
@@ -494,18 +497,33 @@ def test_read_loss_with_header_runs_with_different_columns(tmpdir):
         expected = [j + generation for j in range(1, len(_LOSS_QNEP_TAGS) + 1)]
         assert list(first_run.loc[generation, _LOSS_QNEP_TAGS]) == expected
     second_run_tags = _LOSS_QNEP_TAGS.copy()
-    second_run_tags.insert(second_run_tags.index('RMSE_Z_train') + 1, 'rmse_coexistence_train')
+    second_run_tags.insert(second_run_tags.index('rmse_bec_train') + 1, 'rmse_coexistence_train')
     second_run_tags.append('rmse_coexistence_test')
     expected = [j + 100 for j in range(1, len(second_run_tags) + 1)]
     assert list(loss.loc[300, second_run_tags]) == expected
 
 
+def test_read_loss_with_header_dipole_and_polarizability_stay_distinct(tmpdir):
+    """A dipole run and a polarizability run keep their own column names"""
+    p = tmpdir.join('loss.out')
+    _write_loss_with_header(p, [('rmse_dipole_train rmse_dipole_test', [100]),
+                                ('rmse_polarizability_train rmse_polarizability_test', [100])])
+    loss = read_loss(str(p))
+    assert list(loss.columns) == _LOSS_DIPOLE_TAGS + [
+        'rmse_polarizability_train', 'rmse_polarizability_test']
+    assert list(loss.index) == [100, 200]
+    assert loss['rmse_dipole_train'].iloc[[0]].notna().all()
+    assert loss['rmse_dipole_train'].iloc[[1]].isna().all()
+    assert loss['rmse_polarizability_train'].iloc[[0]].isna().all()
+    assert loss['rmse_polarizability_train'].iloc[[1]].notna().all()
+
+
 def test_read_loss_with_header_run_names_a_column_twice(tmpdir):
     """A run that names a column twice is rejected when the other runs name other columns"""
     p = tmpdir.join('loss.out')
-    _write_loss_with_header(p, [('rmse_dipole_train rmse_polarizability_train', [100]),
+    _write_loss_with_header(p, [('rmse_dipole_train rmse_dipole_train', [100]),
                                 (_LOSS_NEP_COLUMNS, [100])])
-    with pytest.raises(ValueError, match='names the columns RMSE_P_train more than once'):
+    with pytest.raises(ValueError, match='names the columns rmse_dipole_train more than once'):
         read_loss(str(p))
 
 
