@@ -93,7 +93,7 @@ void find_descriptor_small_box(
     double q[MAX_DIM] = {0.0};
 
     for (int i1 = 0; i1 < g_NN_radial[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_radial[index];
       double r12[3] = {g_x12_radial[index], g_y12_radial[index], g_z12_radial[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -134,7 +134,7 @@ void find_descriptor_small_box(
     for (int n = 0; n <= paramb.n_max_angular; ++n) {
       double s[NUM_OF_ABC] = {0.0};
       for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-        int index = i1 * N + n1;
+        const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
         int n2 = g_NL_angular[index];
         double r12[3] = {g_x12_angular[index], g_y12_angular[index], g_z12_angular[index]};
         double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -171,7 +171,7 @@ void find_descriptor_small_box(
         paramb.L_max, paramb.has_q_222, paramb.has_q_1111, paramb.has_q_112, paramb.has_q_123,
         paramb.has_q_233, paramb.has_q_134, paramb.n_max_angular + 1, n, s, q + (paramb.n_max_radial + 1));
       for (int abc = 0; abc < NUM_OF_ABC; ++abc) {
-        g_sum_fxyz[(n * NUM_OF_ABC + abc) * N + n1] = s[abc];
+        g_sum_fxyz[static_cast<std::size_t>(n * NUM_OF_ABC + abc) * N + n1] = s[abc];
       }
     }
 
@@ -261,7 +261,7 @@ void find_force_radial_small_box(
   for (int n1 = 0; n1 < N; ++n1) {
     int t1 = g_type[n1];
     for (int i1 = 0; i1 < g_NN[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL[index];
       int t2 = g_type[n2];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
@@ -372,14 +372,14 @@ void find_force_angular_small_box(
       Fp[d] = g_Fp[(paramb.n_max_radial + 1 + d) * N + n1];
     }
     for (int d = 0; d < (paramb.n_max_angular + 1) * NUM_OF_ABC; ++d) {
-      sum_fxyz[d] = g_sum_fxyz[d * N + n1];
+      sum_fxyz[d] = g_sum_fxyz[static_cast<std::size_t>(d) * N + n1];
     }
 
     int t1 = g_type[n1];
 
     for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-      int index = i1 * N + n1;
-      int n2 = g_NL_angular[n1 + N * i1];
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
+      int n2 = g_NL_angular[index];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
       double f12[3] = {0.0};
@@ -485,7 +485,7 @@ void find_force_ZBL_small_box(
     int zi = paramb.atomic_numbers[type1] + 1;
     double pow_zi = pow(double(zi), 0.23);
     for (int i1 = 0; i1 < g_NN[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL[index];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -576,7 +576,7 @@ void find_descriptor_small_box(
     double q[MAX_DIM] = {0.0};
 
     for (int i1 = 0; i1 < g_NN_radial[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_radial[index];
       double r12[3] = {g_x12_radial[index], g_y12_radial[index], g_z12_radial[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -602,7 +602,7 @@ void find_descriptor_small_box(
     for (int n = 0; n <= paramb.n_max_angular; ++n) {
       double s[NUM_OF_ABC] = {0.0};
       for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-        int index = i1 * N + n1;
+        const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
         int n2 = g_NL_angular[index];
         double r12[3] = {g_x12_angular[index], g_y12_angular[index], g_z12_angular[index]};
         double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -625,7 +625,7 @@ void find_descriptor_small_box(
         paramb.L_max, paramb.has_q_222, paramb.has_q_1111, paramb.has_q_112, paramb.has_q_123,
         paramb.has_q_233, paramb.has_q_134, paramb.n_max_angular + 1, n, s, q + (paramb.n_max_radial + 1));
       for (int abc = 0; abc < NUM_OF_ABC; ++abc) {
-        g_sum_fxyz[(n * NUM_OF_ABC + abc) * N + n1] = s[abc];
+        g_sum_fxyz[static_cast<std::size_t>(n * NUM_OF_ABC + abc) * N + n1] = s[abc];
       }
     }
 
@@ -739,7 +739,7 @@ void find_force_radial_small_box(
   for (int n1 = 0; n1 < N; ++n1) {
     int t1 = g_type[n1];
     for (int i1 = 0; i1 < g_NN[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL[index];
       int t2 = g_type[n2];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
@@ -822,14 +822,14 @@ void find_force_angular_small_box(
         + g_head_derivative[(paramb.n_max_radial + 1 + d) * N + n1] * g_D_head[n1];
     }
     for (int d = 0; d < (paramb.n_max_angular + 1) * NUM_OF_ABC; ++d) {
-      sum_fxyz[d] = g_sum_fxyz[d * N + n1];
+      sum_fxyz[d] = g_sum_fxyz[static_cast<std::size_t>(d) * N + n1];
     }
 
     int t1 = g_type[n1];
 
     for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-      int index = i1 * N + n1;
-      int n2 = g_NL_angular[n1 + N * i1];
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
+      int n2 = g_NL_angular[index];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
       double f12[3] = {0.0};
@@ -916,7 +916,7 @@ void find_bec_radial_small_box(
   for (int n1 = 0; n1 < N; ++n1) {
     int t1 = g_type[n1];
     for (int i1 = 0; i1 < g_NN[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL[index];
       int t2 = g_type[n2];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
@@ -998,11 +998,11 @@ void find_bec_angular_small_box(
       Fp[d] = g_charge_derivative[(paramb.n_max_radial + 1 + d) * N + n1];
     }
     for (int d = 0; d < (paramb.n_max_angular + 1) * NUM_OF_ABC; ++d) {
-      sum_fxyz[d] = g_sum_fxyz[d * N + n1];
+      sum_fxyz[d] = g_sum_fxyz[static_cast<std::size_t>(d) * N + n1];
     }
     int t1 = g_type[n1];
     for (int i1 = 0; i1 < g_NN_angular[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL_angular[index];
       double r12[3] = {g_x12[index], g_y12[index], g_z12[index]};
       double d12 = sqrt(r12[0] * r12[0] + r12[1] * r12[1] + r12[2] * r12[2]);
@@ -1121,7 +1121,7 @@ void find_force_charge_real_space_small_box(
     double D_real = -q1 * charge_para.two_alpha_over_sqrt_pi; // self energy part
 
     for (int i1 = 0; i1 < g_NN[n1]; ++i1) {
-      int index = i1 * N + n1;
+      const std::size_t index = static_cast<std::size_t>(i1) * N + n1;
       int n2 = g_NL[index];
       double q2 = g_charge[n2];
       double qq = q1 * q2;
@@ -2864,7 +2864,7 @@ void NEP::allocate_memory(const int N)
 {
   if (num_atoms < N) {
     Fp.resize(N * annmb.dim);
-    sum_fxyz.resize(N * (paramb.n_max_angular + 1) * NUM_OF_ABC);
+    sum_fxyz.resize(static_cast<std::size_t>(N) * (paramb.n_max_angular + 1) * NUM_OF_ABC);
     if (paramb.charge_mode > 0) {
       D_real.resize(N);
       charge_derivative.resize(N * annmb.dim);
