@@ -2700,28 +2700,42 @@ def test_get_potential_energy_in_a_large_vacuum_cell():
     assert np.isclose(energies[0], energies[1], rtol=0, atol=1e-10)
 
 
-@pytest.mark.parametrize('cubic, repeat', [(False, 1), (True, 9)])
-def test_get_potential_energy_with_too_many_neighbors(cubic, repeat):
-    """A model cutoff that needs more neighbors than the neighbor list holds is reported.
+def test_get_potential_energy_with_more_than_1000_neighbors():
+    """A structure with more than 1000 neighbors per atom within the cutoff is evaluated.
 
-    Rocksalt with a = 2.5 Å has 1044 neighbors within the cutoff of 8 Å.
-    The buffers hold a fixed number of neighbors per atom, so a larger count would run
-    past them.
-    The repeated cubic cell is large enough to be divided into bins.
+    Rocksalt with a = 2.5 Å has 1044 neighbors within the cutoff of 8 Å, and 1086 with the
+    displaced atom.
+    The reference values are from neppo, an independent implementation of NEP, which agrees
+    with CPUNEP to 1e-10 eV and eV/Å for the same structure at a = 6.46 Å.
+    The calculator first evaluates the expanded cell, so the neighbor list has to grow.
+    The repeated cubic cell is large enough to be divided into bins and has the energy per atom
+    of the primitive cell.
     """
-    structure = bulk('PbTe', crystalstructure='rocksalt', a=2.5, cubic=cubic).repeat(repeat)
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=2.5)
+    structure.positions[0] += [0.03, 0.02, 0.01]
+    cell = structure.cell.copy()
     structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
-    with pytest.raises(RuntimeError) as e:
-        structure.get_potential_energy()
-    assert 'An atom has 1044 neighbors' in str(e.value)
-    assert 'exceeds the 1000 neighbors per atom' in str(e.value)
+    structure.set_cell(6.46 / 2.5 * cell, scale_atoms=True)
+    structure.get_potential_energy()
+    structure.set_cell(cell, scale_atoms=True)
+    assert np.isclose(structure.get_potential_energy(), -4.5544440124, rtol=0, atol=1e-8)
+    expected_forces = [[-0.0336262672, -0.0224347524, -0.0112215252],
+                       [0.0336262672, 0.0224347524, 0.0112215252]]
+    assert np.allclose(structure.get_forces(), expected_forces, rtol=0, atol=1e-8)
+
+    energies_per_atom = []
+    for structure in (bulk('PbTe', crystalstructure='rocksalt', a=2.5),
+                      bulk('PbTe', crystalstructure='rocksalt', a=2.5, cubic=True).repeat(9)):
+        structure.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt')
+        energies_per_atom.append(structure.get_potential_energy() / len(structure))
+    assert np.isclose(energies_per_atom[0], energies_per_atom[1], rtol=0, atol=1e-9)
 
 
-def test_dftd3_with_more_neighbors_than_the_model_list_holds(PbTe_bulk):
+def test_dftd3_with_a_cutoff_beyond_the_model_cutoff(PbTe_bulk):
     """The correction has a neighbor list of its own, sized by its cutoff.
 
-    A potential cutoff of 13 Å takes in 1188 neighbors per atom, more than the 1000 that the
-    neighbor list of the model holds.
+    A potential cutoff of 13 Å takes in 1188 neighbors per atom, beyond the cutoff of 8 Å of the
+    model.
     The reference values agree with GPUMD to 6e-6 eV and 3e-6 eV/Å.
     """
     PbTe_bulk.calc = CPUNEP('tests/nep_models/nep4_PbTe.txt',
@@ -2734,7 +2748,7 @@ def test_dftd3_with_more_neighbors_than_the_model_list_holds(PbTe_bulk):
     assert np.allclose(PbTe_bulk.get_forces(), expected_forces, rtol=0, atol=1e-8)
 
 
-def test_dftd3_with_more_neighbors_than_the_model_list_holds_in_a_large_cell():
+def test_dftd3_with_a_cutoff_beyond_the_model_cutoff_in_a_large_cell():
     """A cell large enough to be divided into bins has the energy per atom of the primitive cell.
 
     The cutoffs take in 1188 neighbors per atom.

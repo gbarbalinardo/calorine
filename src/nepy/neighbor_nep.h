@@ -32,24 +32,8 @@ heat transport, Phys. Rev. B. 104, 104309 (2021).
 std::vector<double> wrap_positions(
   const int N, const double* box, const bool* pbc, const std::vector<double>& position);
 
-void find_neighbor_list_small_box(
-  const double rc_radial,
-  const double rc_angular,
-  const int N,
-  const int MN, 
-  const std::vector<double>& box,
-  const bool* pbc,
-  const std::vector<double>& position,
-  int* num_cells,
-  double* ebox,
-  std::vector<int>& g_NN_radial,
-  std::vector<int>& g_NL_radial,
-  std::vector<int>& g_NN_angular,
-  std::vector<int>& g_NL_angular,
-  std::vector<double>& r12);
-
-// Builds the lists like find_neighbor_list_small_box, with as many neighbors per atom as the
-// structure has. MN is the number of neighbors per atom that the buffers hold, which is raised
+// Builds the radial and angular neighbor lists, with as many neighbors per atom as the structure
+// has. MN is the number of neighbors per atom that the buffers hold, which is raised
 // where needed and never lowered, and the buffers are resized to N * MN.
 void find_growing_neighbor_list_small_box(
   const double rc_radial,
