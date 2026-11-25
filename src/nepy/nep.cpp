@@ -2863,11 +2863,6 @@ void NEP::construct_table(double* parameters)
 void NEP::allocate_memory(const int N)
 {
   if (num_atoms < N) {
-    NN_radial.resize(N);
-    NL_radial.resize(N * MN);
-    NN_angular.resize(N);
-    NL_angular.resize(N * MN);
-    r12.resize(N * MN * 6);
     Fp.resize(N * annmb.dim);
     sum_fxyz.resize(N * (paramb.n_max_angular + 1) * NUM_OF_ABC);
     if (paramb.charge_mode > 0) {
@@ -2906,8 +2901,6 @@ void NEP::compute(
   }
 
   const std::size_t N = type.size();
-  const int size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -2933,9 +2926,10 @@ void NEP::compute(
     virial[n] = 0.0;
   }
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   if (paramb.vdw) {
     find_descriptor_small_box(
@@ -3011,8 +3005,6 @@ void NEP::compute(
   require_periodic_box(pbc, "qNEP");
 
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3050,9 +3042,10 @@ void NEP::compute(
     bec[n] = 0.0;
   }
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   find_descriptor_small_box(
     true, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
@@ -3251,8 +3244,6 @@ void NEP::find_descriptor(
   std::vector<double>& descriptor)
 {
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3262,9 +3253,10 @@ void NEP::find_descriptor(
 
   allocate_memory(N);
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   if (paramb.charge_mode > 0) {
     find_descriptor_small_box(
@@ -3293,8 +3285,6 @@ void NEP::find_latent_space(
   std::vector<double>& latent_space)
 {
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3304,9 +3294,10 @@ void NEP::find_latent_space(
 
   allocate_memory(N);
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   find_descriptor_small_box(
     false, false, true, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
@@ -3326,8 +3317,6 @@ void NEP::find_B_projection(
   std::vector<double>& B_projection)
 {
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3336,9 +3325,10 @@ void NEP::find_B_projection(
   }
 
   allocate_memory(N);
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   find_descriptor_small_box(
     false, false, false, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
@@ -3362,8 +3352,6 @@ void NEP::find_dipole(
   }
 
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3379,9 +3367,10 @@ void NEP::find_dipole(
     virial[n] = 0.0;
   }
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   find_descriptor_small_box(
     true, false, false, false, paramb, annmb, N, NN_radial.data(), NL_radial.data(),
@@ -3429,8 +3418,6 @@ void NEP::find_polarizability(
   }
 
   const std::size_t N = type.size();
-  const std::size_t size_x12 = N * MN;
-
   if (N * 3 != position.size()) {
     throw std::runtime_error("Type and position sizes are inconsistent.");
   }
@@ -3446,9 +3433,10 @@ void NEP::find_polarizability(
     virial[n] = 0.0;
   }
 
-  find_neighbor_list_small_box(
+  find_growing_neighbor_list_small_box(
     paramb.rc_radial_max, paramb.rc_angular_max, N, MN, box, pbc, position, num_cells, ebox, NN_radial, NL_radial,
     NN_angular, NL_angular, r12);
+  const std::size_t size_x12 = N * MN;
 
   find_descriptor_small_box(
     true, false, false, true, paramb, annmb, N, NN_radial.data(), NL_radial.data(),

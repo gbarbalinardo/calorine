@@ -556,33 +556,6 @@ int find_neighbor_list(
 
 } // namespace
 
-void find_neighbor_list_small_box(
-  const double rc_radial,
-  const double rc_angular,
-  const int N,
-  const int MN,
-  const std::vector<double>& box,
-  const bool* pbc,
-  const std::vector<double>& position,
-  int* num_cells,
-  double* ebox,
-  std::vector<int>& g_NN_radial,
-  std::vector<int>& g_NL_radial,
-  std::vector<int>& g_NN_angular,
-  std::vector<int>& g_NL_angular,
-  std::vector<double>& r12)
-{
-  const int needed = find_neighbor_list(
-    rc_radial, rc_angular, N, MN, box, pbc, position, num_cells, ebox, g_NN_radial, g_NL_radial,
-    g_NN_angular, g_NL_angular, r12);
-  if (needed > MN) {
-    throw std::runtime_error(
-      "An atom has " + std::to_string(needed) +
-      " neighbors within the cutoff, which exceeds the " + std::to_string(MN) +
-      " neighbors per atom that the neighbor list holds. Reduce the cutoff.");
-  }
-}
-
 void find_growing_neighbor_list_small_box(
   const double rc_radial,
   const double rc_angular,

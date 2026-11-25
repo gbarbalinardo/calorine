@@ -224,6 +224,8 @@ public:
   Charge_Para charge_para;
   EwaldNep ewald;
   DFTD3 dftd3;
+  // number of neighbors per atom that the neighbor lists hold
+  int MN = 0;
   std::vector<int> NN_radial, NL_radial, NN_angular, NL_angular;
   std::vector<double> r12;
   std::vector<double> Fp;
