@@ -25,10 +25,15 @@ whether :attr:`volume` is supplied for normalization.
 
 Quantum corrections
 -------------------
-The spectra from classical MD can be corrected for quantum statistics via
-:func:`apply_quantum_correction`.  The correction factors differ by scattering
-order (M. Cardona, *Topics in Applied Physics*, Vol. 50 (Springer, 1982);
-Rosander *et al.*, PRB **111**, 064107 (2025)).
+:func:`get_ir_spectrum` and :func:`get_dielectric_function` compute the dielectric
+response through the classical fluctuation-dissipation theorem.
+For a harmonic system the result equals the first-order quantum response.
+The Raman line shapes of :func:`get_raman_spectrum` are classical correlation
+functions.
+:func:`apply_quantum_correction` converts them into the line shapes of Stokes
+scattering.
+The correction factors differ by scattering order (M. Cardona, *Topics in Applied
+Physics*, Vol. 50 (Springer, 1982); Rosander *et al.*, PRB **111**, 064107 (2025)).
 """
 
 import warnings
@@ -370,6 +375,12 @@ def get_raman_spectrum(
         :math:`\mathrm{FT}[\langle\mathrm{Tr}[\beta(0)\beta(t)]\rangle]`).
         If both polarization vectors are given, also contains
         ``raman_polarized``.
+        The Raman columns hold the classical line shape :math:`C(\omega)`.
+        :func:`apply_quantum_correction` converts it into the line shape of
+        Stokes scattering.
+        The reduced Raman spectrum :math:`\omega I(\omega) / [n(\omega) + 1]`, with
+        the Stokes line shape :math:`I(\omega)` and the Bose-Einstein occupation
+        :math:`n(\omega)`, is proportional to :math:`\omega^2 C(\omega)`.
     """
     missing = [c for c in _POLARIZABILITY_COLUMNS if c not in polarizability.columns]
     if missing:
@@ -442,12 +453,22 @@ def apply_quantum_correction(
     order: str = 'first',
     force: bool = False,
 ) -> DataFrame:
-    r"""Apply a quantum correction to a classically computed spectrum.
+    r"""Apply a quantum correction to a classical Raman line shape.
 
-    Classical MD underestimates spectral intensities because it samples the
-    classical Boltzmann distribution rather than the Bose-Einstein distribution.
-    The correction factor depends on the scattering order and mode type
+    The Raman line shape from classical MD is the Fourier transform of a
+    classical correlation function.
+    The correction factor converts it into the line shape of Stokes scattering,
+    for comparison with measured Stokes intensities.
+    The factor depends on the scattering order and mode type
     [Cardona1982]_ [Rosander2025]_.
+
+    The function accepts a column whose name starts with ``raman_`` and does not
+    end with ``_qm``, the suffix of a corrected column.
+    The dielectric response from :func:`get_ir_spectrum` and
+    :func:`get_dielectric_function`, and the quantities derived from it, follow
+    from the classical fluctuation-dissipation theorem.
+    For a harmonic system it gives the first-order quantum response without a
+    correction.
 
     Parameters
     ----------
@@ -458,17 +479,19 @@ def apply_quantum_correction(
         Temperature in K.
     column
         Name of the spectral column to correct (e.g. ``'raman_isotropic'``,
-        ``'ir_intensity'``, ``'epsilon_imag'``).
+        ``'raman_polarized'``).
     order
         Correction type:
 
         ``'first'``
-            First-order scattering (IR absorption and first-order Raman):
+            First-order Raman scattering:
             :math:`f = \beta\hbar\omega / (1 - e^{-\beta\hbar\omega})`.
         ``'overtone'``
             Second-order overtone (same mode, :math:`\omega_1 = \omega/2`):
-            :math:`f = [y/(1 - e^{-y})]^2 (2 - e^{-y})` with
-            :math:`y = \beta\hbar\omega/2`.
+            :math:`f = [y/(1 - e^{-y})]^2` with :math:`y = \beta\hbar\omega/2`.
+            This is the thermal average of the Stokes weight :math:`(n + 1)(n + 2)`
+            of a harmonic mode over the classical weight, and equals the factor of
+            ``'combination'``.
         ``'combination'``
             Second-order combination band upper bound
             (:math:`\omega_1 = \omega_2 = \omega/2`):
@@ -490,10 +513,21 @@ def apply_quantum_correction(
        Physics*, Vol. 50, edited by M. Cardona and G. Güntherodt
        (Springer, Berlin, 1982).
     .. [Rosander2025] Rosander *et al.*, Phys. Rev. B **111**, 064107 (2025),
-       Supp. Eqs. S5, S7, S10.
+       Supp. Eqs. S5 and S10.
     """
     if order not in ('first', 'overtone', 'combination'):
         raise ValueError("order must be 'first', 'overtone', or 'combination'")
+
+    if not column.startswith('raman_'):
+        raise ValueError(
+            f"column '{column}' is not a Raman line shape. "
+            'The dielectric response follows from the classical fluctuation-dissipation '
+            'theorem, which for a harmonic system gives the first-order quantum response '
+            'without a correction'
+        )
+
+    if column.endswith('_qm'):
+        raise ValueError(f"column '{column}' is already corrected")
 
     if not force and column + '_qm' in df.columns:
         raise ValueError(
@@ -508,12 +542,7 @@ def apply_quantum_correction(
         if order == 'first':
             # f = beta*hbar*omega / (1 - exp(-beta*hbar*omega))
             factor = np.where(x > 0, x / (1.0 - np.exp(-x)), 1.0)
-        elif order == 'overtone':
-            # f = [y/(1-exp(-y))]**2 * (2-exp(-y)),  y = beta*hbar*omega/2
-            y = x / 2.0
-            base = np.where(y > 0, y / (1.0 - np.exp(-y)), 1.0)
-            factor = base ** 2 * np.where(y > 0, 2.0 - np.exp(-y), 1.0)
-        else:  # combination
+        else:  # overtone and combination
             # f = [y/(1-exp(-y))]**2,  y = beta*hbar*omega/2
             y = x / 2.0
             base = np.where(y > 0, y / (1.0 - np.exp(-y)), 1.0)

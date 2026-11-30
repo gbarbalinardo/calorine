@@ -6,8 +6,9 @@ import pytest
 from ase.units import _e as e_SI, _eps0 as eps0_SI, _k as kB_SI
 from pandas import DataFrame
 
-from calorine.tools import (apply_quantum_correction, get_dielectric_function,
-                            get_ir_spectrum, get_raman_spectrum)
+from calorine.tools import (apply_quantum_correction, get_absorption_coefficient,
+                            get_dielectric_function, get_ir_spectrum, get_raman_spectrum,
+                            get_refractive_index)
 
 cwd = os.path.dirname(os.path.abspath(__file__))
 
@@ -385,15 +386,19 @@ def test_qc_first_order_formula(raman_for_qc):
 
 
 def test_qc_orders_differ(raman_for_qc):
-    """The three correction orders should give different results."""
+    """The first-order factor differs from the second-order ones."""
     r1 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='first')
-    r2 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='overtone')
     r3 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='combination')
     # Use atol=0 so tiny spectral values are compared relatively, not swamped by default atol.
     assert not np.allclose(r1['raman_isotropic_qm'].to_numpy(),
-                           r2['raman_isotropic_qm'].to_numpy(), atol=0, rtol=1e-3)
-    assert not np.allclose(r2['raman_isotropic_qm'].to_numpy(),
                            r3['raman_isotropic_qm'].to_numpy(), atol=0, rtol=1e-3)
+
+
+def test_qc_overtone_equals_combination_upper_bound(raman_for_qc):
+    r2 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='overtone')
+    r3 = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='combination')
+    assert np.allclose(r2['raman_isotropic_qm'].to_numpy(),
+                       r3['raman_isotropic_qm'].to_numpy(), atol=0, rtol=1e-12)
 
 
 def test_qc_invalid_order_raises(raman_for_qc):
@@ -401,17 +406,24 @@ def test_qc_invalid_order_raises(raman_for_qc):
         apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='bad')
 
 
-def test_qc_works_on_ir(sinusoidal_dipole):
+def test_qc_refuses_ir_intensity(sinusoidal_dipole):
     df = get_ir_spectrum(sinusoidal_dipole, column='mu')
-    result = apply_quantum_correction(df, _TEMP, 'ir_intensity')
-    assert 'ir_intensity_qm' in result.columns
-    assert np.isfinite(result['ir_intensity_qm'].to_numpy()).all()
+    with pytest.raises(ValueError, match='fluctuation-dissipation'):
+        apply_quantum_correction(df, _TEMP, 'ir_intensity')
 
 
 def test_qc_raises_if_already_corrected(raman_for_qc):
     result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic')
     with pytest.raises(ValueError, match='already exists'):
         apply_quantum_correction(result, _TEMP, 'raman_isotropic')
+
+
+def test_qc_refuses_corrected_column(raman_for_qc):
+    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic')
+    with pytest.raises(ValueError, match='already corrected'):
+        apply_quantum_correction(result, _TEMP, 'raman_isotropic_qm')
+    with pytest.raises(ValueError, match='already corrected'):
+        apply_quantum_correction(result, _TEMP, 'raman_isotropic_qm', force=True)
 
 
 def test_qc_force_override(raman_for_qc):
@@ -468,24 +480,78 @@ def test_raman_window_size_default_exceeds_trajectory_raises(sinusoidal_polariza
         get_raman_spectrum(sinusoidal_polarizability, _DT, t_sigma=3.0)
 
 
-def test_qc_works_on_epsilon_imag(sinusoidal_dipole):
+@pytest.mark.parametrize('column', ['epsilon_imag', 'conductivity'])
+def test_qc_refuses_dielectric_response(sinusoidal_dipole, column):
     df = get_ir_spectrum(sinusoidal_dipole, volume=_VOL, temperature=_TEMP, column='mu')
-    result = apply_quantum_correction(df, _TEMP, 'epsilon_imag')
-    assert 'epsilon_imag_qm' in result.columns
-    assert np.isfinite(result['epsilon_imag_qm'].to_numpy()).all()
+    with pytest.raises(ValueError, match='fluctuation-dissipation'):
+        apply_quantum_correction(df, _TEMP, column)
+    with pytest.raises(ValueError, match='fluctuation-dissipation'):
+        apply_quantum_correction(df, _TEMP, column, force=True)
 
 
-def test_qc_overtone_formula(raman_for_qc):
+def test_qc_refuses_dielectric_tensor_components(sinusoidal_dipole):
+    df = get_dielectric_function(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                                 column='mu')
+    for column in ['epsilon_imag_xx', 'conductivity_xy']:
+        with pytest.raises(ValueError, match='fluctuation-dissipation'):
+            apply_quantum_correction(df, _TEMP, column)
+
+
+@pytest.mark.parametrize('column', ['refractive_index_imag_xx', 'absorption_coefficient_xx'])
+def test_qc_refuses_columns_derived_from_dielectric_function(sinusoidal_dipole, column):
+    df = get_dielectric_function(sinusoidal_dipole, volume=_VOL, temperature=_TEMP,
+                                 column='mu')
+    df = get_absorption_coefficient(get_refractive_index(df))
+    assert column in df.columns
+    with pytest.raises(ValueError, match='Raman'):
+        apply_quantum_correction(df, _TEMP, column)
+
+
+@pytest.mark.parametrize('temperature', [10, 300, 3000])
+def test_ir_spectrum_of_harmonic_oscillator_satisfies_sum_rule(temperature):
+    """The classical epsilon_imag of a harmonic oscillator equals the quantum one.
+
+    For a charge q of mass m bound harmonically in a volume V, both the classical and the
+    quantum response satisfy the f-sum rule
+    int_0^inf omega eps2(omega) d omega = pi n q^2 / (2 eps0 m) with n = 1 / V,
+    independent of the temperature and of the frequency of the oscillator.
+    """
+    from ase.units import _amu as amu_SI
+    charge = 1.0  # e
+    mass = 2.0  # amu
+    frequency = 20.0  # THz
+    volume = 1000.0  # Å^3
+    omega0 = 2 * np.pi * frequency * 1e12  # rad/s
+    # A single trajectory with the thermal mean square displacement kB T / (m omega0^2)
+    amplitude = np.sqrt(2 * kB_SI * temperature / (mass * amu_SI)) / omega0 * 1e10  # Å
+    t = np.arange(20000) * _DT
+    displacement = amplitude * np.cos(2 * np.pi * frequency * t)
+    dipole = charge * displacement
+    df = DataFrame({'time_ps': t, 'dipole_x': dipole, 'dipole_y': dipole, 'dipole_z': dipole})
+    ir = get_ir_spectrum(df, volume=volume, temperature=temperature, column='mu',
+                         t_sigma=2.0)
+    omega = ir['angular_frequency'].to_numpy() * 1e12  # rad/s
+    integral = np.trapezoid(omega * ir['epsilon_imag'].to_numpy(), omega)
+    expected = (np.pi * (charge * e_SI) ** 2
+                / (2 * eps0_SI * mass * amu_SI * volume * 1e-30))
+    assert np.isclose(integral, expected, rtol=1e-2)
+
+
+@pytest.mark.parametrize('y', [0.1, 1.0, 5.0])
+def test_qc_overtone_matches_bose_weighted_sum(y):
+    """The overtone factor is the Stokes weight of Q^2 at 2 omega1 over the classical one.
+
+    In units of hbar / (2 m omega1) and k_B T / (m omega1^2), the quantum weight is
+    sum_n p_n (n + 1)(n + 2) and the classical one of a Gaussian Q is 2 / y^2.
+    """
     from ase.units import _k as kB, _hbar as hbar
-    result = apply_quantum_correction(raman_for_qc, _TEMP, 'raman_isotropic', order='overtone')
-    idx = len(raman_for_qc) // 3
-    w = raman_for_qc['angular_frequency'].iloc[idx] * 1e12  # THz → rad/s
-    y = hbar * w / (2 * kB * _TEMP)
-    base = y / (1.0 - np.exp(-y))
-    expected = base ** 2 * (2.0 - np.exp(-y))
-    actual = (result['raman_isotropic_qm'].iloc[idx]
-              / raman_for_qc['raman_isotropic'].iloc[idx])
-    assert np.isclose(actual, expected, rtol=1e-10)
+    omega = 2 * y * kB * _TEMP / hbar  # rad/s, with y = beta hbar omega / 2
+    df = DataFrame({'angular_frequency': [omega * 1e-12], 'raman_overtone': [1.0]})
+    result = apply_quantum_correction(df, _TEMP, 'raman_overtone', order='overtone')
+    n = np.arange(int(100 / y))
+    probability = (1 - np.exp(-y)) * np.exp(-n * y)
+    expected = np.sum(probability * (n + 1) * (n + 2)) / (2 / y ** 2)
+    assert np.isclose(result['raman_overtone_qm'].iloc[0], expected, rtol=1e-10)
 
 
 def test_qc_combination_formula(raman_for_qc):
