@@ -2260,6 +2260,10 @@ class Model:
         explicitly afterwards if you want to re-open the SNES search width for
         the surviving parameters before continuing training.
 
+        Typewise cutoffs are pruned to the remaining species.
+        The cutoffs of a single remaining species are global cutoffs, which is how ``nep.txt``
+        holds them.
+
         Parameters
         ----------
         species
@@ -2315,6 +2319,9 @@ class Model:
             indices = [i for i, t in enumerate(self.types) if t not in species]
             new.radial_cutoff = [self.radial_cutoff[i] for i in indices]
             new.angular_cutoff = [self.angular_cutoff[i] for i in indices]
+            # nep.txt holds the cutoffs of a single species as global cutoffs
+            if len(indices) == 1:
+                new.radial_cutoff, new.angular_cutoff = new.radial_cutoff[0], new.angular_cutoff[0]
 
         # Prune restart parameters to match; survivors are left untouched
         if new.restart_parameters is not None:
@@ -2452,12 +2459,13 @@ class Model:
         species
             New species names to add. Appended to ``types`` in the order given.
         radial_cutoff
-            Radial cutoff(s) for the new species, in Å. Required when the model
-            uses typewise cutoffs (i.e. ``isinstance(model.radial_cutoff, list)``
-            is ``True``). Pass a single float or a list with one value per new
-            species.
+            Radial cutoff(s) for the new species, in Å, as a single float or a list with
+            one value per new species.
+            Required when the model uses typewise cutoffs.
+            Given for a model with global cutoffs, it turns them into typewise cutoffs,
+            with the global values for the species already in the model.
         angular_cutoff
-            Angular cutoff(s) for the new species, in Å. Same requirements as
+            Angular cutoff(s) for the new species, in Å. Given together with
             ``radial_cutoff``.
         seed
             Seed for the random number generator used to draw the initial ``mu``
@@ -2473,9 +2481,9 @@ class Model:
         ValueError
             If the model version is not 4, if the model has two hidden layers, if
             ``restart_parameters`` are not loaded, if any species is already in the
-            model, if typewise cutoffs are used and ``radial_cutoff``/``angular_cutoff``
-            are not provided, or if the model has a flexible ZBL potential, which has
-            no parameters for the pairs the new species form.
+            model, if only one of ``radial_cutoff`` and ``angular_cutoff`` is given, if
+            typewise cutoffs are used and neither is given, or if the model has a flexible
+            ZBL potential, which has no parameters for the pairs the new species form.
         """
         if self.version != 4:
             raise ValueError(
@@ -2496,13 +2504,14 @@ class Model:
                 'Pass restart_file= to read_model() or call model.read_restart() first.'
             )
 
-        uses_typewise = isinstance(self.radial_cutoff, list)
-        if uses_typewise:
-            if radial_cutoff is None or angular_cutoff is None:
-                raise ValueError(
-                    'Model uses typewise cutoffs; provide radial_cutoff and angular_cutoff '
-                    'for the new species.'
-                )
+        if (radial_cutoff is None) != (angular_cutoff is None):
+            raise ValueError('Provide both radial_cutoff and angular_cutoff, or neither.')
+        if isinstance(self.radial_cutoff, list) and radial_cutoff is None:
+            raise ValueError(
+                'Model uses typewise cutoffs; provide radial_cutoff and angular_cutoff '
+                'for the new species.'
+            )
+        if radial_cutoff is not None:
             rc_list = ([radial_cutoff] * len(species)
                        if isinstance(radial_cutoff, (int, float)) else list(radial_cutoff))
             ac_list = ([angular_cutoff] * len(species)
@@ -2565,9 +2574,14 @@ class Model:
         new.types = tuple(all_types_after)
         if new.energy_reference is not None:
             new.energy_reference.update({s_new: 0.0 for s_new in species})
-        if uses_typewise:
-            new.radial_cutoff = list(self.radial_cutoff) + rc_list
-            new.angular_cutoff = list(self.angular_cutoff) + ac_list
+        if radial_cutoff is not None:
+            if isinstance(self.radial_cutoff, list):
+                new.radial_cutoff = list(self.radial_cutoff) + rc_list
+                new.angular_cutoff = list(self.angular_cutoff) + ac_list
+            else:
+                n_types = len(self.types)
+                new.radial_cutoff = [self.radial_cutoff] * n_types + rc_list
+                new.angular_cutoff = [self.angular_cutoff] * n_types + ac_list
 
         # Step 4: Recalculate parameter counts
         _recalculate_parameter_counts(new)
@@ -3561,7 +3575,9 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         raise ValueError('Invalid model file; cutoff values must be finite')
     data['max_neighbors_radial'] = int(data['cutoff'][-2])
     data['max_neighbors_angular'] = int(data['cutoff'][-1])
-    if len(data['cutoff']) == 2*N_types+2:
+    # The four values of a model with one species are global cutoffs, as NEP_Model_File of GPUMD
+    # reads them.
+    if len(data['cutoff']) == 2*N_types+2 and N_types > 1:
         # Typewise cutoffs: radial are even, angular are odd
         data['radial_cutoff'] = [data['cutoff'][i*2] for i in range(N_types)]
         data['angular_cutoff'] = [data['cutoff'][i*2+1] for i in range(N_types)]

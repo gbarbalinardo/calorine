@@ -1936,7 +1936,8 @@ def test_remove_species_charge_model_parameter_counts(tmp_path):
 
 
 def test_remove_species_typewise_cutoffs():
-    """remove_species() on a typewise-cutoff model must prune the cutoff lists."""
+    """remove_species() on a typewise-cutoff model keeps the cutoffs of the remaining species,
+    as global cutoffs for a single species."""
     m = read_model(
         'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
         restart_file=NEP4_RESTART,
@@ -1949,10 +1950,8 @@ def test_remove_species_typewise_cutoffs():
 
     result = m.remove_species(['Te'])
 
-    assert isinstance(result.radial_cutoff, list)
-    assert len(result.radial_cutoff) == 1
-    assert result.radial_cutoff[0] == pb_rc  # Pb keeps its own cutoff, not Te's
-    assert result.radial_cutoff[0] != te_rc or te_rc == pb_rc
+    assert result.radial_cutoff == pb_rc  # Pb keeps its own cutoff, not Te's
+    assert result.radial_cutoff != te_rc or te_rc == pb_rc
 
 
 def test_remove_species_typewise_cutoffs_roundtrip(tmp_path):
@@ -2299,6 +2298,31 @@ def test_add_species_typewise_cutoffs():
     assert len(new.radial_cutoff) == len(m.types) + 1
     assert new.radial_cutoff[-1] == 7.5
     assert new.angular_cutoff[-1] == 5.0
+
+
+def test_add_species_cutoffs_turn_global_cutoffs_typewise():
+    """add_species with cutoffs turns global cutoffs into typewise cutoffs."""
+    m = read_model(
+        'tests/nep_models/nep4_v3.9.5_PbTe_typewise_cutoffs.txt',
+        restart_file=NEP4_RESTART,
+    )
+    reduced = m.keep_species(['Pb'])
+    assert reduced.radial_cutoff == 6.0
+    new = reduced.add_species(['Bi'], radial_cutoff=7.5, angular_cutoff=5.0)
+    assert new.radial_cutoff == [6.0, 7.5]
+    assert new.angular_cutoff == [3.0, 5.0]
+
+    m = _load_nep4()
+    assert m.add_species(['Bi']).radial_cutoff == 8.0
+    new = m.add_species(['Bi'], radial_cutoff=7.5, angular_cutoff=5.0)
+    assert new.radial_cutoff == [8.0, 8.0, 7.5]
+    assert new.angular_cutoff == [4.0, 4.0, 5.0]
+
+
+def test_add_species_errors_one_cutoff():
+    m = _load_nep4()
+    with pytest.raises(ValueError, match='both radial_cutoff and angular_cutoff'):
+        m.add_species(['Bi'], radial_cutoff=7.5)
 
 
 def test_add_species_errors_already_present():
