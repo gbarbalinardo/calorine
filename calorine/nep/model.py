@@ -675,8 +675,10 @@ def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: 
         l_max=(read_integer('l_max', 0, 2, 8),) + tuple(
             read_integer('l_max', index, 0, 2 if index == 1 else 1)
             for index in range(1, len(l_max))),
-        ANN=(read_integer('ann', 0, 1, 120), read_integer('ann', 1, 0, 120)),
+        ANN=(read_integer('ann', 0, 1, _MAX_NEURON), read_integer('ann', 1, 0, 120)),
     )
+    if values['ANN'][0] > 120 and values['ANN'][1] > 0:
+        fail('ann allows at most 120 neurons per layer with two hidden layers')
     if values['l_max'][1] == 1:
         fail('the q_222 value in l_max must be 0 or 2')
     if 'energy_reference' in fields:
@@ -1383,6 +1385,8 @@ _HIGHER_BODY_TERMS = ('l_max_4b', 'l_max_5b', 'has_q_112', 'has_q_123', 'has_q_2
 # temperature of a temperature model. The nep executable of GPUMD reads at most 103 and 90.
 _MAX_N_DESCRIPTOR = 150
 _MAX_N_DESCRIPTOR_ANGULAR = 135
+# MAX_NEURON in src/nepy/nep_utilities.h, the neurons of one hidden layer in format 1 of nep.txt.
+_MAX_NEURON = 300
 
 
 def _resolve_higher_body_terms(model: 'Model', requested: Iterable) -> list[int]:
@@ -3216,9 +3220,10 @@ class Model:
             is not of type ``potential`` or comes with a non-positive
             ``sqrt_epsilon_infinity``, or if the augmented model would have more than 150
             network inputs or more than 135 angular descriptor components, the limits of
-            the ``gpumd`` executable of GPUMD and of CPUNEP.
+            the ``gpumd`` executable of GPUMD and of CPUNEP, or more than 300 neurons, the
+            limit of format 1 of ``nep.txt`` and of CPUNEP.
             The ``nep`` executable of GPUMD trains models of at most 103 descriptor
-            components, 90 of them angular.
+            components, 90 of them angular, and of at most 120 neurons.
         NotImplementedError
             If ``charge_head=True`` on a model with a van der Waals term.
         """
@@ -3282,6 +3287,11 @@ class Model:
                 f'{new_n_desc_angular} of them angular; the gpumd executable of GPUMD and '
                 f'CPUNEP support at most {max_n_desc}, {_MAX_N_DESCRIPTOR_ANGULAR} of them '
                 'angular.'
+            )
+        if new_n_neuron > _MAX_NEURON:
+            raise ValueError(
+                f'The augmented model would have {new_n_neuron} neurons; format 1 of nep.txt '
+                f'and CPUNEP support at most {_MAX_NEURON}.'
             )
         delta_neuron = new_n_neuron - self.n_neuron
         _, kept_in_new = _kept_descriptor_columns(self, new_terms)

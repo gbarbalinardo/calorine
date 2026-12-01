@@ -4615,6 +4615,15 @@ def test_augment_limits_descriptor_of_temperature_model():
         model.augment(l_max_4b=2)
 
 
+def test_augment_limits_neurons():
+    """The augmented model holds at most the 300 neurons that format 1 of nep.txt and CPUNEP
+    hold for one hidden layer."""
+    model = _load_with_restart(NEP4_FILE)
+    assert model.augment(n_neuron=300).n_neuron == 300
+    with pytest.raises(ValueError, match='301 neurons.*at most 300'):
+        model.augment(n_neuron=301)
+
+
 @pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
 def test_cpunep_refuses_two_layer_models(nep_file):
     """The CPU implementation does not support two hidden layers."""

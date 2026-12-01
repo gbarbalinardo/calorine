@@ -379,6 +379,9 @@ def test_values_and_elements_that_gpumd_rejects(tmp_path, change, message):
     ('nep_cm0.txt', 'basis_size', 'basis_size 8 17', 'basis_size requires an integer in'),
     ('nep_cm0.txt', 'basis_size', 'basis_size +8 8', 'basis_size requires an integer in'),
     ('nep_cm0.txt', 'ann', 'ann 0 0', 'ann requires an integer in'),
+    ('nep_cm0.txt', 'ann', 'ann 301 0', r'ann requires an integer in \[1, 300\], got 301'),
+    ('nep_cm0.txt', 'ann', 'ann 121 30',
+     'ann allows at most 120 neurons per layer with two hidden layers'),
 ])
 def test_fields_that_gpumd_rejects(tmp_path, nep_file, line, replacement, message):
     """Fields outside the values and ranges that GPUMD reads are rejected."""

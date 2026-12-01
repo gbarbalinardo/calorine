@@ -2148,8 +2148,11 @@ void check_format_1_fields(const Format1Records& records, const std::size_t num_
     }
   }
   const std::vector<std::string> ann = get_field("ann", 2, 2);
-  read_integer(ann, 1, 1, 120);
-  read_integer(ann, 2, 0, 120);
+  const int num_neurons1 = read_integer(ann, 1, 1, MAX_NEURON);
+  if (read_integer(ann, 2, 0, 120) > 0 && num_neurons1 > 120) {
+    throw_malformed_line(
+      ann, "ann allows at most 120 neurons per layer with two hidden layers.");
+  }
 
   const auto energy_reference = records.fields.find("energy_reference");
   if (energy_reference != records.fields.end()) {
