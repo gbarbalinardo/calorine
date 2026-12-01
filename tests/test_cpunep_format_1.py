@@ -56,22 +56,31 @@ def test_format_1_evaluates_as_the_legacy_file(nep_file):
         np.testing.assert_array_equal(converted[key], legacy[key], err_msg=key)
 
 
-def test_format_1_model_at_the_descriptor_limits_evaluates_as_the_legacy_file(tmp_path):
-    """A model with 150 descriptor components, 135 of them angular, at the largest angular
-    n_max and basis_size of format 1, is written in format 1 and gives the results of the
+@pytest.mark.parametrize('n_max, basis_size, neurons, n_angular', [
+    # 150 descriptor components, 135 of them angular, at the largest angular n_max and basis_size
+    (14, 16, 120, 135),
+    # the largest hidden layer
+    (4, 8, 300, 45),
+])
+def test_format_1_model_at_the_limits_evaluates_as_the_legacy_file(tmp_path, n_max, basis_size,
+                                                                   neurons, n_angular):
+    """A model at the limits of format 1 is written in format 1 and gives the results of the
     legacy file."""
-    n_descriptor = 15 + 15 * 9
-    n_parameters = (n_descriptor + 2) * 120 * 2 + 1 + 2 ** 2 * (15 * 17 + 15 * 17)
+    n_descriptor = n_max + 1 + n_angular
+    n_parameters = ((n_descriptor + 2) * neurons * 2 + 1
+                    + 2 ** 2 * 2 * (n_max + 1) * (basis_size + 1))
     values = np.random.default_rng(42).uniform(-0.1, 0.1, n_parameters)
     legacy = tmp_path / 'legacy.txt'
     legacy.write_text('\n'.join(
-        ['nep4 2 Te Pb', 'cutoff 5 4 100 50', 'n_max 14 14', 'basis_size 16 16', 'l_max 8 2 0',
-         'ANN 120 0'] + [f'{value:.7e}' for value in values] + ['1.0'] * n_descriptor) + '\n')
+        ['nep4 2 Te Pb', 'cutoff 5 4 100 50', f'n_max {n_max} {n_max}',
+         f'basis_size {basis_size} {basis_size}', 'l_max 8 2 0', f'ANN {neurons} 0']
+        + [f'{value:.7e}' for value in values] + ['1.0'] * n_descriptor) + '\n')
     converted = tmp_path / 'nep.txt'
     read_model(legacy).write(converted)
     model = read_model(converted)
-    assert (model.n_max_angular, model.n_basis_angular) == (14, 16)
-    assert (model.n_descriptor_radial, model.n_descriptor_angular) == (15, 135)
+    assert (model.n_max_angular, model.n_basis_angular, model.n_neuron) == (
+        n_max, basis_size, neurons)
+    assert (model.n_descriptor_radial, model.n_descriptor_angular) == (n_max + 1, n_angular)
     structure = _structure(['Te', 'Pb'])
     legacy_results = _results(legacy, structure)
     converted_results = _results(converted, structure)
@@ -235,6 +244,9 @@ def test_first_line_as_gpumd_reads_it(tmp_path):
     ('nep4_PbTe.txt', 'n_max', 'n_max 4 15', "Cannot read '15' as an integer from 0 to 14"),
     ('nep4_PbTe.txt', 'basis_size', 'basis_size 8 17',
      "Cannot read '17' as an integer from 0 to 16"),
+    ('nep4_PbTe.txt', 'ann', 'ann 301 0', "Cannot read '301' as an integer from 1 to 300"),
+    ('nep4_PbTe.txt', 'ann', 'ann 121 30',
+     'ann allows at most 120 neurons per layer with two hidden layers'),
     ('nep4_PbTe.txt', 'basis_size', 'basis_size +8 8', "Cannot read '\\+8' as an integer"),
 ])
 def test_fields_that_gpumd_rejects_raise_in_the_backend(tmp_path, nep_file, line, replacement,

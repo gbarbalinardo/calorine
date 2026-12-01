@@ -18,11 +18,13 @@ from ase.stress import full_3x3_to_voigt_6_stress
 from ase.calculators.calculator import Parameters, PropertyNotImplementedError
 
 import _nepy
+from conftest import latent_space_reference
 from calorine.calculators import CPUNEP, GPUNEP
 from calorine.nep import (
     get_dipole_gradient,
     get_polarizability_gradient,
     get_descriptors,
+    get_latent_space,
     get_potential_forces_and_virials,
     read_model,
 )
@@ -548,8 +550,8 @@ def test_malformed_header_line_raises(tmp_path, index, line, rule, quoted):
     (3, 'basis_size 8 17', 'basis_size_angular should be between 0 and 16', 'basis_size 8 17'),
     (4, 'l_max 9 2 0', 'l_max_3body should be between 0 and 8, got 9', 'l_max 9 2 0'),
     (4, 'l_max 4 2 0 0 0 0 0 1', 'This line should be l_max', 'l_max 4 2 0 0 0 0 0 1'),
-    (5, 'ANN 121 0', 'The number of neurons should be between 1 and 120, got 121', 'ANN 121 0'),
-    (5, 'ANN 0 0', 'The number of neurons should be between 1 and 120, got 0', 'ANN 0 0'),
+    (5, 'ANN 301 0', 'The number of neurons should be between 1 and 300, got 301', 'ANN 301 0'),
+    (5, 'ANN 0 0', 'The number of neurons should be between 1 and 300, got 0', 'ANN 0 0'),
     (5, 'ANN 30 abc', "Cannot read 'abc' as an integer", 'ANN 30 abc'),
     (10, ' -1.0e-02 2.0e-02', 'Each line of the network parameters', '-1.0e-02 2.0e-02'),
     (10, ' -1.0e-02x', 'Each line of the network parameters', '-1.0e-02x'),
@@ -657,6 +659,7 @@ _MANY_TYPES = ['Te', 'Pb'] + [s for s in chemical_symbols[1:95] if s not in ('Te
     (['Te', 'Pb'], (12, 8), (16, 16), (8, 2, 1, 1, 1, 1, 1), 120, False),
     (['Te', 'Pb'], (4, 16), (8, 8), (4, 1, 0), 10, False),
     (['Te', 'Pb'], (4, 4), (8, 8), (8, 0, 0), 10, False),
+    (['Te', 'Pb'], (4, 4), (8, 8), (4, 2, 0), 300, False),
     (_MANY_TYPES[:94], (2, 2), (2, 2), (4, 0, 0), 1, False),
     (_MANY_TYPES[:10], (2, 2), (2, 2), (4, 0, 0), 2, True),
 ])
@@ -665,9 +668,13 @@ def test_model_at_the_limits_is_accepted(
     """A model at the size limits of the fixed arrays loads and evaluates."""
     p = _write_generated_model(
         tmp_path / 'nep.txt', types, n_max, basis_size, l_max, neurons, flexible_zbl)
-    descriptors = get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0),
-                                  model_filename=p)
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+    descriptors = get_descriptors(structure, model_filename=p)
     assert np.all(np.isfinite(descriptors))
+    latent_space = get_latent_space(structure, model_filename=p)
+    assert latent_space.shape == (len(structure), neurons)
+    np.testing.assert_allclose(latent_space, latent_space_reference(structure, p),
+                               rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize('types, n_max, l_max, flexible_zbl, rule', [
