@@ -375,6 +375,8 @@ def test_values_and_elements_that_gpumd_rejects(tmp_path, change, message):
     ('nep_cm0.txt', 'l_max', 'l_max 9 2 0', 'l_max requires an integer in'),
     ('nep_cm0.txt', 'l_max', 'l_max 4 2', 'l_max line must have 3 to 7 entries'),
     ('nep_cm0.txt', 'n_max', 'n_max 16 4', 'n_max requires an integer in'),
+    ('nep_cm0.txt', 'n_max', 'n_max 4 15', 'n_max requires an integer in'),
+    ('nep_cm0.txt', 'basis_size', 'basis_size 8 17', 'basis_size requires an integer in'),
     ('nep_cm0.txt', 'basis_size', 'basis_size +8 8', 'basis_size requires an integer in'),
     ('nep_cm0.txt', 'ann', 'ann 0 0', 'ann requires an integer in'),
 ])

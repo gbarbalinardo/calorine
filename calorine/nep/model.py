@@ -670,8 +670,8 @@ def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: 
     get_values('ann', 2, 2)
     values = dict(
         cutoff=tuple(radii) + tuple(map(float, counts)),
-        n_max=(read_integer('n_max', 0, 0, 15), read_integer('n_max', 1, 0, 12)),
-        basis_size=(read_integer('basis_size', 0, 0, 16), read_integer('basis_size', 1, 0, 12)),
+        n_max=(read_integer('n_max', 0, 0, 15), read_integer('n_max', 1, 0, 14)),
+        basis_size=(read_integer('basis_size', 0, 0, 16), read_integer('basis_size', 1, 0, 16)),
         l_max=(read_integer('l_max', 0, 2, 8),) + tuple(
             read_integer('l_max', index, 0, 2 if index == 1 else 1)
             for index in range(1, len(l_max))),
@@ -1378,11 +1378,11 @@ def _append_filled(array: np.ndarray, count: int, axis: int, fill: float) -> np.
 # n_max_angular + 1 components after the three-body terms (find_q in src/nepy/nep_utilities.h).
 _HIGHER_BODY_TERMS = ('l_max_4b', 'l_max_5b', 'has_q_112', 'has_q_123', 'has_q_233', 'has_q_134')
 
-# MAX_DIM and MAX_DIM_ANGULAR in src/nepy/nep_utilities.h and in GPUMD, which size fixed
-# buffers. MAX_DIM holds the inputs of the network, which include the temperature of a
-# temperature model.
-_MAX_N_DESCRIPTOR = 103
-_MAX_N_DESCRIPTOR_ANGULAR = 90
+# MAX_DIM and MAX_DIM_ANGULAR in src/nepy/nep_utilities.h and in the gpumd executable of GPUMD,
+# which size fixed buffers. MAX_DIM holds the inputs of the network, which include the
+# temperature of a temperature model. The nep executable of GPUMD reads at most 103 and 90.
+_MAX_N_DESCRIPTOR = 150
+_MAX_N_DESCRIPTOR_ANGULAR = 135
 
 
 def _resolve_higher_body_terms(model: 'Model', requested: Iterable) -> list[int]:
@@ -3212,9 +3212,13 @@ class Model:
             ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
             current value, if ``l_max_4b`` is neither 0 nor 2,
             if a higher-body term attempts to
-            disable an already-enabled term, or if ``charge_head=True`` on a model that
+            disable an already-enabled term, if ``charge_head=True`` on a model that
             is not of type ``potential`` or comes with a non-positive
-            ``sqrt_epsilon_infinity``.
+            ``sqrt_epsilon_infinity``, or if the augmented model would have more than 150
+            network inputs or more than 135 angular descriptor components, the limits of
+            the ``gpumd`` executable of GPUMD and of CPUNEP.
+            The ``nep`` executable of GPUMD trains models of at most 103 descriptor
+            components, 90 of them angular.
         NotImplementedError
             If ``charge_head=True`` on a model with a van der Waals term.
         """
@@ -3275,8 +3279,9 @@ class Model:
         if new_n_desc > max_n_desc or new_n_desc_angular > _MAX_N_DESCRIPTOR_ANGULAR:
             raise ValueError(
                 f'The augmented model would have {new_n_desc} descriptor components, '
-                f'{new_n_desc_angular} of them angular; GPUMD and CPUNEP support at most '
-                f'{max_n_desc}, {_MAX_N_DESCRIPTOR_ANGULAR} of them angular.'
+                f'{new_n_desc_angular} of them angular; the gpumd executable of GPUMD and '
+                f'CPUNEP support at most {max_n_desc}, {_MAX_N_DESCRIPTOR_ANGULAR} of them '
+                'angular.'
             )
         delta_neuron = new_n_neuron - self.n_neuron
         _, kept_in_new = _kept_descriptor_columns(self, new_terms)

@@ -540,9 +540,9 @@ def test_malformed_header_line_raises(tmp_path, index, line, rule, quoted):
     (1, 'cutoff 8 inf 74 10', "Cannot read 'inf' as a number", 'cutoff 8 inf 74 10'),
     (1, 'cutoff 8abc 4 74 10', "Cannot read '8abc' as a number", 'cutoff 8abc 4 74 10'),
     (1, 'cutoff 8 4 abc 10', "Cannot read 'abc' as a number", 'cutoff 8 4 abc 10'),
-    (2, 'n_max -5 4', 'n_max_radial should be between 0 and 102, got -5', 'n_max -5 4'),
+    (2, 'n_max -5 4', 'n_max_radial should be between 0 and 149, got -5', 'n_max -5 4'),
     (2, 'n_max 4 17', 'n_max_angular should be between 0 and 16, got 17', 'n_max 4 17'),
-    (2, 'n_max 20 16', 'give 106 descriptor components', 'l_max 4 2 0'),
+    (2, 'n_max 65 16', 'give 151 descriptor components', 'l_max 4 2 0'),
     (2, 'basis_size 4 4', 'This line should start with n_max', 'basis_size 4 4'),
     (3, 'basis_size 17 8', 'basis_size_radial should be between 0 and 16', 'basis_size 17 8'),
     (3, 'basis_size 8 17', 'basis_size_angular should be between 0 and 16', 'basis_size 8 17'),
@@ -651,8 +651,10 @@ _MANY_TYPES = ['Te', 'Pb'] + [s for s in chemical_symbols[1:95] if s not in ('Te
 
 
 @pytest.mark.parametrize('types, n_max, basis_size, l_max, neurons, flexible_zbl', [
-    # 103 descriptor components, 90 of them angular
-    (['Te', 'Pb'], (12, 8), (16, 16), (4, 2, 1, 1, 1, 1, 1), 120, False),
+    # 150 descriptor components, 135 of them angular
+    (['Te', 'Pb'], (14, 14), (16, 16), (8, 2, 0), 120, False),
+    # every higher-body term at the largest l_max, 126 angular components for n_max_angular 8
+    (['Te', 'Pb'], (12, 8), (16, 16), (8, 2, 1, 1, 1, 1, 1), 120, False),
     (['Te', 'Pb'], (4, 16), (8, 8), (4, 1, 0), 10, False),
     (['Te', 'Pb'], (4, 4), (8, 8), (8, 0, 0), 10, False),
     (_MANY_TYPES[:94], (2, 2), (2, 2), (4, 0, 0), 1, False),
@@ -669,8 +671,9 @@ def test_model_at_the_limits_is_accepted(
 
 
 @pytest.mark.parametrize('types, n_max, l_max, flexible_zbl, rule', [
-    (['Te', 'Pb'], (13, 8), (4, 2, 1, 1, 1, 1, 1), False, 'give 104 descriptor components'),
-    (['Te', 'Pb'], (0, 12), (6, 2, 0), False, '92 descriptor components, 91 of them angular'),
+    (['Te', 'Pb'], (15, 14), (8, 2, 0), False, 'give 151 descriptor components'),
+    (['Te', 'Pb'], (0, 16), (8, 0, 0), False,
+     '137 descriptor components, 136 of them angular'),
     (_MANY_TYPES[:11], (2, 2), (4, 0, 0), True,
      'The number of types with flexible ZBL should be between 1 and 10, got 11'),
 ])
@@ -679,6 +682,29 @@ def test_model_beyond_the_limits_raises(tmp_path, types, n_max, l_max, flexible_
     p = _write_generated_model(tmp_path / 'nep.txt', types, n_max, (2, 2), l_max, 2, flexible_zbl)
     with pytest.raises(RuntimeError, match=re.escape(rule)):
         get_descriptors(bulk('PbTe', crystalstructure='rocksalt', a=6.0), model_filename=p)
+
+
+def test_zbl_energy_does_not_depend_on_the_number_of_descriptor_components(tmp_path):
+    """The scalers of 150 descriptor components fit into their array, which would otherwise
+    overrun into the atomic numbers that ZBL reads."""
+    pair = Atoms('TePb', positions=[(0, 0, 0), (0, 0, 1.2)], cell=[30, 30, 30], pbc=True)
+
+    def get_zbl_energy(name, n_max, l_max):
+        energies = []
+        for zbl in (False, True):
+            path = tmp_path / f'{name}_{zbl}.txt'
+            _write_generated_model(path, ['Te', 'Pb'], n_max, (2, 2), l_max, 2)
+            if zbl:
+                path.write_text(path.read_text().replace('nep4 2 Te Pb',
+                                                         'nep4_zbl 2 Te Pb\nzbl 1 2'))
+            pair.calc = CPUNEP(str(path))
+            energies.append(pair.get_potential_energy())
+        return energies[1] - energies[0]
+
+    energy = get_zbl_energy('small', (4, 4), (4, 2, 0))
+    assert energy > 100
+    # 150 descriptor components, 135 of them angular
+    assert np.isclose(get_zbl_energy('large', (14, 14), (8, 2, 0)), energy, rtol=1e-10)
 
 
 def test_header_describing_fewer_values_than_the_file_raises(tmp_path):
