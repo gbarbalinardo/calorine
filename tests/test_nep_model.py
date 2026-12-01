@@ -1820,21 +1820,24 @@ ALL_HIGHER_BODY_TERMS = dict(l_max_5b=1, has_q_112=True, has_q_123=True, has_q_2
 
 
 def test_augment_errors_too_many_descriptor_components():
-    """augment() refuses a model with more than 103 descriptor components, which neither GPUMD
-    nor CPUNEP can evaluate."""
+    """augment() refuses a model with more than 150 descriptor components, which neither the
+    gpumd executable of GPUMD nor CPUNEP can evaluate."""
     m = read_model('tests/nep_models/nep4_dipole_Christian.txt').set_restart_sigma()
-    assert m.augment(**{**ALL_HIGHER_BODY_TERMS, 'has_q_134': None}).n_descriptor_angular == 81
-    with pytest.raises(ValueError, match='106 descriptor components, 90 of them angular'):
+    assert m.augment(**ALL_HIGHER_BODY_TERMS).n_descriptor_angular == 90
+    # No fixture reaches the limit through augment, so the header is edited. The descriptor
+    # then has 61 radial components.
+    m.n_max_radial, m.n_descriptor_radial = 60, 61
+    with pytest.raises(ValueError, match='151 descriptor components, 90 of them angular'):
         m.augment(**ALL_HIGHER_BODY_TERMS)
 
 
 def test_augment_errors_too_many_angular_descriptor_components():
-    """augment() refuses a model with more than 90 angular descriptor components."""
+    """augment() refuses a model with more than 135 angular descriptor components."""
     m = _load_nep4()
     # No fixture reaches the limit through augment, so the header is edited. The descriptor
-    # then has 5 radial and 7 * 14 = 98 angular components.
-    m.l_max_3b, m.n_max_angular = 8, 6
-    with pytest.raises(ValueError, match='103 descriptor components, 98 of them angular'):
+    # then has 5 radial and 10 * 14 = 140 angular components.
+    m.l_max_3b, m.n_max_angular = 8, 9
+    with pytest.raises(ValueError, match='145 descriptor components, 140 of them angular'):
         m.augment(**ALL_HIGHER_BODY_TERMS)
 
 
@@ -4600,14 +4603,15 @@ def test_augment_and_prune_keep_temperature_column_of_temperature_models(nep_fil
 
 
 def test_augment_limits_descriptor_of_temperature_model():
-    """The temperature takes one of the 103 network inputs that GPUMD and CPUNEP hold."""
+    """The temperature takes one of the 150 network inputs that the gpumd executable of GPUMD
+    and CPUNEP hold."""
     model = _load_with_restart(TEMPERATURE_FILES[0])
-    # the augmented descriptor has 103 components, 85 of them angular
+    # the augmented descriptor has 150 components, 85 of them angular
     model.n_max_angular = 16
     model.n_descriptor_angular = 17 * model.l_max_3b
-    model.n_max_radial = 103 - 17 * (model.l_max_3b + 1) - 1
+    model.n_max_radial = 150 - 17 * (model.l_max_3b + 1) - 1
     model.n_descriptor_radial = model.n_max_radial + 1
-    with pytest.raises(ValueError, match='103 descriptor components.*at most 102'):
+    with pytest.raises(ValueError, match='150 descriptor components.*at most 149'):
         model.augment(l_max_4b=2)
 
 

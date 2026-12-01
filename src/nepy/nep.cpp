@@ -2136,10 +2136,10 @@ void check_format_1_fields(const Format1Records& records, const std::size_t num_
 
   const std::vector<std::string> n_max = get_field("n_max", 2, 2);
   read_integer(n_max, 1, 0, 15);
-  read_integer(n_max, 2, 0, 12);
+  read_integer(n_max, 2, 0, 14);
   const std::vector<std::string> basis_size = get_field("basis_size", 2, 2);
   read_integer(basis_size, 1, 0, 16);
-  read_integer(basis_size, 2, 0, 12);
+  read_integer(basis_size, 2, 0, 16);
   const std::vector<std::string> l_max = get_field("l_max", 3, 7);
   read_integer(l_max, 1, 2, 8);
   for (std::size_t n = 2; n < l_max.size(); ++n) {
@@ -2562,6 +2562,9 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
   const int num_temperature_inputs = paramb.model_type == 3 ? 1 : 0;
   const int dim_descriptor = (paramb.n_max_radial + 1) + paramb.dim_angular;
   const int max_dim_descriptor = MAX_DIM - num_temperature_inputs;
+  static_assert(
+    sizeof(paramb.q_scaler) / sizeof(paramb.q_scaler[0]) >= MAX_DIM,
+    "q_scaler holds one value per network input");
   if (paramb.dim_angular > MAX_DIM_ANGULAR || dim_descriptor > max_dim_descriptor) {
     throw_malformed_line(
       tokens, "n_max and l_max give " + std::to_string(dim_descriptor) +

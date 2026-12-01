@@ -378,6 +378,8 @@ the first line and the fields up to the first block, and reads the whole file on
 `model` or `ann` is not among them.
 It leaves the values to the reader that follows, which is the C++ reader in `_setup_nepy`.
 `_read_format_1_fields` reads the fields with the counts and the ranges of `NEP_Model_File`, the floats through both checks and the energy references through `_parse_double`.
+The angular `n_max` reaches 14, which a model of 135 angular descriptor components needs, and the angular `basis_size` 16.
+`ann` takes at most 120 neurons, while `NEP_Model_File` reads up to 300 for one hidden layer.
 `_check_format_1_zbl` compares the ZBL cutoffs after the conversion to single precision, as GPUMD does.
 A block `zbl_parameters` is rejected unless the model uses flexible ZBL, since GPUMD reports it as an unhandled block.
 A restart in format 1 is read as tokens, as `read_nep_restart_file` of GPUMD reads it, with non-negative standard deviations.
@@ -448,8 +450,10 @@ gpumd takes the temperature input from the target temperature of the ensemble
 (`Integrate::temperature1`) uninitialized, so `GPUNEP` refuses 0 K while `CPUNEP` evaluates it.
 `_kept_descriptor_columns` appends the temperature column to the kept columns of both layouts, so
 `augment` and `prune` keep it last in `w0`, its restart entries and `q_scaler`.
-`MAX_DIM` (103) bounds the network inputs, which leaves a temperature model 102 descriptor
+`MAX_DIM` (150) bounds the network inputs, which leaves a temperature model 149 descriptor
 components.
+`MAX_DIM` and `MAX_DIM_ANGULAR` (135) are those of the `gpumd` executable of GPUMD, while its
+`nep` executable reads at most 103 and 90.
 
 `calorine.nep.model.Model` supports architecture manipulation (`add_species`, `remove_species`,
 `keep_species`, `augment`, `prune`, `reorder`, `set_restart_sigma`, `initialize_parameters`).

@@ -50,7 +50,7 @@ public:
     std::size_t num_types_sq = 0;
     std::size_t num_c_radial = 0;
     std::size_t num_types = 0;
-    double q_scaler[140];
+    double q_scaler[150]; // one per network input, MAX_DIM in nep_utilities.h
     int atomic_numbers[94];
     double c6_ref_sqrt[94]; // free-atom sqrt(C6) per type, in sqrt(eV * Angstrom^6)
   };
