@@ -458,3 +458,20 @@ def test_malformed_restart_values(tmp_path, index, replacement, message):
     restart.write_text('\n'.join(lines) + '\n')
     with pytest.raises(IOError, match=message):
         read_model(ENERGY_REFERENCE_MODEL, restart_file=restart)
+
+
+@pytest.mark.parametrize('nep_file, species', [
+    ('qnep_BTO.txt', 'Ba'),
+    ('nep4_PbTe.txt', 'Pb'),
+    ('nep4_v3.9.5_PbTe_typewise_cutoffs.txt', 'Pb'),
+])
+def test_one_species_has_global_cutoffs(tmp_path, nep_file, species):
+    """The four values of the cutoff line of a model with one species are global cutoffs.
+    The model read back is written again as the same file."""
+    model = read_model(f'tests/nep_models/{nep_file}').keep_species([species])
+    model.write(tmp_path / 'nep.txt')
+    read_back = read_model(tmp_path / 'nep.txt')
+    assert read_back.radial_cutoff == model.radial_cutoff
+    assert read_back.angular_cutoff == model.angular_cutoff
+    read_back.write(tmp_path / 'again.txt')
+    assert (tmp_path / 'again.txt').read_text() == (tmp_path / 'nep.txt').read_text()
