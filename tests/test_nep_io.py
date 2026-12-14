@@ -161,6 +161,15 @@ def test_read_nepfile_charge_mode_with_flip_charge(tmpdir):
     assert settings['charge_mode'] == [1, 1]
 
 
+def test_read_nepfile_model_and_flip_charge(tmpdir):
+    """Reads the model name as a string and flip_charge as an integer."""
+    p = tmpdir.join('nep.in')
+    p.write('model qnep1\nflip_charge 1\n')
+    settings = read_nepfile(str(p))
+    assert settings['model'] == 'qnep1'
+    assert settings['flip_charge'] == 1
+
+
 def test_read_nepfile_use_typewise_cutoff_zbl(tmpdir):
     """Reads use_typewise_cutoff_zbl with a factor and as a bare keyword.
 
@@ -1339,6 +1348,36 @@ def test_read_structures_potential(tmpdir, model_type, charge_mode):
                                        s_read.arrays['bec_target'], atol=1e-5)
                     assert np.allclose(s_ref.info['bec_predicted'],
                                        s_read.arrays['bec_predicted'], atol=1e-5)
+
+
+@pytest.mark.parametrize('model_name, model_type, charge_mode', [
+    ('nep', 0, 0),
+    ('nep_temperature', 3, 0),
+    ('nep_dipole', 1, 0),
+    ('nep_polarizability', 2, 0),
+    ('qnep1', 0, 1),
+    ('qnep2', 0, 2),
+])
+def test_read_structures_with_model_keyword(tmpdir, model_name, model_type, charge_mode):
+    """The files to read follow from the keyword model of nep.in."""
+    reference_structures = dict(train=[get_mock_structure() for _ in range(3)], test=[])
+    set_up_output_for_testing(reference_structures, model_type, charge_mode, tmpdir)
+    tmpdir.join('nep.in').write(f'model {model_name}\n')
+    train, _ = read_structures(tmpdir)
+    if model_type == 1:
+        assert 'dipole_predicted' in train[0].info
+    elif model_type == 2:
+        assert 'polarizability_predicted' in train[0].info
+    else:
+        assert 'energy_predicted' in train[0].info
+        assert ('charge_predicted' in train[0].arrays) == (charge_mode > 0)
+
+
+def test_read_structures_unsupported_model_raises(tmpdir):
+    """A model whose output read_structures does not know is refused."""
+    tmpdir.join('nep.in').write('model nep_spin\n')
+    with pytest.raises(ValueError, match='read_structures does not support model nep_spin'):
+        read_structures(tmpdir)
 
 
 # --- read_structures

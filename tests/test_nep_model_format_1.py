@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from calorine.nep import read_model
-from calorine.nep.model import _get_nep_header, _get_network_architecture
+from calorine.nep.model import _get_nep_header
 
 FORMAT_1_DIRECTORY = Path('tests/nep_models/format_1')
 CONVERTED_MODELS = sorted(p.name for p in FORMAT_1_DIRECTORY.glob('*.txt')
@@ -77,7 +77,7 @@ def test_energy_reference_of_a_gpumd_model():
     ('nep_dipole', 'dipole', 0, False),
     ('nep_polarizability', 'polarizability', 0, False),
     ('nep_vdw', 'potential', 0, True),
-    ('qnep2_vdw', 'potential_with_charges', 2, True),
+    ('qnep3_vdw', 'potential_with_charges', 2, True),
 ])
 def test_header_of_each_model(tmp_path, model_name, model_type, charge_mode, vdw):
     """The model field sets the model type, the charge mode and the van der Waals flag."""
@@ -92,30 +92,34 @@ def test_header_of_each_model(tmp_path, model_name, model_type, charge_mode, vdw
     assert (header['model_type'], header['charge_mode'], header['vdw']) == (
         model_type, charge_mode, vdw)
     assert header['types'] == ('Si',)
-    assert _get_network_architecture(filename) == (model_type, 0)
 
 
 def test_header_read_stops_at_the_first_block(tmp_path):
     """The header is read from the fields that precede the first block, and the values of the
     blocks are left to the reader of the whole file."""
-    lines = _format_1_lines('nep4_two_layers_AuCu.txt')
+    lines = _format_1_lines('nep4_PbTe.txt')
     start = next(k for k, line in enumerate(lines) if line.startswith('@ parameters'))
     filename = _write(tmp_path, lines[:start + 1] + ['x'] + lines[start + 2:])
     assert _get_nep_header(filename) == {
-        'version': 4, 'types': ('Au', 'Cu'), 'model_type': 'potential', 'charge_mode': 0,
-        'vdw': False, 'model_token': 'nep', 'ANN': (4, 3)}
-    assert _get_network_architecture(filename) == ('potential', 3)
+        'version': 4, 'types': ('Te', 'Pb'), 'model_type': 'potential', 'charge_mode': 0,
+        'vdw': False, 'model_token': 'nep', 'ANN': (30, 0)}
     with pytest.raises(ValueError, match='followed by "x"'):
         read_model(filename)
 
 
 def test_header_read_with_a_field_after_the_blocks(tmp_path):
     """A field that follows the blocks is found by reading the whole file."""
-    lines = _format_1_lines('nep4_two_layers_AuCu.txt')
+    lines = _format_1_lines('nep4_PbTe.txt')
     ann = next(line for line in lines if line.startswith('ann'))
     filename = _write(tmp_path, [line for line in lines if line != ann] + [ann])
-    assert _get_nep_header(filename)['ANN'] == (4, 3)
-    assert _get_network_architecture(filename) == ('potential', 3)
+    assert _get_nep_header(filename)['ANN'] == (30, 0)
+
+
+def test_header_refuses_a_second_hidden_layer(tmp_path):
+    """GPUMD reads one hidden layer, so the header of format 1 refuses a second one."""
+    lines = _replace(_format_1_lines('nep4_PbTe.txt'), 'ann', 'ann 30 3')
+    with pytest.raises(ValueError, match='ann allows one hidden layer'):
+        _get_nep_header(_write(tmp_path, lines))
 
 
 def _format_1_lines(nep_file='nep_cm0.txt'):
@@ -380,8 +384,7 @@ def test_values_and_elements_that_gpumd_rejects(tmp_path, change, message):
     ('nep_cm0.txt', 'basis_size', 'basis_size +8 8', 'basis_size requires an integer in'),
     ('nep_cm0.txt', 'ann', 'ann 0 0', 'ann requires an integer in'),
     ('nep_cm0.txt', 'ann', 'ann 301 0', r'ann requires an integer in \[1, 300\], got 301'),
-    ('nep_cm0.txt', 'ann', 'ann 121 30',
-     'ann allows at most 120 neurons per layer with two hidden layers'),
+    ('nep_cm0.txt', 'ann', 'ann 30 3', 'ann allows one hidden layer'),
 ])
 def test_fields_that_gpumd_rejects(tmp_path, nep_file, line, replacement, message):
     """Fields outside the values and ranges that GPUMD reads are rejected."""

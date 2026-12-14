@@ -49,18 +49,13 @@ It is thereby possible not only to query but to manipulate the model and write t
 .. autofunction:: calorine.nep.get_latent_space
 .. autofunction:: calorine.nep.read_model
 
-:func:`read_model <calorine.nep.read_model>` reads potentials, charge-aware potentials, dipole and polarizability models, temperature models, and models with two hidden layers.
-It refuses a temperature model with two hidden layers, which ``nep`` evaluates with one hidden layer.
+:func:`read_model <calorine.nep.read_model>` reads potentials, charge-aware potentials, dipole and polarizability models, and temperature models.
+It refuses a model with two hidden layers, which GPUMD does not support, and so do the calculators and the functions that evaluate a model.
 A temperature model has the :attr:`model_type <calorine.nep.model.Model.model_type>` ``'temperature'``.
 It predicts the free energy and takes the temperature as the last input of the network, after the descriptor components.
-A model with two hidden layers holds the number of neurons in the second one in :attr:`n_neuron_second_layer <calorine.nep.model.Model.n_neuron_second_layer>`.
-For both kinds of models :program:`calorine` supports file input and output, meaning ``nep.txt``, ``nep.restart`` and the model keywords of ``nep.in``, together with :meth:`set_restart_sigma <calorine.nep.model.Model.set_restart_sigma>` and :meth:`initialize_parameters <calorine.nep.model.Model.initialize_parameters>`.
-Temperature models are supported throughout, as described below, while a model with two hidden layers is limited to file input and output.
-The CPU implementation, meaning :class:`CPUNEP <calorine.calculators.CPUNEP>`, :func:`get_descriptors <calorine.nep.get_descriptors>` and the other functions that evaluate a model on the CPU, raises a :class:`ValueError` for a model with two hidden layers.
-It evaluates a temperature model at the temperature given by the ``temperature`` argument, which takes precedence over ``atoms.info['temperature']``.
+The CPU implementation, meaning :class:`CPUNEP <calorine.calculators.CPUNEP>`, :func:`get_descriptors <calorine.nep.get_descriptors>` and the other functions that evaluate a model on the CPU, evaluates a temperature model at the temperature given by the ``temperature`` argument, which takes precedence over ``atoms.info['temperature']``.
 The calculators report the free energy as both ``energy`` and ``free_energy``, and the forces and the stress are its derivatives at fixed temperature.
 The descriptor of a temperature model, as returned by :func:`get_descriptors <calorine.nep.get_descriptors>`, leaves out the temperature input.
-:class:`GPUNEP <calorine.calculators.GPUNEP>` raises a :class:`ValueError` for a model with two hidden layers, since ``gpumd`` reads one hidden layer.
 ``gpumd`` takes the temperature input of a temperature model from the target temperature of the ensemble.
 The single point of :class:`GPUNEP <calorine.calculators.GPUNEP>` therefore runs as ``nvt_ber`` at the temperature, which has to be positive, and :meth:`run_custom_md <calorine.calculators.GPUNEP.run_custom_md>` takes it from the ensemble in its parameters.
 
@@ -79,8 +74,7 @@ The network architecture can be extended or reduced via
 These two methods also cover two architectural special cases.
 A ``potential`` model can be promoted to a charge-aware ``potential_with_charges`` (qNEP) model by passing ``charge_head=True`` together with the desired :attr:`charge_mode <calorine.nep.model.Model.charge_mode>` (``1`` or ``2``, selecting between two Ewald-summation variants).
 Higher-body descriptor terms (``has_q_112``, ``has_q_123``, ``has_q_233``, ``has_q_134``) can be added or removed alongside the angular cutoff order (:attr:`l_max_3b/4b/5b <calorine.nep.model.Model.l_max_3b>`).
-``add_species``, ``remove_species``, ``keep_species``, ``reorder``, ``augment`` and ``prune`` support models with one hidden layer, and raise a :class:`ValueError` for a model with two hidden layers.
-They keep the temperature input of a temperature model as the last column of ``w0``, after the descriptor components.
+``add_species``, ``remove_species``, ``keep_species``, ``reorder``, ``augment`` and ``prune`` keep the temperature input of a temperature model as the last column of ``w0``, after the descriptor components.
 
 ``add_species`` and ``augment`` require the optimizer state of the model (:attr:`restart_parameters <calorine.nep.model.Model.restart_parameters>`, the SNES mean/sigma values) to already be loaded, since they must extend it with entries for the parameters they create.
 This state is read alongside ``nep.txt`` by passing ``restart_file=...`` to :func:`read_model <calorine.nep.read_model>` (or via a separate call to :meth:`Model.read_restart <calorine.nep.model.Model.read_restart>`).
@@ -145,8 +139,8 @@ The ``nep`` executable checks the two against each other and refuses to run if t
     model.write('nep.txt')
     model.write_nepfile('nep.in')
 
-The keywords covered this way are ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max`` and ``neuron``, together with ``zbl`` and ``use_typewise_cutoff_zbl`` for a model with ZBL repulsion, and ``charge_mode`` for a charge-aware model.
-``neuron`` carries the number of neurons in both hidden layers for a model with two, and ``model_type`` is 3 for a temperature model.
+The keywords covered this way are ``version``, ``model``, ``type``, ``cutoff``, ``n_max``, ``basis_size``, ``l_max`` and ``neuron``, together with ``zbl`` and ``use_typewise_cutoff_zbl`` for a model with ZBL repulsion.
+``model`` selects the model by the name that ``nep.txt`` holds, such as ``nep_dipole`` or ``qnep1``.
 They are also available on their own via :attr:`Model.training_parameters <calorine.nep.model.Model.training_parameters>`.
 
 A file written like that carries no training parameters at all, since the model does not record them.
@@ -155,18 +149,22 @@ To keep the ones from an earlier run, read that ``nep.in`` with :func:`read_nepf
     parameters = read_nepfile('previous/nep.in')
     model.write_nepfile('nep.in', parameters)
 
-Keywords such as ``generation``, ``batch``, ``population``, ``lambda_e`` and ``type_weight`` are then passed through unchanged.
+Keywords such as ``generation``, ``batch``, ``population``, ``lambda_e`` and ``lambda_f`` are then passed through unchanged.
 Keywords that describe the model are taken from the model instead, and a warning names each value that was discarded, since such a value belongs to whichever model that file was written for.
-A keyword that does not apply to the model at all is removed rather than carried over, which is the case that makes a hand-merged file inconsistent most easily: a ``zbl`` line left behind for a model without ZBL repulsion, or a ``charge_mode`` line left behind for a model without charges.
+A keyword that does not apply to the model at all is removed rather than carried over, which is the case that makes a hand-merged file inconsistent most easily, for example a ``zbl`` line left behind for a model without ZBL repulsion.
 
-``nep`` rejects ``mode``, and a supplied ``mode`` is replaced by ``model_type`` from the model.
+``nep`` selects the model through ``model`` only and rejects ``model_type``, ``mode``, ``charge_mode``, ``vdw`` and ``charge_vdw``.
+A supplied value of any of these is replaced by ``model`` with a warning.
+``flip_charge`` configures the training run of a model with charges and takes the value 0 or 1.
+It is written for a model with charges, also when it follows the mode on a ``charge_mode`` line.
+``nep`` refuses it for any other model, and it is then dropped with a warning.
 
-Two keywords are only partly determined by the model.
-The ``flip_charge`` value that may follow the mode on the ``charge_mode`` line configures the training run, so it is kept while the mode itself comes from the model.
-``use_typewise_cutoff_zbl`` may appear without a value, which requests the default factor of 0.7.
+``use_typewise_cutoff_zbl`` is only partly determined by the model.
+It may appear without a value, which requests the default factor of 0.7.
 
 Two ZBL states cannot be expressed in ``nep.in`` at all, and each is reported with a warning rather than written out wrongly.
 A flexible ZBL potential is requested by placing a ``zbl.in`` file next to ``nep.in`` rather than through a keyword.
+GPUMD supports flexible ZBL for ``model nep`` only, so :meth:`Model.write <calorine.nep.model.Model.write>` and :meth:`Model.write_nepfile <calorine.nep.model.Model.write_nepfile>` refuse it for another model.
 ZBL cutoffs whose inner value is not half the outer one have no ``nep.in`` spelling, and the outer value alone is written.
 
 NEP model class

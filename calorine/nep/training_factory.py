@@ -9,6 +9,7 @@ from ase import Atoms
 from sklearn.model_selection import KFold
 
 from .io import write_nepfile, write_structures
+from .model import _MODEL_SELECTION_KEYWORDS
 
 
 def setup_training(parameters: dict[str, Any],
@@ -32,8 +33,9 @@ def setup_training(parameters: dict[str, Any],
         Dictionary containing the parameters to be set in the nep.in file.
         See `here <https://gpumd.org/nep/input_parameters/index.html>`__
         for an overview of these parameters.
-        ``model_type`` 3 trains a temperature model, which requires the temperature in K
-        of every structure in ``structure.info['temperature']``.
+        ``model`` selects the model, which ``nep`` takes from no other keyword.
+        ``model`` ``nep_temperature`` trains a temperature model, which requires the
+        temperature in K of every structure in ``structure.info['temperature']``.
     structures
         List of structures to be included. Required for modes ``'kfold'`` and
         ``'bagging'``, and must not be set when mode ``'fixed'`` is used.
@@ -101,7 +103,11 @@ def setup_training(parameters: dict[str, Any],
         elif mode == 'bagging' and (train_fraction <= 0 or train_fraction > 1):
             raise ValueError(f'train_fraction ({train_fraction}) must be in (0,1]')
 
-    if parameters.get('model_type') in (3, '3'):
+    for keyword in _MODEL_SELECTION_KEYWORDS:
+        if keyword in parameters:
+            raise ValueError(f'nep rejects {keyword} and selects the model through model, '
+                             'for example model nep_temperature.')
+    if parameters.get('model') == 'nep_temperature':
         if mode == 'fixed':
             named_lists = {'train_structures': train_structures,
                            'test_structures': test_structures}
@@ -110,7 +116,8 @@ def setup_training(parameters: dict[str, Any],
         for name, structure_list in named_lists.items():
             for index, structure in enumerate(structure_list):
                 if structure.info.get('temperature') is None:
-                    raise ValueError('model_type 3 trains a temperature model, which needs '
+                    raise ValueError('model nep_temperature trains a temperature model, '
+                                     'which needs '
                                      "structure.info['temperature'] for every structure. "
                                      f'{name}[{index}] has none.')
 

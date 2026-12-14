@@ -129,15 +129,11 @@ def test_nep_execution(nep_parameters, structures, setup_parameters):
 @pytest.mark.parametrize('nep_file', [
     'tests/nep_models/nep4_temperature_AuCu.txt',
     'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
-    'tests/nep_models/nep4_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_zbl_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_dipole_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_polarizability_two_layers_AuCu.txt',
 ])
 @pytest.mark.gpumd
-def test_nep_accepts_written_temperature_and_two_layer_models(tmp_path, nep_file):
-    """nep runs in prediction mode on the nep.txt and nep.in written for a temperature model
-    or a model with two hidden layers, which requires the two files to agree."""
+def test_nep_accepts_written_temperature_models(tmp_path, nep_file):
+    """nep runs in prediction mode on the nep.txt and nep.in written for a temperature model,
+    which requires the two files to agree."""
     model = read_model(nep_file)
     model.write(str(tmp_path / 'nep.txt'))
     model.write_nepfile(str(tmp_path / 'nep.in'), {'prediction': 1})
@@ -157,21 +153,14 @@ def _network_energy(model, species, q):
     """Evaluates the network of one species as nep does, subtracting every bias."""
     heads = model.ann_parameters[species]
     x1 = np.tanh(heads['w0'] @ q - heads['b0'][:, 0])
-    if model.n_neuron_second_layer > 0:
-        x2 = np.tanh(heads['w1'] @ x1 - heads['b1'][:, 0])
-        return heads['w2'][0] @ x2 - model.ann_parameters['b2']
     return heads['w1'][0] @ x1 - model.ann_parameters['b1']
 
 
-@pytest.mark.parametrize('nep_file', [
-    'tests/nep_models/nep4_temperature_AuCu.txt',
-    'tests/nep_models/nep4_two_layers_AuCu.txt',
-])
 @pytest.mark.gpumd
-def test_parsed_temperature_and_two_layer_networks_reproduce_nep(tmp_path, nep_file):
-    """The networks read by read_model, evaluated on the descriptors written by nep, reproduce
+def test_parsed_temperature_network_reproduces_nep(tmp_path):
+    """The network read by read_model, evaluated on the descriptors written by nep, reproduces
     the energies nep predicts, which pins the order and the shapes of the weights."""
-    model = read_model(nep_file)
+    model = read_model('tests/nep_models/nep4_temperature_AuCu.txt')
     model.write(str(tmp_path / 'nep.txt'))
     model.write_nepfile(str(tmp_path / 'nep.in'), {'prediction': 1, 'output_descriptor': 2})
     structures = []

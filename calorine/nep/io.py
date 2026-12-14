@@ -175,7 +175,8 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     filename
         input file name
     """
-    int_vals = ['version', 'generation', 'batch', 'population', 'mode', 'model_type']
+    int_vals = ['version', 'generation', 'batch', 'population', 'mode', 'model_type',
+                'flip_charge']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
                   'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl',
                   'use_typewise_cutoff_zbl']
@@ -195,8 +196,8 @@ def read_nepfile(filename: str) -> dict[str, Any]:
         if key in int_vals:
             settings[key] = int(val)
         elif key == 'neuron':
-            # one value for one hidden layer, two for two, where nep reads a second value of 0
-            # as one hidden layer
+            # nep reads one value, and a second value of 0 also means one hidden layer, while
+            # another second value gives a hidden layer that GPUMD does not support
             neurons = [int(v) for v in val.split()]
             settings[key] = neurons[0] if len(neurons) == 1 or neurons[1] == 0 else neurons
         elif key in float_vals:
@@ -212,6 +213,28 @@ def read_nepfile(filename: str) -> dict[str, Any]:
     return settings
 
 
+def _get_model_type_and_charge_mode(nep_info: dict[str, Any]) -> tuple[int, int]:
+    """Returns the model type as ``model_type`` of ``nep.in`` numbers it and the charge mode
+    of the model that ``nep.in`` selects.
+    The keyword ``model`` selects it, and ``model_type`` and ``charge_mode`` in a ``nep.in``
+    without ``model``.
+
+    Parameters
+    ----------
+    nep_info
+        Content of ``nep.in`` as returned by :func:`read_nepfile`.
+    """
+    if 'model' not in nep_info:
+        return nep_info.get('model_type', 0), nep_info.get('charge_mode', [0])[0]
+    # model.py imports this module
+    from calorine.nep.model import _FORMAT_1_MODELS, _MODEL_TYPE_TO_INT
+    model_name = nep_info['model']
+    if model_name not in _FORMAT_1_MODELS:
+        raise ValueError(f'read_structures does not support model {model_name}')
+    model_type, charge_mode, _ = _FORMAT_1_MODELS[model_name]
+    return _MODEL_TYPE_TO_INT[model_type], charge_mode
+
+
 def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     """Parses the output files with training and test data from a nep run and returns their
     content as two lists of structures, representing training and test data, respectively.
@@ -223,7 +246,7 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     structure, so that case is expected and passes silently.
     A missing `train.xyz` is reported as a warning.
 
-    For a temperature model (``model_type 3``) the energy is the free energy at the
+    For a temperature model (``model nep_temperature``) the energy is the free energy at the
     temperature given by the ``temperature`` key in `train.xyz` and `test.xyz`.
     ``structure.info['temperature']`` holds it when the key is written in lowercase.
     `nep` also accepts the key in other cases, which ASE stores as written.
@@ -240,7 +263,7 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
 
     # fetch model type from nep input file
     nep_info = read_nepfile(f'{path}/nep.in')
-    model_type = nep_info.get('model_type', 0)
+    model_type, charge_mode = _get_model_type_and_charge_mode(nep_info)
 
     # set up which files to parse, what dimensions to expect etc
     # depending on the type of model that is parsed
@@ -260,7 +283,6 @@ def read_structures(dirname: str) -> tuple[list[Atoms], list[Atoms]]:
     # BEC_FULL9_ORDER) -- BEC is not symmetric, so no Voigt form applies.
     # a temperature model (3) writes the same files as a potential (0)
     if model_type in [0, 3]:
-        charge_mode = nep_info.get('charge_mode', [0])[0]
         if charge_mode not in [0, 1, 2]:
             raise ValueError(f'Unknown charge_mode: {charge_mode}')
         # files to parse: (sname, size, mandatory, includes_target, per_atom)

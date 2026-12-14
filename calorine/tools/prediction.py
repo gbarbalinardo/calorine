@@ -11,7 +11,7 @@ from ase.units import GPa
 
 from calorine.env import calorine_getenv
 from calorine.nep.io import read_structures, write_structures
-from calorine.nep.model import Model, read_model
+from calorine.nep.model import _MODEL_TYPE_TO_INT, Model, read_model
 from calorine.nep.nep import _resolve_temperature, _run_nep_prediction, set_default_cell
 from calorine.nep.tensor_conventions import ASE_VOIGT6_ORDER, reduced6_to_full_3x3
 
@@ -119,16 +119,11 @@ def batch_predict_properties(
                                  ' which the run overwrites; pass another directory.')
         model_obj = read_model(model)
 
-    # `training_parameters` carries every nep.in keyword that describes the model, including
-    # `model_type` and, for a charge-aware model, `charge_mode` and the muNEP head layout
-    parameters = model_obj.training_parameters
-    model_type_int = parameters['model_type']
-    # This is the set the dispatch below handles, which is why it is written here rather
-    # than read from `_MODEL_TYPE_TO_INT`: a model type added to that mapping has to reach
-    # this guard as a rejection until an arm is written for it.
-    if model_type_int not in (0, 1, 2, 3):
-        raise ValueError(f'batch_predict_properties does not support model_type {model_type_int}')
-    charge_mode = parameters.get('charge_mode', 0)
+    model_type_int = _MODEL_TYPE_TO_INT.get(model_obj.model_type)
+    if model_type_int is None:
+        raise ValueError('batch_predict_properties does not support model_type '
+                         f'{model_obj.model_type}')
+    charge_mode = model_obj.charge_mode
 
     # If no directory is given, run in a temporary one that is cleaned up
     # afterward; otherwise keep the nep.in/nep.txt/train.xyz/*_train.out files

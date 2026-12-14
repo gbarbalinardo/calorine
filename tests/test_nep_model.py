@@ -209,6 +209,48 @@ def test_write_nepfile_invalid_flexible_zbl_table_writes_nothing(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def _with_flexible_zbl(nep_file):
+    """Returns the model of ``nep_file`` with a flexible ZBL table for each pair of species."""
+    model = read_model(nep_file)
+    model.zbl = (0.0, 0.0)
+    model.zbl_typewise_cutoff_factor = None
+    row = read_model(FLEXIBLE_ZBL_FILE).zbl_parameters[('C', 'C')]
+    types = list(model.types)
+    model.zbl_parameters = {(a, b): row.copy() for k, a in enumerate(types) for b in types[k:]}
+    return model
+
+
+@pytest.mark.parametrize('nep_file', [
+    'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
+    'tests/nep_models/nep4_zbl_vdw_PbTe.txt',
+    'tests/nep_models/nep_cm1.txt',
+])
+def test_write_refuses_flexible_zbl_of_a_model_other_than_nep(tmp_path, nep_file):
+    """GPUMD reads flexible ZBL for model nep only, so neither nep.txt nor nep.in is written
+    for another model."""
+    model = _with_flexible_zbl(nep_file)
+    for write, filename in [(model.write, 'nep.txt'), (model.write_nepfile, 'nep.in')]:
+        with pytest.raises(ValueError, match='Flexible ZBL is only supported for model nep'):
+            write(str(tmp_path / filename))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_read_legacy_temperature_model_with_flexible_zbl(tmp_path):
+    """A legacy file of a temperature model with flexible ZBL is read and evaluated."""
+    lines = Path('tests/nep_models/nep4_zbl_temperature_AuCu.txt').read_text().splitlines()
+    lines = ['zbl 0 0' if line.startswith('zbl') else line for line in lines]
+    row = read_model(FLEXIBLE_ZBL_FILE).zbl_parameters[('C', 'C')]
+    lines += [f'{value:.8g}' for _ in range(3) for value in row]
+    path = tmp_path / 'nep.txt'
+    path.write_text('\n'.join(lines) + '\n')
+    model = read_model(str(path))
+    assert model.model_type == 'temperature'
+    assert set(model.zbl_parameters) == {('Au', 'Au'), ('Au', 'Cu'), ('Cu', 'Cu')}
+    structure = _rattled_aucu()
+    structure.calc = CPUNEP(str(path), temperature=300)
+    assert np.isfinite(structure.get_potential_energy())
+
+
 def test_keep_species_flexible_zbl(tmp_path):
     """keep_species() drops the ZBL pairs of the removed species."""
     model = read_model(FLEXIBLE_ZBL_FILE).keep_species(['H'])
@@ -1012,11 +1054,11 @@ def test_read_model_charge_vdw(tmp_path, zbl):
 @pytest.mark.parametrize('nep_file', ['tests/nep_models/nep4_charge_vdw_BaTiO.txt',
                                       'tests/nep_models/nep4_zbl_charge_vdw_BaTiO.txt'])
 def test_write_reproduces_charge_vdw_model(tmp_path, nep_file):
-    """Writing a combined charge and van der Waals model gives the model qnep2_vdw, as the
+    """Writing a combined charge and van der Waals model gives the model qnep3_vdw, as the
     converter of GPUMD writes it."""
     written = tmp_path / 'nep.txt'
     read_model(nep_file).write(written)
-    assert 'model qnep2_vdw' in written.read_text().splitlines()
+    assert 'model qnep3_vdw' in written.read_text().splitlines()
     _assert_same_records(written, _format_1_file(nep_file))
 
 
@@ -1376,19 +1418,12 @@ def test_extended_l_max_write_format(
 NEP4_FILE = 'tests/nep_models/nep4_PbTe.txt'
 NEP4_RESTART = 'tests/nep_models/nep4_PbTe.restart'
 
-# Models whose architecture the structural methods and the CPU implementation do not support.
-# Each ships a restart under the same stem and the nep.in it was trained with.
+# Temperature models, each with a restart under the same stem and the nep.in it was trained
+# with.
 TEMPERATURE_FILES = [
     'tests/nep_models/nep4_temperature_AuCu.txt',
     'tests/nep_models/nep4_zbl_temperature_AuCu.txt',
 ]
-TWO_LAYER_FILES = [
-    'tests/nep_models/nep4_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_zbl_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_dipole_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_polarizability_two_layers_AuCu.txt',
-]
-TEMPERATURE_AND_TWO_LAYER_FILES = TEMPERATURE_FILES + TWO_LAYER_FILES
 
 
 def _restart_file_of(nep_file):
@@ -2478,30 +2513,26 @@ def test_training_parameters_roundtrip(tmp_path):
 
 
 @pytest.mark.parametrize('filename, expected', [
-    ('tests/nep_models/nep4_PbTe.txt', 0),
-    ('tests/nep_models/qnep_BTO.txt', 0),
-    ('tests/nep_models/nep4_dipole_water.txt', 1),
-    ('tests/nep_models/nep4_polarizability_water.txt', 2),
-    ('tests/nep_models/nep4_temperature_AuCu.txt', 3),
-    ('tests/nep_models/nep4_zbl_temperature_AuCu.txt', 3),
+    ('tests/nep_models/nep4_PbTe.txt', 'nep'),
+    ('tests/nep_models/qnep_BTO.txt', 'qnep1'),
+    ('tests/nep_models/nep_cm2.txt', 'qnep2'),
+    ('tests/nep_models/nep4_dipole_water.txt', 'nep_dipole'),
+    ('tests/nep_models/nep4_polarizability_water.txt', 'nep_polarizability'),
+    ('tests/nep_models/nep4_temperature_AuCu.txt', 'nep_temperature'),
+    ('tests/nep_models/nep4_zbl_temperature_AuCu.txt', 'nep_temperature'),
+    ('tests/nep_models/nep4_vdw_PbTe.txt', 'nep_vdw'),
 ])
-def test_training_parameters_model_type(filename, expected):
-    """model_type is emitted as the integer that nep.in expects."""
-    assert read_model(filename).training_parameters['model_type'] == expected
+def test_training_parameters_model(filename, expected):
+    """The model is selected by the nep.in keyword model, with the name that nep.txt holds."""
+    assert read_model(filename).training_parameters['model'] == expected
 
 
 def test_training_parameters_unknown_model_type_raises():
     """An unrecognized model_type is reported rather than written out as a wrong value."""
     m = _load_nep4()
     m.model_type = 'something_else'
-    with pytest.raises(ValueError, match='Unknown model_type'):
+    with pytest.raises(ValueError, match='No NEP model has model_type something_else'):
         m.training_parameters
-
-
-def test_training_parameters_charge_mode():
-    """charge_mode is emitted for a charge-aware model and omitted otherwise."""
-    assert read_model('tests/nep_models/qnep_BTO.txt').training_parameters['charge_mode'] == 1
-    assert 'charge_mode' not in read_model(NEP4_FILE).training_parameters
 
 
 def test_training_parameters_type_precedes_cutoff():
@@ -2540,27 +2571,25 @@ def test_training_parameters_inconsistent_zbl_cutoffs_warn():
     assert p['zbl'] == 2.0
 
 
-_ALWAYS_WRITTEN_KEYWORDS = {'version', 'model_type', 'type', 'cutoff', 'n_max', 'basis_size',
+_ALWAYS_WRITTEN_KEYWORDS = {'version', 'model', 'type', 'cutoff', 'n_max', 'basis_size',
                             'l_max', 'neuron'}
 
 
 @pytest.mark.parametrize('filename, optional', [
     ('tests/nep_models/nep4_PbTe.txt', set()),
-    ('tests/nep_models/qnep_BTO.txt', {'charge_mode'}),
+    ('tests/nep_models/qnep_BTO.txt', set()),
     ('tests/nep_models/nep4_v3.8_CH_zbl.txt', {'zbl'}),
     ('tests/nep_models/nep4_v3.8_CH_zbl_typewise.txt', {'zbl', 'use_typewise_cutoff_zbl'}),
-    ('tests/nep_models/nep4_vdw_PbTe.txt', {'vdw'}),
-    ('tests/nep_models/nep4_zbl_vdw_PbTe.txt', {'zbl', 'vdw'}),
+    ('tests/nep_models/nep4_vdw_PbTe.txt', set()),
+    ('tests/nep_models/nep4_zbl_vdw_PbTe.txt', {'zbl'}),
     ('tests/nep_models/nep4_temperature_AuCu.txt', set()),
     ('tests/nep_models/nep4_zbl_temperature_AuCu.txt', {'zbl'}),
-    ('tests/nep_models/nep4_two_layers_AuCu.txt', set()),
-    ('tests/nep_models/nep4_zbl_two_layers_AuCu.txt', {'zbl'}),
 ])
 def test_training_parameters_covers_every_checked_keyword(filename, optional):
     """training_parameters covers every nep.in keyword that the nep executable compares
     against the nep.txt header, so a file written from it cannot be flagged as inconsistent.
 
-    The reference is Parameters::compare_with_nep_txt in src/main_nep/parameters.cu of GPUMD.
+    The reference is compare_with_nep_txt in src/main_nep/common/nep_io.cu of GPUMD.
     The cases below cover the keywords that are always written together with each of the
     optional ones, and nothing beyond them, so a keyword that stops being written or that
     starts being written for the wrong kind of model is caught here.
@@ -2569,34 +2598,45 @@ def test_training_parameters_covers_every_checked_keyword(filename, optional):
     assert set(p) == _ALWAYS_WRITTEN_KEYWORDS | optional
 
 
-def test_training_parameters_vdw():
-    """A van der Waals model writes vdw 1."""
-    assert read_model('tests/nep_models/nep4_vdw_PbTe.txt').training_parameters['vdw'] == 1
-
-
 def test_training_parameters_charge_vdw(tmp_path):
-    """A combined charge and van der Waals model writes charge_vdw 1, and no charge_mode,
-    which nep rejects together with it."""
+    """A combined charge and van der Waals model is selected by model alone."""
     _write_charge_vdw_model(tmp_path / 'nep.txt')
     p = read_model(tmp_path / 'nep.txt').training_parameters
-    assert set(p) == _ALWAYS_WRITTEN_KEYWORDS | {'charge_vdw'}
-    assert p['charge_vdw'] == 1
-    assert p['model_type'] == 0
+    assert set(p) == _ALWAYS_WRITTEN_KEYWORDS
+    assert p['model'] == read_model(tmp_path / 'nep.txt')._format_1_model_name()
 
 
-def test_write_nepfile_drops_vdw_keywords_of_another_model(tmp_path):
-    """vdw and charge_vdw describe the model, so a value for a model without the van der
-    Waals term is dropped with a warning."""
+@pytest.mark.parametrize('key, value', [
+    ('model_type', 1),
+    ('mode', 0),
+    ('charge_mode', [1]),
+    ('vdw', 1),
+    ('charge_vdw', 1),
+])
+def test_write_nepfile_replaces_model_selection_keywords(tmp_path, key, value):
+    """nep selects the model through the keyword model and rejects the other keywords that
+    select it, so they are replaced by model with a warning."""
     from calorine.nep import read_nepfile
 
+    m = read_model('tests/nep_models/nep4_dipole_water.txt')
     with pytest.warns(UserWarning) as record:
-        _load_nep4().write_nepfile(str(tmp_path / 'nep.in'), {'vdw': 1, 'charge_vdw': 1})
+        m.write_nepfile(str(tmp_path / 'nep.in'), {key: value})
     message = get_warning_messages(record)[0]
-    assert 'vdw: 1 -> dropped, this model has no vdw' in message
-    assert 'charge_vdw: 1 -> dropped, this model has no charge_vdw' in message
+    supplied = value[0] if isinstance(value, list) else value
+    assert f'{key}: {supplied} -> model nep_dipole' in message
     written = read_nepfile(str(tmp_path / 'nep.in'))
-    assert 'vdw' not in written
-    assert 'charge_vdw' not in written
+    assert key not in written
+    assert written['model'] == 'nep_dipole'
+
+
+def test_write_nepfile_replaces_model_of_another_model(tmp_path):
+    """A supplied model is replaced by the model being written, with a warning."""
+    from calorine.nep import read_nepfile
+
+    m = read_model('tests/nep_models/nep4_dipole_water.txt')
+    with pytest.warns(UserWarning, match='model: nep -> nep_dipole'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'model': 'nep'})
+    assert read_nepfile(str(tmp_path / 'nep.in'))['model'] == 'nep_dipole'
 
 
 # ---------------------------------------------------------------------------
@@ -2668,7 +2708,7 @@ def test_write_nepfile_drops_keyword_the_model_does_not_have(tmp_path):
         m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
     message = get_warning_messages(record)[0]
     assert 'zbl: 2.0 -> dropped, this model has no zbl' in message
-    assert 'charge_mode: 1 -> dropped, this model has no charge_mode' in message
+    assert 'charge_mode: 1 -> model nep' in message
     written = read_nepfile(str(tmp_path / 'nep.in'))
     assert 'zbl' not in written
     assert 'charge_mode' not in written
@@ -2687,29 +2727,70 @@ def test_write_nepfile_no_warning_when_values_agree(tmp_path):
         m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
 
 
-def test_write_nepfile_replaces_mode_by_model_type(tmp_path):
-    """A supplied `mode`, which the nep executable rejects, is written as `model_type` of the
-    model."""
-    from calorine.nep import read_nepfile
-
-    m = read_model('tests/nep_models/nep4_dipole_water.txt')
-    with pytest.warns(UserWarning, match='mode: 0 -> 1'):
-        m.write_nepfile(str(tmp_path / 'nep.in'), {'mode': 0})
-    written = read_nepfile(str(tmp_path / 'nep.in'))
-    assert 'mode' not in written
-    assert written['model_type'] == 1
-
-
-def test_write_nepfile_keeps_flip_charge(tmp_path):
+def test_write_nepfile_keeps_flip_charge_of_charge_mode(tmp_path):
     """`charge_mode <mode> [flip_charge]` configures the model and the training run at once,
-    so the mode comes from the model while flip_charge is kept."""
+    so the model replaces the mode while flip_charge is kept on a line of its own."""
     from calorine.nep import read_nepfile
 
-    m = read_model('tests/nep_models/qnep_BTO.txt')  # charge_mode 1
-    with pytest.warns(UserWarning, match='charge_mode: 2 -> 1'):
+    m = read_model('tests/nep_models/qnep_BTO.txt')  # qnep1
+    with pytest.warns(UserWarning, match='charge_mode: 2 1 -> model qnep1'):
         m.write_nepfile(str(tmp_path / 'nep.in'), {'charge_mode': [2, 1]})
     written = read_nepfile(str(tmp_path / 'nep.in'))
-    assert written['charge_mode'] == [1, 1]
+    assert 'charge_mode' not in written
+    assert written['model'] == 'qnep1'
+    assert written['flip_charge'] == 1
+
+
+def test_write_nepfile_drops_flip_charge_of_charge_mode_for_model_without_charges(tmp_path):
+    """nep rejects flip_charge for a model without charges."""
+    from calorine.nep import read_nepfile
+
+    with pytest.warns(UserWarning, match='charge_mode: 1 1 -> model nep'):
+        _load_nep4().write_nepfile(str(tmp_path / 'nep.in'), {'charge_mode': [1, 1]})
+    assert 'flip_charge' not in read_nepfile(str(tmp_path / 'nep.in'))
+
+
+def test_write_nepfile_passes_flip_charge_on(tmp_path):
+    """flip_charge configures the training run and is written as given."""
+    from calorine.nep import read_nepfile
+
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', UserWarning)
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'flip_charge': 1})
+    assert read_nepfile(str(tmp_path / 'nep.in'))['flip_charge'] == 1
+
+
+def test_write_nepfile_drops_flip_charge_for_model_without_charges(tmp_path):
+    """nep rejects flip_charge for a model without charges, so it is dropped with a warning."""
+    from calorine.nep import read_nepfile
+
+    with pytest.warns(UserWarning, match='flip_charge: 1 -> dropped, this model has no '
+                                         'flip_charge'):
+        _load_nep4().write_nepfile(str(tmp_path / 'nep.in'), {'flip_charge': 1})
+    assert 'flip_charge' not in read_nepfile(str(tmp_path / 'nep.in'))
+
+
+@pytest.mark.parametrize('parameters', [
+    {'flip_charge': 2},
+    {'flip_charge': '0 1'},
+    {'charge_mode': [1, 5]},
+])
+def test_write_nepfile_refuses_flip_charge_that_nep_rejects(tmp_path, parameters):
+    """nep reads a flip_charge of 0 or 1, so another value is refused before nep.in is
+    written."""
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    with pytest.raises(ValueError, match='flip_charge must be 0 or 1'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), parameters)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_write_nepfile_refuses_disagreeing_flip_charge(tmp_path):
+    """flip_charge given both on the charge_mode line and on a line of its own must agree."""
+    m = read_model('tests/nep_models/qnep_BTO.txt')
+    with pytest.raises(ValueError, match='flip_charge'):
+        m.write_nepfile(str(tmp_path / 'nep.in'), {'charge_mode': [1, 1], 'flip_charge': 0})
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_write_nepfile_bare_use_typewise_cutoff_zbl_agrees_with_default(tmp_path):
@@ -3666,7 +3747,7 @@ def test_parameter_counts_includes_charge_head_only_for_charge_models():
     'tests/nep_models/nep4_polarizability_water.txt',
     'tests/nep_models/nep4_dipole_water.txt',
     'tests/nep_models/nep4_vdw_PbTe.txt',
-] + TEMPERATURE_AND_TWO_LAYER_FILES)
+] + TEMPERATURE_FILES)
 def test_parameter_counts_without_restart_cover_every_parameter(nep_file):
     """Without a restart the category totals account for every parameter of the model
     except the scalers, which are not fit parameters."""
@@ -3692,7 +3773,7 @@ def test_parameter_counts_without_restart_counts_both_polarizability_networks():
     assert m.parameter_counts['network_weights']['total'] == 2 * m.n_ann_parameters
 
 
-@pytest.mark.parametrize('nep_file', [NEP4_FILE] + TEMPERATURE_AND_TWO_LAYER_FILES)
+@pytest.mark.parametrize('nep_file', [NEP4_FILE] + TEMPERATURE_FILES)
 def test_parameter_counts_agree_with_and_without_restart(nep_file):
     """The category totals derived from the model parameters match those derived from the
     restart entries, so the two groupings cannot drift apart."""
@@ -3796,7 +3877,7 @@ def _restart_leaf_map(model):
 
 
 @pytest.mark.parametrize('nep_file,restart_file', [(NEP4_FILE, NEP4_RESTART)] + [
-    (nep_file, _restart_file_of(nep_file)) for nep_file in TEMPERATURE_AND_TWO_LAYER_FILES
+    (nep_file, _restart_file_of(nep_file)) for nep_file in TEMPERATURE_FILES
 ])
 def test_restart_leaves_reaches_every_ann_parameter(nep_file, restart_file):
     """Every entry of ann_mu must be reachable through _restart_leaves.
@@ -4199,7 +4280,7 @@ RESTART_ORDERING_FILES = POLARIZABILITY_FILES + [
     'tests/nep_models/nep4_dipole_water.txt',
     'tests/nep_models/nep4_PbTe.txt',
     'tests/nep_models/qnep_BTO.txt',
-] + TEMPERATURE_AND_TWO_LAYER_FILES
+] + TEMPERATURE_FILES
 
 
 def _with_bootstrapped_restart(filename):
@@ -4380,14 +4461,13 @@ def test_initialize_parameters_shape_mismatch_raises():
         m.initialize_parameters(strategy='constant', value=0.0, target='all')
 
 
-# ---- temperature models and models with two hidden layers ----
+# ---- temperature models ----
 
 @pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
 def test_read_temperature_model(nep_file):
     """The temperature is the last input of the network, with a scaler of 0.001."""
     model = read_model(nep_file)
     assert model.model_type == 'temperature'
-    assert model.n_neuron_second_layer == 0
     n_input = model.n_descriptor_radial + model.n_descriptor_angular + 1
     assert len(model.q_scaler) == n_input
     assert model.q_scaler[-1] == pytest.approx(0.001)
@@ -4396,43 +4476,8 @@ def test_read_temperature_model(nep_file):
     assert (model.zbl is not None) == ('zbl' in nep_file)
 
 
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-def test_read_two_layer_model(nep_file):
-    """Each network carries w0, b0, w1, b1 and w2, and the output bias is b2."""
-    model = read_model(nep_file)
-    n1, n2 = model.n_neuron, model.n_neuron_second_layer
-    assert (n1, n2) == (4, 3)
-    n_input = model.n_descriptor_radial + model.n_descriptor_angular
-    shapes = {'w0': (n1, n_input), 'b0': (n1, 1), 'w1': (n2, n1), 'b1': (n2, 1), 'w2': (1, n2)}
-    suffixes = ['', '_polar'] if model.model_type == 'polarizability' else ['']
-    expected = {f'{head}{suffix}': shape for suffix in suffixes for head, shape in shapes.items()}
-    for species in model.types:
-        heads = model.ann_parameters[species]
-        assert {name: value.shape for name, value in heads.items()} == expected
-    assert set(model.ann_parameters) - set(model.types) == {f'b2{suffix}' for suffix in suffixes}
-
-
-def test_two_layer_weights_follow_the_layout_of_nep():
-    """The weights are sliced as `apply_ann_two_layers` in `nep_utilities.cuh` of GPUMD reads
-    them: per species w0[n * dim + d], b0[n], w1[n * N1 + m], b1[n] and w2[n], followed by the
-    output bias."""
-    nep_file = TWO_LAYER_FILES[0]
-    model = read_model(nep_file)
-    _, parameters = _get_nep_contents(nep_file)
-    n1, n2 = model.n_neuron, model.n_neuron_second_layer
-    dim = model.n_descriptor_radial + model.n_descriptor_angular
-    sizes = [('w0', n1 * dim), ('b0', n1), ('w1', n2 * n1), ('b1', n2), ('w2', n2)]
-    offset = 0
-    for species in model.types:
-        for head, size in sizes:
-            np.testing.assert_array_equal(model.ann_parameters[species][head].ravel(),
-                                          parameters[offset:offset + size])
-            offset += size
-    assert model.ann_parameters['b2'] == parameters[offset]
-
-
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_read_and_write_restart_of_temperature_and_two_layer_models(tmp_path, nep_file):
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_read_and_write_restart_of_temperature_models(tmp_path, nep_file):
     """write_restart reproduces the values of the nep.restart file written by nep."""
     model = _load_with_restart(nep_file)
     written = tmp_path / 'nep.restart'
@@ -4441,7 +4486,7 @@ def test_read_and_write_restart_of_temperature_and_two_layer_models(tmp_path, ne
             == _get_restart_contents(_format_1_file(_restart_file_of(nep_file))))
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
 def test_parameter_counts_with_restart_cover_every_parameter(nep_file):
     """With a restart loaded, the category totals cover every row of nep.restart."""
     model = _load_with_restart(nep_file)
@@ -4451,8 +4496,8 @@ def test_parameter_counts_with_restart_cover_every_parameter(nep_file):
     assert total == len(mu)
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_set_restart_sigma_reaches_every_parameter_of_temperature_and_two_layer_models(
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_set_restart_sigma_reaches_every_parameter_of_temperature_models(
         tmp_path, nep_file):
     """A restart bootstrapped from nep.txt carries a sigma for every parameter."""
     model = read_model(nep_file).set_restart_sigma(strategy='constant', value=0.25)
@@ -4464,8 +4509,8 @@ def test_set_restart_sigma_reaches_every_parameter_of_temperature_and_two_layer_
     assert np.all(np.asarray(sigma) == 0.25)
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_initialize_parameters_reaches_every_parameter_of_temperature_and_two_layer_models(
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_initialize_parameters_reaches_every_parameter_of_temperature_models(
         tmp_path, nep_file):
     """initialize_parameters sets every parameter of the model and every restart mu."""
     model = _load_with_restart(nep_file).initialize_parameters(
@@ -4477,8 +4522,8 @@ def test_initialize_parameters_reaches_every_parameter_of_temperature_and_two_la
     assert np.all(np.asarray(mu) == 0.5)
 
 
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-def test_initialize_parameters_network_weights_of_two_layer_models(tmp_path, nep_file):
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_initialize_parameters_network_weights_of_temperature_models(tmp_path, nep_file):
     """component='network_weights' reaches every network parameter and nothing else."""
     original = _load_with_restart(nep_file)
     model = original.initialize_parameters(
@@ -4491,40 +4536,16 @@ def test_initialize_parameters_network_weights_of_two_layer_models(tmp_path, nep
     assert parameters[n_network:] == original_parameters[n_network:]
 
 
-def test_training_parameters_of_two_layer_model():
-    """neuron carries the sizes of both hidden layers."""
-    model = read_model(TWO_LAYER_FILES[0])
-    assert model.training_parameters['neuron'] == [4, 3]
-    assert read_model(TEMPERATURE_FILES[0]).training_parameters['neuron'] == 3
-
-
-@pytest.mark.parametrize('nep_file', TEMPERATURE_AND_TWO_LAYER_FILES)
-def test_write_nepfile_reproduces_neuron_and_model_type_of_the_training_input(tmp_path, nep_file):
-    """write_nepfile writes the neuron and model_type of the nep.in used for training."""
+@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
+def test_write_nepfile_reproduces_neuron_and_model_of_the_training_input(tmp_path, nep_file):
+    """write_nepfile writes the neuron and the model of the nep.in used for training."""
     read_model(nep_file).write_nepfile(str(tmp_path / 'nep.in'))
     written = read_nepfile(str(tmp_path / 'nep.in'))
     training_input = read_nepfile(nep_file.replace('.txt', '.in'))
     assert written['neuron'] == training_input['neuron']
-    # nep defaults to model_type 0
-    assert written['model_type'] == training_input.get('model_type', 0)
-
-
-_STRUCTURAL_METHODS = [
-    pytest.param(lambda m: m.augment(n_neuron=m.n_neuron + 1), id='augment'),
-    pytest.param(lambda m: m.add_species(['Ag']), id='add_species'),
-    pytest.param(lambda m: m.remove_species(['Au']), id='remove_species'),
-    pytest.param(lambda m: m.keep_species(['Au']), id='keep_species'),
-    pytest.param(lambda m: m.reorder(['Cu', 'Au']), id='reorder'),
-    pytest.param(lambda m: m.prune(n_neuron=m.n_neuron - 1), id='prune'),
-]
-
-
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-@pytest.mark.parametrize('call', _STRUCTURAL_METHODS)
-def test_structural_methods_refuse_two_layer_models(nep_file, call):
-    """The structural methods do not support two hidden layers."""
-    with pytest.raises(ValueError, match='two hidden layers'):
-        call(_load_with_restart(nep_file))
+    # the training inputs select the model through model_type, which defaults to 0
+    model_names = {0: 'nep', 1: 'nep_dipole', 2: 'nep_polarizability', 3: 'nep_temperature'}
+    assert written['model'] == model_names[training_input.get('model_type', 0)]
 
 
 def _free_energy(model, structure, tmp_path, temperature=700):
@@ -4624,77 +4645,57 @@ def test_augment_limits_neurons():
         model.augment(n_neuron=301)
 
 
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-def test_cpunep_refuses_two_layer_models(nep_file):
-    """The CPU implementation does not support two hidden layers."""
-    with pytest.raises(ValueError, match='two hidden layers'):
-        CPUNEP(nep_file)
-
-
-def _aucu_structure():
-    structure = bulk('Cu', 'fcc', a=3.6, cubic=True)
-    structure.symbols[0] = 'Au'
-    return structure
-
-
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-def test_get_descriptors_refuses_two_layer_models(nep_file):
-    """get_descriptors does not support two hidden layers."""
-    with pytest.raises(ValueError, match='two hidden layers'):
-        get_descriptors(_aucu_structure(), nep_file)
-
-
-@pytest.mark.parametrize('nep_file', TWO_LAYER_FILES)
-def test_evaluation_refuses_two_layer_models(nep_file):
-    """The functions that evaluate a model on the CPU refuse two hidden layers."""
-    evaluate = {
-        'dipole': get_dipole,
-        'polarizability': get_polarizability,
-    }.get(read_model(nep_file).model_type, get_potential_forces_and_virials)
-    with pytest.raises(ValueError, match='two hidden layers'):
-        evaluate(_aucu_structure(), nep_file)
-
-
-def test_read_model_refuses_charge_model_with_two_hidden_layers(tmp_path):
-    """nep supports two hidden layers for models without charges only."""
-    lines = Path('tests/nep_models/qnep_BTO.txt').read_text().splitlines(keepends=True)
-    index = next(k for k, line in enumerate(lines) if line.startswith('ANN'))
-    lines[index] = lines[index].replace(' 0\n', ' 3\n')
+def _write_with_second_hidden_layer(tmp_path, nep_file, second_value='3'):
+    """Returns a copy of the legacy file ``nep_file`` whose ANN line has a second hidden
+    layer of ``second_value`` neurons."""
+    lines = Path(nep_file).read_text().splitlines()
+    lines = [f'ANN {line.split()[1]} {second_value}' if line.startswith('ANN') else line
+             for line in lines]
     path = tmp_path / 'nep.txt'
-    path.write_text(''.join(lines))
-    with pytest.raises(ValueError, match='two hidden layers'):
-        read_model(str(path))
+    path.write_text('\n'.join(lines) + '\n')
+    return str(path)
 
 
-@pytest.mark.parametrize('nep_file', TEMPERATURE_FILES)
-def test_read_model_refuses_temperature_model_with_two_hidden_layers(tmp_path, nep_file):
-    """nep evaluates a temperature model with the kernel for one hidden layer whatever the
-    ANN line says, so a temperature model with two hidden layers is refused."""
-    text = Path(nep_file).read_text().replace('ANN 3 0', 'ANN 3 2')
-    path = tmp_path / 'nep.txt'
-    path.write_text(text)
-    with pytest.raises(ValueError, match='one hidden layer'):
-        read_model(str(path))
-
-
-@pytest.mark.parametrize('nep_file', [
+_TWO_LAYER_SOURCES = [
+    NEP4_FILE,
+    'tests/nep_models/qnep_BTO.txt',
+    'tests/nep_models/nep4_dipole_water.txt',
+    'tests/nep_models/nep4_polarizability_water.txt',
     'tests/nep_models/nep4_vdw_PbTe.txt',
-    'tests/nep_models/nep4_zbl_vdw_PbTe.txt',
+] + TEMPERATURE_FILES
+
+
+@pytest.mark.parametrize('nep_file', _TWO_LAYER_SOURCES)
+def test_read_model_refuses_two_hidden_layers(tmp_path, nep_file):
+    """GPUMD reads one hidden layer, so a second one is refused."""
+    with pytest.raises(ValueError, match='two hidden layers, which GPUMD does not support'):
+        read_model(_write_with_second_hidden_layer(tmp_path, nep_file))
+
+
+@pytest.mark.parametrize('second_value', ['3', '+3'])
+def test_cpunep_refuses_two_hidden_layers(tmp_path, second_value):
+    """CPUNEP refuses a second hidden layer before the extension reads the file."""
+    with pytest.raises(ValueError, match='two hidden layers'):
+        CPUNEP(_write_with_second_hidden_layer(tmp_path, NEP4_FILE, second_value))
+
+
+@pytest.mark.parametrize('nep_file, evaluate', [
+    (NEP4_FILE, get_descriptors),
+    (NEP4_FILE, get_potential_forces_and_virials),
+    ('tests/nep_models/nep4_dipole_water.txt', get_dipole),
+    ('tests/nep_models/nep4_polarizability_water.txt', get_polarizability),
 ])
-def test_read_model_refuses_vdw_model_with_two_hidden_layers(tmp_path, nep_file):
-    """nep supports two hidden layers only for models without a van der Waals term."""
-    lines = Path(nep_file).read_text().splitlines(keepends=True)
-    index = next(k for k, line in enumerate(lines) if line.startswith('ANN'))
-    lines[index] = lines[index].replace(' 0\n', ' 2\n')
-    path = tmp_path / 'nep.txt'
-    path.write_text(''.join(lines))
-    with pytest.raises(ValueError, match='without charges or a van der Waals term'):
-        read_model(str(path))
+@pytest.mark.parametrize('second_value', ['3', '+3'])
+def test_evaluation_refuses_two_hidden_layers(tmp_path, nep_file, evaluate, second_value):
+    """The functions that evaluate a model on the CPU refuse a second hidden layer."""
+    structure = bulk('PbTe', crystalstructure='rocksalt', a=6.0)
+    with pytest.raises(ValueError, match='two hidden layers'):
+        evaluate(structure, _write_with_second_hidden_layer(tmp_path, nep_file, second_value))
 
 
-def _set_second_layer(n_neuron_second_layer):
+def _set_neurons(n_neuron):
     def change(model):
-        model.n_neuron_second_layer = n_neuron_second_layer
+        model.n_neuron = n_neuron
     return change
 
 
@@ -4709,19 +4710,16 @@ def _drop_temperature_scaler(model):
 
 
 def _drop_output_bias(model):
-    del model.ann_parameters['b2']
-    del model.restart_parameters['ann_mu']['b2']
-    del model.restart_parameters['ann_sigma']['b2']
+    del model.ann_parameters['b1']
+    del model.restart_parameters['ann_mu']['b1']
+    del model.restart_parameters['ann_sigma']['b1']
 
 
 @pytest.mark.parametrize('nep_file, change', [
-    pytest.param(TWO_LAYER_FILES[0], _set_second_layer(0), id='two layers read as one'),
-    pytest.param(TWO_LAYER_FILES[0], _set_second_layer(5), id='second layer resized'),
-    pytest.param(TWO_LAYER_FILES[-1], _set_second_layer(0), id='polarizability read as one'),
-    pytest.param(TEMPERATURE_FILES[0], _set_second_layer(2), id='one layer read as two'),
+    pytest.param(TEMPERATURE_FILES[0], _set_neurons(2), id='hidden layer resized'),
     pytest.param(TEMPERATURE_FILES[0], _set_model_type('potential'), id='temperature input lost'),
     pytest.param(TEMPERATURE_FILES[0], _drop_temperature_scaler, id='temperature scaler lost'),
-    pytest.param(TWO_LAYER_FILES[0], _drop_output_bias, id='output bias lost'),
+    pytest.param(TEMPERATURE_FILES[0], _drop_output_bias, id='output bias lost'),
 ])
 def test_write_refuses_architecture_that_disagrees_with_the_weights(tmp_path, nep_file, change):
     """Model.write and Model.write_restart refuse a model whose architecture fields disagree
