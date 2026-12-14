@@ -354,14 +354,14 @@ def test_setup_training_writes_temperatures_of_temperature_model(
     for k, structure in enumerate(structures):
         structure.info['temperature'] = 100.0 * (k + 1)
     rootdir = f'{tmp_path}/test_dir'
-    setup_training({**nep_parameters, 'model_type': 3}, mode='fixed',
+    setup_training({**nep_parameters, 'model': 'nep_temperature'}, mode='fixed',
                    train_structures=structures[:6], test_structures=structures[6:],
                    rootdir=rootdir, overwrite=True)
     path = join_path(rootdir, 'nepmodel')
     written = read(join_path(path, 'train.xyz'), ':') + read(join_path(path, 'test.xyz'), ':')
     assert [s.info['temperature'] for s in written] == \
         [s.info['temperature'] for s in structures]
-    assert read_nepfile(join_path(path, 'nep.in'))['model_type'] == 3
+    assert read_nepfile(join_path(path, 'nep.in'))['model'] == 'nep_temperature'
 
 
 @pytest.mark.parametrize('mode', ['kfold', 'fixed'])
@@ -378,8 +378,20 @@ def test_setup_training_temperature_model_refuses_structure_without_temperature(
         missing = rf'structures\[{len(structures) - 1}\]'
     rootdir = f'{tmp_path}/test_dir'
     with pytest.raises(ValueError, match=f'{missing} has none'):
-        setup_training({**nep_parameters, 'model_type': 3}, mode=mode, rootdir=rootdir,
+        setup_training({**nep_parameters, 'model': 'nep_temperature'}, mode=mode, rootdir=rootdir,
                        **arguments)
+    assert not exists(rootdir)
+
+
+@pytest.mark.parametrize('keyword, value', [
+    ('model_type', 3), ('mode', 3), ('charge_mode', 1), ('vdw', 1), ('charge_vdw', 1)])
+def test_setup_training_refuses_model_selection_keywords(
+        nep_parameters, structures, tmp_path, keyword, value):
+    """nep selects the model through model and rejects the other keywords that select one."""
+    rootdir = f'{tmp_path}/test_dir'
+    with pytest.raises(ValueError, match=f'nep rejects {keyword}'):
+        setup_training({**nep_parameters, keyword: value}, structures=structures, mode='kfold',
+                       n_splits=3, rootdir=rootdir)
     assert not exists(rootdir)
 
 

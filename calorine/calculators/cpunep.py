@@ -10,7 +10,7 @@ from ase.stress import full_3x3_to_voigt_6_stress
 
 import _nepy
 from calorine.nep.model import _check_model_is_supported, _get_nep_contents, \
-    _require_cpu_support
+    _require_one_hidden_layer
 from calorine.nep.nep import _check_components_polarizability_gradient, \
         _polarizability_gradient_to_3x3, _require_cell_vectors_along_periodic_directions, \
         _require_temperature_model, _resolve_temperature, _temperature_system_changes
@@ -139,8 +139,8 @@ class CPUNEP(ParameterCheckMixin, Calculator):
         self.model_filename = str(model_filename)
 
         # Get model type from first row in nep.txt
+        _require_one_hidden_layer(self.model_filename)
         header, _ = _get_nep_contents(self.model_filename)
-        _require_cpu_support(self.model_filename)
         self.model_type = header['model_type']
         self.supported_species = set(header['types'])
         self.nep_version = header['version']

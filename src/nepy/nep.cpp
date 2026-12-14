@@ -2148,10 +2148,13 @@ void check_format_1_fields(const Format1Records& records, const std::size_t num_
     }
   }
   const std::vector<std::string> ann = get_field("ann", 2, 2);
-  const int num_neurons1 = read_integer(ann, 1, 1, MAX_NEURON);
-  if (read_integer(ann, 2, 0, 120) > 0 && num_neurons1 > 120) {
+  read_integer(ann, 1, 1, MAX_NEURON);
+  // NEP_File::parse_size of GPUMD reads digits only, so 00 is 0
+  if (ann[2].empty() || ann[2].find_first_not_of('0') != std::string::npos) {
     throw_malformed_line(
-      ann, "ann allows at most 120 neurons per layer with two hidden layers.");
+      ann,
+      "ann allows one hidden layer, which is what GPUMD supports, so its second value must be "
+      "0.");
   }
 
   const auto energy_reference = records.fields.find("energy_reference");
@@ -2442,6 +2445,9 @@ void NEP::init_from_file(const std::string& potential_filename, const bool is_ra
     if (zbl.rc_inner == 0 && zbl.rc_outer == 0) {
       if (is_format_1 && tokens.size() == 4) {
         throw_malformed_line(tokens, "Flexible ZBL takes no cutoff factor.");
+      }
+      if (is_format_1 && (paramb.model_type != 0 || paramb.charge_mode != 0 || paramb.vdw)) {
+        throw_malformed_line(tokens, "Flexible ZBL is only supported for model nep.");
       }
       zbl.flexibled = true;
       // zbl.para holds 10 parameters for each pair of types.

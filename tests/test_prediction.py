@@ -354,23 +354,12 @@ def test_nep_command_default(monkeypatch):
     assert calorine_getenv('NEP_COMMAND') == 'nep'
 
 
-def test_unknown_model_type_raises(monkeypatch, nep4_PbTe, PbTe_structures):
-    """An unrecognized model_type is rejected before any file writing or subprocess call.
-
-    A real nep.txt file can never produce this: Model.training_parameters itself already
-    validates model_type against the values it knows about. This is reproduced by
-    monkeypatching training_parameters to report a value calorine does not (yet) dispatch
-    on, the way this defensive check is meant to guard against. The value is 4, which is
-    what a fifth entry in _MODEL_TYPE_TO_INT would carry, so the guard has to reject a
-    model type the mapping accepts.
-    """
+def test_unknown_model_type_raises(nep4_PbTe, PbTe_structures):
+    """A model type without a branch in batch_predict_properties is rejected before any file
+    is written or nep is run."""
     model_obj = read_model(nep4_PbTe)
-    original_training_parameters = model_obj.training_parameters
-    monkeypatch.setattr(
-        type(model_obj), 'training_parameters',
-        property(lambda self: {**original_training_parameters, 'model_type': 4}),
-    )
-    with pytest.raises(ValueError, match='does not support model_type 4'):
+    model_obj.model_type = 'something_else'
+    with pytest.raises(ValueError, match='does not support model_type something_else'):
         batch_predict_properties(PbTe_structures, model_obj)
 
 

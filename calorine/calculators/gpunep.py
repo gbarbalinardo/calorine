@@ -13,7 +13,8 @@ from ase.calculators.calculator import (CalculationFailed, FileIOCalculator, Old
 from ase.io import read as ase_read
 from ase.stress import full_3x3_to_voigt_6_stress
 
-from calorine.nep.model import _get_nep_contents, _get_network_architecture
+from calorine.nep.model import (_get_nep_contents, _is_format_1, _require_one_hidden_layer,
+                                _write_lines, read_model)
 from calorine.nep.nep import _require_temperature_model, _resolve_temperature, \
     _temperature_system_changes
 from ..env import calorine_getenv
@@ -24,8 +25,13 @@ from ._dftd3 import DFTD3_KEYS, ParameterCheckMixin, dftd3_values, parse_dftd3
 # Where the standard output of GPUMD is kept.
 _STDOUT_FILE = 'stdout'
 
+# The copy in format 1 of a legacy model file, which gpumd reads instead of the legacy file.
+_FORMAT_1_MODEL_FILE = 'nep_format_1.txt'
+
 # The input files GPUNEP writes. They are removed before writing, since writing to a symbolic or
 # hard link would change the file it points to. GPUMD appends to its output files instead.
+# _write_potential removes _FORMAT_1_MODEL_FILE only when it writes that file, since it may hold
+# the model of the calculation.
 _INPUT_FILES = ('run.in', 'model.xyz')
 
 # Files that a previous run in the same directory leaves behind: the input files
@@ -127,6 +133,11 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
     model_filename : str
         Path to file in ``nep.txt`` format with model parameters.
         A model with two hidden layers raises a :class:`ValueError`.
+        gpumd reads format 1 only, so a model in the legacy format is written in format 1 to
+        ``nep_format_1.txt`` in :attr:`directory` before each run, with a warning.
+        A legacy model that format 1 cannot hold, such as a charge model with typewise cutoffs,
+        raises a :class:`ValueError`.
+        A legacy model that is that file raises a :class:`ValueError` at the first run.
     directory : str
         Directory to run GPUMD in.
         If None, each calculation runs in a new temporary directory, which is removed when the
@@ -234,14 +245,24 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         if not os.path.exists(model_filename):
             raise FileNotFoundError(f'{model_filename} does not exist.')
         self.model_filename = str(model_filename)
+        _require_one_hidden_layer(self.model_filename)
+        # The lines of a legacy model in format 1, which each run writes for gpumd.
+        self._format_1_lines = None
+        if not _is_format_1(self.model_filename):
+            try:
+                self._format_1_lines = read_model(self.model_filename)._format_1_lines(
+                    _FORMAT_1_MODEL_FILE)
+            except ValueError as error:
+                raise ValueError(f'{self.model_filename} holds a model in the legacy format, '
+                                 'which cannot be converted to format 1 for gpumd: '
+                                 f'{error}') from error
+            warnings.warn(f'{self.model_filename} holds a model in the legacy format, which gpumd '
+                          f'does not read. It is written in format 1 to {_FORMAT_1_MODEL_FILE} '
+                          'before each run. Convert it once with '
+                          'read_model(...).write(...) to pass the file to gpumd as it is.')
 
         # Get model type from first row in nep.txt
         header, _ = _get_nep_contents(self.model_filename)
-        # gpumd reads the first value of the ANN line of a legacy file (src/force/nep.cu) and
-        # rejects two hidden layers in format 1.
-        if _get_network_architecture(self.model_filename)[1] > 0:
-            raise ValueError(f'{self.model_filename} holds a model with two hidden layers, '
-                             'which GPUNEP does not support.')
         self.model_type = header['model_type']
         _require_temperature_model(self.model_type, temperature)
         self.supported_species = set(header['types'])
@@ -316,10 +337,22 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
         given or assigned."""
         return self._directory is None or self._directory == self._temporary_directory
 
-    @property
-    def _potential_path(self) -> str:
-        """Path of the model file relative to :attr:`directory`, as ``run.in`` names it."""
-        return os.path.relpath(os.path.abspath(self.model_filename), self._directory)
+    def _write_potential(self) -> str:
+        """Returns the path of the model file relative to :attr:`directory`, as ``run.in``
+        names it.
+        gpumd reads format 1 only, so a legacy model file is written in format 1 to
+        :attr:`directory` first."""
+        if self._format_1_lines is None:
+            return os.path.relpath(os.path.abspath(self.model_filename), self._directory)
+        converted_filename = os.path.join(self._directory, _FORMAT_1_MODEL_FILE)
+        if os.path.realpath(self.model_filename) == os.path.join(
+                os.path.realpath(self._directory), _FORMAT_1_MODEL_FILE):
+            raise ValueError(f'{self.model_filename} holds a model in the legacy format, which '
+                             'cannot be converted in place. Move it to another name.')
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(converted_filename)
+        _write_lines(converted_filename, self._format_1_lines)
+        return _FORMAT_1_MODEL_FILE
 
     def _check_parameters(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         """Validate the keyword arguments of ``set`` and return them in normalized form."""
@@ -350,6 +383,8 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             Parameters to be specified in the run.in file.
             The potential keyword is set automatically, all other
             keywords need to be set via this argument.
+            A model file named here, by ``potential`` or ``dump_dipole`` for example, has to
+            be in format 1, since gpumd reads no other format.
             A ``dftd3`` keyword raises here if the calculator carries a dispersion
             correction of its own.
             A temperature model takes its temperature input from the target temperature of
@@ -534,10 +569,13 @@ class GPUNEP(ParameterCheckMixin, FileIOCalculator):
             with contextlib.suppress(FileNotFoundError):
                 os.remove(os.path.join(self._directory, filename))
 
+        # Custom potential is allowed but normally it can be deduced
+        potential = None
+        if 'potential' not in [keyval[0] for keyval in parameters]:
+            potential = self._write_potential()
         with open(os.path.join(self._directory, 'run.in'), 'w') as f:
-            # Custom potential is allowed but normally it can be deduced
-            if 'potential' not in [keyval[0] for keyval in parameters]:
-                f.write(f'potential {self._potential_path} \n')
+            if potential is not None:
+                f.write(f'potential {potential} \n')
             # Write all keywords with parameter(s)
             for key, val in parameters:
                 f.write(f'{key} ')

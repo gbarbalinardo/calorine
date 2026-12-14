@@ -16,7 +16,7 @@ from calorine.nep.model import (
     _check_model_is_supported,
     _get_nep_contents,
     _get_nep_header,
-    _require_cpu_support,
+    _require_one_hidden_layer,
 )
 from calorine.nep.tensor_conventions import reduced6_to_full_3x3
 
@@ -105,7 +105,7 @@ def _setup_nepy(
 
     header = _get_nep_header(model_filename)
     _check_model_is_supported(header)
-    _require_cpu_support(model_filename)
+    _require_one_hidden_layer(model_filename)
     model_type = header['model_type']
     _require_temperature_model(model_type, temperature)
     if requires_temperature and model_type == 'temperature':

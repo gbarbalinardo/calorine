@@ -24,7 +24,7 @@ def _cpu_models(model_types):
     for path in sorted(FORMAT_1_DIRECTORY.glob('*.txt')):
         model = read_model(path)
         if (not path.stem.endswith('_energy_reference') and model.model_type in model_types
-                and model.n_neuron_second_layer == 0 and not (model.vdw and model.charge_mode)):
+                and not (model.vdw and model.charge_mode)):
             names.append(path.name)
     return names
 
@@ -175,8 +175,8 @@ def _replace(lines, prefix, replacement):
 @pytest.mark.parametrize('change, message', [
     (lambda lines: _replace(lines, 'format_version', 'format_version 2'),
      'Only format_version 1 is supported'),
-    (lambda lines: _replace(lines, 'model', 'model qnep2_vdw'),
-     'qnep2_vdw is an unsupported NEP model'),
+    (lambda lines: _replace(lines, 'model', 'model qnep3_vdw'),
+     'qnep3_vdw is an unsupported NEP model'),
     (lambda lines: _replace(lines, 'model', None), 'should have a line model <value>'),
     (lambda lines: _replace(lines, 'energy_reference', None), 'if and only if the model'),
     (lambda lines: _replace(lines, 'energy_reference', 'energy_reference 0'),
@@ -245,8 +245,7 @@ def test_first_line_as_gpumd_reads_it(tmp_path):
     ('nep4_PbTe.txt', 'basis_size', 'basis_size 8 17',
      "Cannot read '17' as an integer from 0 to 16"),
     ('nep4_PbTe.txt', 'ann', 'ann 301 0', "Cannot read '301' as an integer from 1 to 300"),
-    ('nep4_PbTe.txt', 'ann', 'ann 121 30',
-     'ann allows at most 120 neurons per layer with two hidden layers'),
+    ('nep4_PbTe.txt', 'ann', 'ann 30 3', 'ann allows one hidden layer'),
     ('nep4_PbTe.txt', 'basis_size', 'basis_size +8 8', "Cannot read '\\+8' as an integer"),
 ])
 def test_fields_that_gpumd_rejects_raise_in_the_backend(tmp_path, nep_file, line, replacement,
@@ -261,6 +260,33 @@ def test_fields_that_gpumd_rejects_raise_in_the_backend(tmp_path, nep_file, line
         read_model(p)
     with pytest.raises(RuntimeError, match=message):
         _nepy_results(p)
+
+
+@pytest.mark.parametrize('model', ['nep_temperature', 'qnep1', 'qnep2', 'nep_vdw'])
+def test_flexible_zbl_of_a_model_other_than_nep_raises(tmp_path, model):
+    """GPUMD reads flexible ZBL for model nep only, and so do read_model and the extension."""
+    lines = _replace((FORMAT_1_DIRECTORY / 'nep4_zbl_flexible_CH.txt').read_text().splitlines(),
+                     'model', f'model {model}')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines) + '\n')
+    message = 'Flexible ZBL is only supported for model nep'
+    with pytest.raises(ValueError, match=message):
+        read_model(p)
+    with pytest.raises(RuntimeError, match=message):
+        _nepy_results(p)
+
+
+def test_second_ann_value_with_leading_zeros_is_read(tmp_path):
+    """GPUMD reads the integers of format 1 as digits, so a second ann value of 00 is 0, as
+    read_model and the extension read it."""
+    lines = _replace((FORMAT_1_DIRECTORY / 'nep4_PbTe.txt').read_text().splitlines(), 'ann',
+                     'ann 30 00')
+    p = tmp_path / 'nep.txt'
+    p.write_text('\n'.join(lines) + '\n')
+    assert read_model(p).n_neuron == 30
+    reference = tmp_path / 'reference.txt'
+    reference.write_text((FORMAT_1_DIRECTORY / 'nep4_PbTe.txt').read_text())
+    assert _nepy_results(p) == _nepy_results(reference)
 
 
 def test_comment_on_the_first_line_of_a_legacy_file_raises_in_the_backend(tmp_path):

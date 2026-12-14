@@ -136,8 +136,8 @@ Point `CALORINE_GPUMD_COMMAND` and `CALORINE_NEP_COMMAND` at a GPUMD build to ru
 Those tests need a GPU as well.
 `pytest -m 'not gpumd'` deselects them, which is what the python version matrix in
 `.gitlab-ci.yml` runs.
-With neither binary available the suite reports 78 failed and 1505 passed, while
-`pytest -m 'not gpumd'` deselects 79 and reports 1504 passed (24 October 2026).
+With neither binary available the suite reports 85 failed and 1830 passed, while
+`pytest -m 'not gpumd'` deselects 86 and reports 1829 passed (12 December 2026).
 A new test that drives either executable has to carry the marker, since nothing checks for a
 missing one.
 
@@ -315,6 +315,15 @@ works without it, and `get_entropy` then computes with NumPy on the CPU.
   `CPUNEP.set` clears the results when the `temperature` parameter changes.
 - **GPUNEP** (`calorine/calculators/gpunep.py`) shells out to the `gpumd` binary, writing input
   files and parsing outputs.
+  gpumd reads `nep.txt` in format 1 only, so `_write_potential` writes a legacy model in format 1
+  to `nep_format_1.txt` in the run directory and names that file in `run.in`.
+  `GPUNEP.__init__` builds the lines in format 1 through `Model._format_1_lines`, which
+  `Model.write` uses as well, and refuses a legacy model that format 1 cannot hold before it
+  warns of the conversion.
+  `_write_potential` writes those lines before each run, and refuses a legacy model that is
+  `nep_format_1.txt` in the run directory.
+  A model in format 1 at that name is passed on as it is.
+  A model file that the caller names in the parameters of `run_custom_md` is passed on as it is.
   A single-point calculation runs one `dump_xyz` that writes positions and forces to `movie.xyz`
   and reads the last frame back, with `precision double` because the default output carries fewer
   digits than the forces do.
@@ -373,13 +382,13 @@ It takes the first token and the species in any case, returns the species as the
 `_get_block_values` checks the values of a block together with NumPy and calls
 `_is_block_value` one value at a time only for a value that rounds to zero and to report
 the first value that fails.
-`_get_format_1_header`, which `_get_nep_header` and `_get_network_architecture` call, reads
+`_get_format_1_header`, which `_get_nep_header` and `_require_one_hidden_layer` call, reads
 the first line and the fields up to the first block, and reads the whole file only when
 `model` or `ann` is not among them.
 It leaves the values to the reader that follows, which is the C++ reader in `_setup_nepy`.
 `_read_format_1_fields` reads the fields with the counts and the ranges of `NEP_Model_File`, the floats through both checks and the energy references through `_parse_double`.
 The angular `n_max` reaches 14, which a model of 135 angular descriptor components needs, and the angular `basis_size` 16.
-`ann` takes up to 300 neurons for one hidden layer and up to 120 in each of two, as `NEP_Model_File` does.
+`ann` takes up to 300 neurons and a second value of 0, as `NEP_Model_File` does.
 `_check_format_1_zbl` compares the ZBL cutoffs after the conversion to single precision, as GPUMD does.
 A block `zbl_parameters` is rejected unless the model uses flexible ZBL, since GPUMD reports it as an unhandled block.
 A restart in format 1 is read as tokens, as `read_nep_restart_file` of GPUMD reads it, with non-negative standard deviations.
@@ -409,31 +418,17 @@ exactly the species of the model.
 `Model.model_type` is one of `potential`, `potential_with_charges`, `dipole`, `polarizability` and
 `temperature`.
 A temperature model (`model nep_temperature` in format 1, `nep4_temperature` or
-`nep4_zbl_temperature` in the legacy format, `model_type 3` in `nep.in`) appends the temperature to the descriptor as the last network input.
+`nep4_zbl_temperature` in the legacy format, `model nep_temperature` in `nep.in`) appends the temperature to the descriptor as the last network input.
 `q_scaler` therefore has one entry more than the descriptor, and `nep` writes it as 0.001.
 `_number_of_network_inputs` returns that input dimension.
-`Model.n_neuron_second_layer` is the second value of the `ANN` line of `nep.txt`, 0 for one hidden
-layer.
-`nep` rejects two hidden layers for charge and vdW models, and `read_model` rejects a charge or vdW
-model that has them.
-`nep` accepts a temperature model with two hidden layers and writes it with the two-layer
-parameter count, while `apply_ann_temperature` and `ann_temperature_jit` in `src/main_nep/nep/` of
-GPUMD evaluate one layer only.
-`read_model` refuses such a file.
 
-Models with two hidden layers are supported for file input and output only:
-`read_model`, `Model.write`, `read_restart`, `write_restart`, `training_parameters`,
-`write_nepfile`, the parameter counts, `set_restart_sigma` and `initialize_parameters`.
-The structural methods refuse them through `Model._require_supported_architecture`.
-`_require_cpu_support` refuses two hidden layers before a file reaches the `_nepy` extension,
-which raises a `RuntimeError` on a malformed `ANN` line.
-`_setup_nepy` and `CPUNEP.__init__` call it.
-`GPUNEP.__init__` refuses two hidden layers as well.
-The NEP class of gpumd (`src/force/nep.cu`) reads only the first value of the `ANN` line of a
-legacy file.
-For a file in format 1, gpumd rejects two hidden layers with "Native MD supports only one hidden
-layer" (`src/utilities/nep_model_file_md.cu`).
-Both checks take the header from `_get_network_architecture`, which stops at the `ANN` line.
+A model has one hidden layer, as GPUMD supports.
+The second value of the `ANN` line of `nep.txt` is 0, and `Model.write` writes it as 0.
+`_require_no_second_hidden_layer` refuses any other value, which `read_model` reads from a legacy
+file, and `_read_format_1_fields` and `_get_format_1_header` refuse it in format 1.
+`_require_one_hidden_layer` applies the same check to the header alone.
+`_setup_nepy`, `CPUNEP.__init__` and `GPUNEP.__init__` call it, since the `_nepy` extension raises
+a `RuntimeError` on such a legacy file, naming the line instead of the architecture.
 
 A temperature model (cgNEP) takes the temperature as the last input of the network.
 `src/nepy` adds it to `annmb.dim` and sets `q[dim - 1]` from `ParaMB.temperature`, as
@@ -455,7 +450,7 @@ components.
 `MAX_DIM` and `MAX_DIM_ANGULAR` (135) are those of the `gpumd` executable of GPUMD, while its
 `nep` executable reads at most 103 and 90.
 `MAX_NEURON` (300) bounds the neurons of the hidden layer and sizes the array of the latent
-space, as format 1 allows for one hidden layer, while `nep` trains at most 120.
+space, as format 1 allows, while `nep` trains at most 120.
 
 `calorine.nep.model.Model` supports architecture manipulation (`add_species`, `remove_species`,
 `keep_species`, `augment`, `prune`, `reorder`, `set_restart_sigma`, `initialize_parameters`).
@@ -494,6 +489,10 @@ as it is, while `remove_species` drops the pairs of the removed species and `add
 such a model.
 `nep` trains with the table of `zbl.in`, which `Model.write_nepfile` writes next to `nep.in`, and
 predicts with the table of `nep.txt`.
+GPUMD reads flexible ZBL for model `nep` only, in `nep.txt` and in `nep.in`.
+`_require_flexible_zbl_model` refuses it for another model in the reader of format 1, and thus in
+`Model.write`, and in `Model.write_nepfile`, and the C++ reader of format 1 refuses it as well.
+A legacy file of another model with flexible ZBL is read and evaluated, and cannot be written.
 
 `Model.charge_mode` (0, 1 or 2) records which qNEP Ewald-summation variant a
 `potential_with_charges` model uses, meaning real plus reciprocal space or reciprocal space only,
@@ -582,10 +581,8 @@ reaches the wrong set of parameters without raising.
 traversal, and only for a model that ships a restart.
 The model traversal has no guard at all.
 
-The heads of one network are `w0`, `b0` and `w1` (plus `w1_charge`) for one hidden layer and `w0`,
-`b0`, `w1`, `b1` and `w2` for two, indexed by layer.
-The output bias at the top level of `ann_parameters` is `b1` for one hidden layer and `b2` for two,
-named by `_output_bias_name`.
+The heads of one network are `w0`, `b0` and `w1`, plus `w1_charge` or `w1_vdw`, indexed by layer.
+The output bias at the top level of `ann_parameters` is `b1`.
 `_network_heads` holds the order and the shapes in which a file stores the heads.
 `_sort_ann_parameters` reads them through it, and `_network_parameter_values` writes them back
 for both `Model.write` and `Model.write_restart`.
@@ -594,8 +591,8 @@ for both `Model.write` and `Model.write_restart`.
 changed after reading is refused instead of written.
 `_number_of_network_parameters` counts the parameters of one network for `read_model` and
 `_recalculate_parameter_counts`.
-`test_parsed_temperature_and_two_layer_networks_reproduce_nep` in `tests/test_nep4_execution.py`
-evaluates the parsed networks on the descriptors that `nep` writes and compares the energies.
+`test_parsed_temperature_network_reproduces_nep` in `tests/test_nep4_execution.py`
+evaluates the parsed network on the descriptors that `nep` writes and compares the energies.
 
 ### Output biases
 
@@ -627,17 +624,21 @@ Note the asymmetry with the module-level `write_nepfile(parameters, dirname)`, w
 *directory*: the method takes a *file name*, as `Model.write` and `Model.write_restart` do.
 
 The keyword set is not free to drift.
-It must match what `Parameters::compare_with_nep_txt` (`src/main_nep/parameters.cu` in GPUMD)
+It must match what `compare_with_nep_txt` (`src/main_nep/common/nep_io.cu` in GPUMD)
 checks a supplied `nep.in` against, since `nep` refuses to run on a disagreement.
 `test_training_parameters_covers_every_checked_keyword` pins the exact set per model kind, so a
 keyword that stops being written, or starts being written for the wrong kind of model, fails there
 rather than in a training run.
 Insertion order is part of the contract too: `type` must precede `cutoff`, which `nep` sizes by the
 number of types.
-`nep` rejects `mode`, and a supplied `mode` is replaced by `model_type` from the model.
-Two keywords are only partly model-determined.
-A `flip_charge` value following the mode on a `charge_mode` line configures the training run, so it
-is kept while the mode itself comes from the model.
+`training_parameters` selects the model through `model`, with the name that
+`Model._format_1_model_name` gives.
+`nep` rejects the other keywords that select a model, `_MODEL_SELECTION_KEYWORDS`, and
+`write_nepfile` replaces a supplied one by `model` with a warning.
+`flip_charge`, on a line of its own or following the mode on a `charge_mode` line, configures
+the training run and is written as `flip_charge` for a model with charges.
+`nep` refuses it for any other model, and `write_nepfile` drops it there with a warning.
+`write_nepfile` refuses a value other than 0 or 1, and two values that disagree.
 `use_typewise_cutoff_zbl` may appear bare, which requests the default factor of 0.7.
 A supplied `l_max` line is compared as `nep` reads it, as C integers padded with the defaults of
 `nep` and with the four-body flag as a truth value.
@@ -660,25 +661,26 @@ This is substantially faster than evaluating structures one at a time with `CPUN
 since all structures transfer to the GPU in a single pass.
 A temperature model evaluates each structure at its `info['temperature']`, which `write_structures`
 writes to `train.xyz` as `temperature=` and which `nep` requires of every frame.
-`batch_predict_properties` and `setup_training` with `model_type` 3 refuse a structure without one.
+`batch_predict_properties` and `setup_training` with `model nep_temperature` refuse a structure
+without one.
 It writes `nep.in` and `zbl.in` through `Model.write_nepfile`, which takes the whole `nep.in`
-keyword set from `Model.training_parameters` rather than mapping `model_type` and `charge_mode`
-itself, so that derivation stays in one place.
+keyword set from `Model.training_parameters`, so that derivation stays in one place.
 
 Reusing a run directory warns on the files of an earlier run, naming them, not on a non-empty
 directory.
 `GPUNEP.run_custom_md` and `batch_predict_properties` each hold their own `_PREVIOUS_RUN_FILES`
 tuple and `_find_previous_run_files` helper, since the two executables leave different files
 behind, listing the input and output files plus anything ending in `.out`.
-For `GPUNEP` a directory holding only the `nep.txt` the model itself is loaded from is not flagged,
-and its `stderr` file is left out because the shell creates it on every run.
+For `GPUNEP` the `nep.txt` the model is loaded from and the converted copy `nep_format_1.txt`
+are not flagged, and its `stderr` file is left out because the shell creates it on every run.
 `batch_predict_properties` writes the model it reads to `nep.txt` in the run directory, also for a
 model given as a file name, so it lists `nep.txt` among the files of an earlier run and refuses a
 model file that is that `nep.txt`.
 It removes `nep.in`, `nep.txt`, `train.xyz` and `zbl.in` from the run directory before writing
 them, since writing to a symbolic or hard link of one of these names would change the file the link
 points to.
-`GPUNEP` removes `run.in` and `model.xyz` the same way.
+`GPUNEP` removes `run.in` and `model.xyz` the same way, and `nep_format_1.txt` only when it
+writes a converted model there.
 It leaves the output files in place, since `gpumd` appends to them.
 
 ### Training setup
@@ -813,12 +815,10 @@ the only unreadable one.
 Since `add_species`, `augment`, `prune` and `initialize_parameters` all require
 `restart_parameters`, it is the only model the tests of the structural methods can use.
 
-The `*_AuCu` fixtures are temperature models (`nep4_temperature_AuCu`, `nep4_zbl_temperature_AuCu`)
-and models with two hidden layers of 4 and 3 neurons (`nep4_two_layers_AuCu`,
-`nep4_zbl_two_layers_AuCu`, `nep4_dipole_two_layers_AuCu`, `nep4_polarizability_two_layers_AuCu`).
+The `*_AuCu` fixtures are temperature models (`nep4_temperature_AuCu`, `nep4_zbl_temperature_AuCu`).
 Each comes with the `.restart` and the `.in` file of its training run, 100 generations of the `nep`
 executable of GPUMD on eight rattled four-atom Au-Cu cells with EMT energies, forces and stresses,
-or random dipoles and polarizabilities, and a `temperature=` value for the temperature models.
+and a `temperature=` value.
 The files were generated with GPUMD at commit `2c93346f`.
 `tests/nep_models/generate.py` regenerates them with the `nep` executable named by
 `CALORINE_NEP_COMMAND`.
@@ -835,7 +835,9 @@ Modes 1 and 2 cause `charge_*.out` and `bec_*.out` to be parsed (condition `char
 `read_nepfile` (also in `calorine/nep/io.py`) parses `n_max`, `l_max`, `basis_size` and
 `charge_mode` from `nep.in` as **lists of ints** rather than scalars, since `charge_mode` may carry
 an optional second `flip_charge` value (`charge_mode <mode> [flip_charge]`).
-`read_structures` extracts the mode via `nep_info.get('charge_mode', [0])[0]`.
+`_get_model_type_and_charge_mode` takes the model type and the charge mode from `model` through
+`_FORMAT_1_MODELS`, and from `model_type` and `charge_mode` in a `nep.in` without `model`, which
+older training runs left.
 
 **BEC NaN handling:** GPUMD writes zeros for both the predicted and the target columns in
 `bec_*.out` when a structure has no BEC target data.
@@ -943,19 +945,26 @@ GPUMD is wrong.
 
 ### Current upstream GPUMD state
 
-Checked against GPUMD at commit `a8416f34`, 6 September 2026.
+Checked against GPUMD at commit `7468d6be`, 12 December 2026, which `Dockerfile` checks out.
 Re-check the commit before relying on this, since it is a snapshot of a repository that moves.
 
-- `charge_mode` accepts 0, 1 or 2 only, mode 3 having been removed in May 2026.
-  Both modes 1 and 2 use `NEP_Charge` (Ewald summation, `nep_charge.cu`).
+- `nep.in` selects the model through `model <name>`, with the names of the field `model` of
+  format 1, and rejects `model_type`, `charge_mode`, `vdw` and `charge_vdw` (`4dd81b59`).
+  `flip_charge` (0 or 1) is a keyword of its own, accepted for a model with charges.
+- Charge modes 1 and 2 use `NEP_Charge` (Ewald summation, `nep_charge.cu`).
 - In prediction mode and with `import_q_scaler`, `nep` checks that the hyperparameters `nep.in`
   implies, defaults included, agree with the `nep.txt` supplied alongside it, and reports a
   disagreement naming the keyword (guarded by `tests_pytest/test_nep_model_consistency.py`).
   Training ignores a `nep.txt` in its directory (`8be67ece`).
 - `nep` writes `nep.txt` and `nep.restart` in format 1, with `model qnep1` or `model qnep2` for a
   charge model (`8be67ece`).
-  `nep` reads format 1 only, while `gpumd` reads both formats (`src/main_nep/common/nep_io.cu`).
-- An optional second parameter `flip_charge` (0 or 1) may follow the mode number in `nep.in`.
+  `nep` and `gpumd` read format 1 only (`ea0cc71a`).
+- `model qnep3_vdw` names the combined charge and van der Waals model (`4ff49617`), which
+  removes the self-energy of the charges from the reciprocal-space sum.
+  `_FORMAT_1_MODELS` maps it to charge mode 2, the reciprocal-space variant.
+  `CPUNEP` refuses it, and `GPUNEP` passes it to gpumd, which evaluates it through
+  `NEP_Charge_VDW` (`src/force/nep_charge_vdw/`).
+  `model qnep3` (`6686ed09`) is absent from `_FORMAT_1_MODELS`, and `read_model` refuses it.
 - `l_max` in `nep.in` accepts up to 7 values:
   `L_max [has_q_222] [has_q_1111] [has_q_112] [has_q_123] [has_q_233] [has_q_134]`.
   The `L_max` range is 2 to 8.

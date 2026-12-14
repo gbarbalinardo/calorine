@@ -1,9 +1,0 @@
-version 4
-type 2 Au Cu
-cutoff 4 4
-n_max 2 2
-basis_size 4 4
-l_max 4 0 0
-generation 100
-batch 10
-neuron 4 3

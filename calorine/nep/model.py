@@ -25,16 +25,18 @@ _MODEL_TYPE_TO_INT = {
     'temperature': 3,
 }
 
+# The `nep.in` keywords other than `model` that select a model, which `nep` rejects.
+# `Model.write_nepfile` replaces them by `model`.
+_MODEL_SELECTION_KEYWORDS = ('model_type', 'mode', 'charge_mode', 'vdw', 'charge_vdw')
+
 # The `nep.in` keywords that describe the model rather than the training run. These are the
 # keywords that the `nep` executable checks against the `nep.txt` header (see
-# `Parameters::compare_with_nep_txt` in `src/main_nep/parameters.cu` of GPUMD), plus `mode`,
-# which `nep` rejects as an invalid keyword. `Model.write_nepfile` supplies all of them from the
-# model and discards any value given for them, so that a value belonging to another model cannot
-# reach the file. A supplied `mode` is replaced by `model_type`.
+# `compare_with_nep_txt` in `src/main_nep/common/nep_io.cu` of GPUMD), plus the keywords that
+# select a model. `Model.write_nepfile` supplies all of them from the model and discards any value
+# given for them, so that a value belonging to another model cannot reach the file.
 _MODEL_PARAMETERS = (
     'version',
-    'model_type',
-    'mode',
+    'model',
     'type',
     'cutoff',
     'n_max',
@@ -43,10 +45,7 @@ _MODEL_PARAMETERS = (
     'neuron',
     'zbl',
     'use_typewise_cutoff_zbl',
-    'charge_mode',
-    'vdw',
-    'charge_vdw',
-)
+) + _MODEL_SELECTION_KEYWORDS
 
 # the factor that the `nep` executable uses when `use_typewise_cutoff_zbl` carries no value
 _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT = 0.7
@@ -266,9 +265,12 @@ def _require_nep4(version: int) -> None:
         )
 
 
-def _get_network_architecture(filename: str) -> tuple[str, int]:
-    """Returns the model type and the number of neurons in the second hidden layer, 0 for a
-    single hidden layer, reading only the header of a ``nep.txt`` file.
+def _require_one_hidden_layer(filename: str) -> None:
+    """Raises a ValueError if ``filename`` holds a model with two hidden layers, which GPUMD
+    does not support, reading only the header of a ``nep.txt`` file.
+
+    The extension built from ``src/nepy`` raises a RuntimeError on such a legacy file, naming
+    the header line instead of the architecture.
 
     Parameters
     ----------
@@ -276,9 +278,9 @@ def _get_network_architecture(filename: str) -> tuple[str, int]:
         Name of a file in ``nep.txt`` format.
     """
     if _is_format_1(filename):
-        header = _get_nep_header(filename)
-        return header['model_type'], header['ANN'][1]
-    model_type = _get_nep_header(filename)['model_type']
+        # the header of format 1 refuses a second hidden layer
+        _get_nep_header(filename)
+        return
     with open(filename) as f:
         f.readline()
         for line in f:
@@ -286,28 +288,29 @@ def _get_network_architecture(filename: str) -> tuple[str, int]:
             if len(fields) < 2:
                 # the parameter values that follow the header take one field per line
                 break
-            if fields[0] == 'ANN' and len(fields) > 2 and fields[2].isdigit():
-                # a malformed value is left to the reader of the file, which reports the line
-                return model_type, int(fields[2])
-    return model_type, 0
+            if fields[0] == 'ANN' and len(fields) > 2:
+                try:
+                    n_neuron_second_layer = int(fields[2])
+                except ValueError:
+                    # a malformed value is left to the reader of the file, which reports the line
+                    continue
+                _require_no_second_hidden_layer(filename, n_neuron_second_layer)
 
 
-def _require_cpu_support(filename: str) -> None:
-    """Raises a ValueError if ``filename`` holds a model that the CPU implementation cannot
-    evaluate.
-
-    The extension built from ``src/nepy`` raises a RuntimeError on a model with two hidden
-    layers, naming the header line instead of the architecture.
+def _require_no_second_hidden_layer(filename: str, n_neuron_second_layer: int) -> None:
+    """Raises a ValueError if the second value of the ``ANN`` line of ``filename`` is not 0,
+    which marks a second hidden layer.
 
     Parameters
     ----------
     filename
-        Name of a file in ``nep.txt`` format.
+        Name of the file, for the message.
+    n_neuron_second_layer
+        Second value of the ``ANN`` line.
     """
-    _, n_neuron_second_layer = _get_network_architecture(filename)
-    if n_neuron_second_layer > 0:
-        raise ValueError(f'{filename} holds a model with two hidden layers, which the CPU '
-                         'implementation of calorine does not support.')
+    if n_neuron_second_layer != 0:
+        raise ValueError(f'{filename} holds a model with two hidden layers, which GPUMD does '
+                         'not support.')
 
 
 def _get_nep_header(filename: str) -> dict:
@@ -372,7 +375,7 @@ _FORMAT_1_MODELS = {
     'nep_dipole': ('dipole', 0, False),
     'nep_polarizability': ('polarizability', 0, False),
     'nep_vdw': ('potential', 0, True),
-    'qnep2_vdw': ('potential_with_charges', 2, True),
+    'qnep3_vdw': ('potential_with_charges', 2, True),
 }
 _FORMAT_1_MODEL_NAMES = {value: name for name, value in _FORMAT_1_MODELS.items()}
 
@@ -487,7 +490,7 @@ def _get_format_1_header(filename: str) -> dict:
     model = ' '.join(fields.get('model', [])).lower()
     ann = fields.get('ann', [])
     if (model not in _FORMAT_1_MODELS or len(ann) != 2
-            or not all(re.fullmatch('[0-9]+', value) for value in ann)):
+            or not all(re.fullmatch('[0-9]+', value) for value in ann) or int(ann[1]) != 0):
         return _get_format_1_contents(filename)[0]
     model_type, charge_mode, vdw = _FORMAT_1_MODELS[model]
     return dict(version=4, types=types, model_type=model_type, charge_mode=charge_mode,
@@ -586,15 +589,17 @@ def _read_format_1_records(filename: str, lines: list[str] | None = None
     return types, fields, blocks
 
 
-def _check_format_1_zbl(filename: str, zbl: tuple[float, ...], table: list[float]) -> None:
+def _check_format_1_zbl(filename: str, model: str, zbl: tuple[float, ...],
+                        table: list[float]) -> None:
     """Raises a ValueError for ZBL cutoffs that format 1 does not allow.
 
     Each pair requires ``0 <= inner < outer``, the cutoffs ``0 0`` of a flexible ZBL potential
-    take no factor, and a typewise factor is at least 0.5, as ``NEP_Model_File::read_zbl`` of
-    GPUMD checks after the conversion to single precision.
+    belong to model ``nep`` and take no factor, and a typewise factor is at least 0.5, as
+    ``NEP_Model_File::read_zbl`` of GPUMD checks after the conversion to single precision.
     """
     zbl = np.float32(zbl)
     if _is_flexible_zbl(zbl):
+        _require_flexible_zbl_model(model)
         if len(zbl) == 3:
             raise ValueError(f'Invalid model file {filename}; flexible ZBL takes no cutoff '
                              'factor')
@@ -609,6 +614,13 @@ def _check_format_1_zbl(filename: str, zbl: tuple[float, ...], table: list[float
     elif len(zbl) == 3 and zbl[2] < 0.5:
         raise ValueError(f'Invalid model file {filename}; the zbl cutoff factor must be at '
                          'least 0.5')
+
+
+def _require_flexible_zbl_model(model: str) -> None:
+    """Raises a ValueError unless ``model``, a name of the field ``model`` of format 1, takes
+    flexible ZBL, which GPUMD reads for model ``nep`` only."""
+    if model != 'nep':
+        raise ValueError(f'Flexible ZBL is only supported for model nep, got model {model}.')
 
 
 # the largest neighbor count that GPUMD reads
@@ -668,6 +680,10 @@ def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: 
     get_values('basis_size', 2, 2)
     l_max = get_values('l_max', 3, 7)
     get_values('ann', 2, 2)
+    second_layer = fields['ann'][1]
+    if not re.fullmatch('[0-9]+', second_layer) or int(second_layer) != 0:
+        fail('ann allows one hidden layer, which is what GPUMD supports, so its second value '
+             f'must be 0, got {second_layer}')
     values = dict(
         cutoff=tuple(radii) + tuple(map(float, counts)),
         n_max=(read_integer('n_max', 0, 0, 15), read_integer('n_max', 1, 0, 14)),
@@ -675,10 +691,8 @@ def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: 
         l_max=(read_integer('l_max', 0, 2, 8),) + tuple(
             read_integer('l_max', index, 0, 2 if index == 1 else 1)
             for index in range(1, len(l_max))),
-        ANN=(read_integer('ann', 0, 1, _MAX_NEURON), read_integer('ann', 1, 0, 120)),
+        ANN=(read_integer('ann', 0, 1, _MAX_NEURON), 0),
     )
-    if values['ANN'][0] > 120 and values['ANN'][1] > 0:
-        fail('ann allows at most 120 neurons per layer with two hidden layers')
     if values['l_max'][1] == 1:
         fail('the q_222 value in l_max must be 0 or 2')
     if 'energy_reference' in fields:
@@ -737,7 +751,7 @@ def _get_format_1_contents(filename: str, lines: list[str] | None = None
         if is_tensor_model:
             raise ValueError(f'Invalid model file {filename}; a {model_type} model has no zbl')
         data['zbl'] = values['zbl']
-        _check_format_1_zbl(filename, data['zbl'], blocks.get('zbl_parameters', []))
+        _check_format_1_zbl(filename, model, data['zbl'], blocks.get('zbl_parameters', []))
     if 'zbl_parameters' in blocks and not _is_flexible_zbl(data.get('zbl')):
         raise ValueError(f'Invalid model file {filename}; block zbl_parameters requires flexible '
                          'ZBL')
@@ -788,7 +802,7 @@ def _check_model_is_supported(header: dict) -> None:
     """
     if header['vdw'] and header['charge_mode'] != 0:
         raise ValueError(
-            'Combined charge and van der Waals NEP models (``model qnep2_vdw`` in format 1, '
+            'Combined charge and van der Waals NEP models (``model qnep3_vdw`` in format 1, '
             '``nep4_charge_vdw`` and ``nep4_zbl_charge_vdw`` in the legacy format) are not '
             'supported.'
         )
@@ -995,7 +1009,6 @@ def _number_of_network_outputs(is_model_with_charges: bool, is_vdw_model: bool) 
 
 def _number_of_network_parameters(n_input: int,
                                   n_neuron: int,
-                                  n_neuron_second_layer: int,
                                   is_model_with_charges: bool,
                                   is_vdw_model: bool) -> int:
     """Returns the number of parameters of the network of one species, excluding the output
@@ -1006,37 +1019,20 @@ def _number_of_network_parameters(n_input: int,
     n_input
         Number of inputs of the network.
     n_neuron
-        Number of neurons in the first hidden layer.
-    n_neuron_second_layer
-        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+        Number of neurons in the hidden layer.
     is_model_with_charges
         Whether the model has a charge output head.
     is_vdw_model
         Whether the model has a C6 output head for the van der Waals term.
     """
-    if n_neuron_second_layer > 0:
-        # w0, b0, w1, b1 and w2
-        return (n_input + 1) * n_neuron + (n_neuron + 2) * n_neuron_second_layer
     # w0, b0 and w1, followed by w1_charge and w1_vdw where the model has them
     n_outputs = _number_of_network_outputs(is_model_with_charges, is_vdw_model)
     return (n_input + 1 + n_outputs) * n_neuron
 
 
-def _output_bias_name(n_neuron_second_layer: int) -> str:
-    """Returns the key of the output bias in ``ann_parameters``, which is ``b2`` for a model
-    with two hidden layers and ``b1`` for a model with one.
-
-    Parameters
-    ----------
-    n_neuron_second_layer
-        Number of neurons in the second hidden layer, 0 for a single hidden layer.
-    """
-    return 'b2' if n_neuron_second_layer > 0 else 'b1'
-
-
 # The heads of the network of one species in the order in which nep.txt and nep.restart store
 # them, which _network_heads selects from for each architecture.
-_ANN_HEADS = ('w0', 'b0', 'w1', 'b1', 'w2', 'w1_charge', 'w1_vdw')
+_ANN_HEADS = ('w0', 'b0', 'w1', 'w1_charge', 'w1_vdw')
 
 
 def _network_suffixes(model_type: str) -> tuple[str, ...]:
@@ -1078,7 +1074,6 @@ def _number_of_network_passes(model_type: str) -> int:
 def _network_parameter_values(ann_parameters: dict,
                               types: Iterable[str],
                               model_type: str,
-                              n_neuron_second_layer: int,
                               sqrt_epsilon_infinity: float | None) -> list[float]:
     """Returns the network parameters in the order of ``nep.txt`` and ``nep.restart``.
 
@@ -1094,12 +1089,9 @@ def _network_parameter_values(ann_parameters: dict,
         Species in the order of the model.
     model_type
         Type of the model.
-    n_neuron_second_layer
-        Number of neurons in the second hidden layer, 0 for a single hidden layer.
     sqrt_epsilon_infinity
         Value written ahead of the output bias, or ``None`` for a model without charges.
     """
-    output_bias = _output_bias_name(n_neuron_second_layer)
     values = []
     for suffix in _network_suffixes(model_type):
         for s in types:
@@ -1109,13 +1101,12 @@ def _network_parameter_values(ann_parameters: dict,
                     values.extend(np.ravel(ann_parameters[s][f'{head}{suffix}']))
         if sqrt_epsilon_infinity is not None:
             values.append(sqrt_epsilon_infinity)
-        values.append(ann_parameters[f'{output_bias}{suffix}'])
+        values.append(ann_parameters[f'b1{suffix}'])
     return values
 
 
 def _network_heads(n_input: int,
                    n_neuron: int,
-                   n_neuron_second_layer: int,
                    is_model_with_charges: bool,
                    is_vdw_model: bool) -> list[tuple[str, tuple[int, ...]]]:
     """Returns the name and the shape of each head of the network of one species, in the order
@@ -1126,20 +1117,12 @@ def _network_heads(n_input: int,
     n_input
         Number of inputs of the network.
     n_neuron
-        Number of neurons in the first hidden layer.
-    n_neuron_second_layer
-        Number of neurons in the second hidden layer, 0 for a single hidden layer.
+        Number of neurons in the hidden layer.
     is_model_with_charges
         Whether the model has a charge output head.
     is_vdw_model
         Whether the model has a C6 output head for the van der Waals term.
     """
-    if n_neuron_second_layer > 0:
-        return [('w0', (n_neuron, n_input)),
-                ('b0', (n_neuron, 1)),
-                ('w1', (n_neuron_second_layer, n_neuron)),
-                ('b1', (n_neuron_second_layer, 1)),
-                ('w2', (1, n_neuron_second_layer))]
     if is_model_with_charges or is_vdw_model:
         output_heads = (['w1_charge'] if is_model_with_charges else []) \
             + (['w1_vdw'] if is_vdw_model else [])
@@ -1167,19 +1150,19 @@ def _check_network_architecture(model: 'Model', ann_parameters: dict) -> None:
     """
     n_input = _number_of_network_inputs(
         model.n_descriptor_radial + model.n_descriptor_angular, model.model_type)
-    heads = _network_heads(n_input, model.n_neuron, model.n_neuron_second_layer,
+    heads = _network_heads(n_input, model.n_neuron,
                            model.model_type == 'potential_with_charges', model.vdw)
     suffixes = _network_suffixes(model.model_type)
     expected = {f'{head}{suffix}': shape for suffix in suffixes for head, shape in heads}
     architecture = (f'model type {model.model_type!r}, {n_input} network inputs, '
-                    f'hidden layers of {model.n_neuron} and {model.n_neuron_second_layer} neurons')
+                    f'{model.n_neuron} neurons')
     for s in model.types:
         found = {name: np.shape(value) for name, value in ann_parameters[s].items()}
         if found != expected:
             raise ValueError(f'The network weights of {s!r} do not match the architecture of '
                              f'the model ({architecture}): expected {expected}, found {found}.')
     for suffix in suffixes:
-        output_bias = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
+        output_bias = f'b1{suffix}'
         if output_bias not in ann_parameters:
             raise ValueError(f'The output bias {output_bias!r} is missing, which does not match '
                              f'the architecture of the model ({architecture}).')
@@ -1194,21 +1177,17 @@ def _sort_ann_parameters(parameters: list[float],
                          n_input: int,
                          model_type: str,
                          is_model_with_charges: bool,
-                         n_neuron_second_layer: int,
                          is_vdw_model: bool,
                          ) -> NetworkWeights:
     """Reads a list of model parameters and sorts them into an appropriately structured `dict`.
     Intended to be used by the :func:`read_model <calorine.nep.read_model>` function
     and by :meth:`Model.read_restart <calorine.nep.Model.read_restart>`.
 
-    The heads of one network follow ``apply_ann_one_layer`` and ``apply_ann_two_layers`` in
-    ``src/utilities/nep_utilities.cuh`` of GPUMD, which index ``w0`` as ``n * n_input + d`` and
-    the ``w1`` of two hidden layers as ``n * n_neuron + m``, the row-major order of the arrays
-    stored here.
+    The heads of one network follow ``apply_ann_one_layer`` in
+    ``src/utilities/nep_utilities.cuh`` of GPUMD, which indexes ``w0`` as ``n * n_input + d``,
+    the row-major order of the arrays stored here.
     """
-    heads = _network_heads(n_input, n_neuron, n_neuron_second_layer,
-                           is_model_with_charges, is_vdw_model)
-    output_bias = _output_bias_name(n_neuron_second_layer)
+    heads = _network_heads(n_input, n_neuron, is_model_with_charges, is_vdw_model)
 
     pars = {s: {} for s in ann_groupings}
     offset = 0
@@ -1222,12 +1201,12 @@ def _sort_ann_parameters(parameters: list[float],
         if is_model_with_charges:
             pars['sqrt_epsilon_infinity'] = parameters[offset]
             offset += 1
-        pars[f'{output_bias}{suffix}'] = parameters[offset]
+        pars[f'b1{suffix}'] = parameters[offset]
         offset += 1
 
     n_parameters = _number_of_network_passes(model_type) * (
         _number_of_network_parameters(
-            n_input, n_neuron, n_neuron_second_layer, is_model_with_charges, is_vdw_model)
+            n_input, n_neuron, is_model_with_charges, is_vdw_model)
         * len(ann_groupings)
         + _number_of_output_biases(is_model_with_charges)
     )
@@ -1320,7 +1299,7 @@ def _restart_leaves(model, restart_params, component=None, species=None):
                         yield ann_mu[s][pname], ann_sigma[s], pname
         if species_filter is None:
             for suffix in suffixes:
-                pname = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
+                pname = f'b1{suffix}'
                 if pname in ann_mu:
                     yield ann_mu[pname], ann_sigma, pname
 
@@ -1664,7 +1643,7 @@ def _new_restart_parameters_from_model(model) -> RestartParameters:
         ann_sigma[s] = sigma_entry
 
     for suffix in suffixes:
-        output_bias = f'{_output_bias_name(model.n_neuron_second_layer)}{suffix}'
+        output_bias = f'b1{suffix}'
         ann_mu[output_bias] = float(model.ann_parameters[output_bias])
         ann_sigma[output_bias] = float('nan')
     if model.sqrt_epsilon_infinity is not None:
@@ -1703,7 +1682,7 @@ def _recalculate_parameter_counts(new) -> None:
     is_charged = new.model_type == 'potential_with_charges'
     new.n_ann_parameters = (
         _number_of_network_parameters(
-            n_input, new.n_neuron, new.n_neuron_second_layer, is_charged, new.vdw)
+            n_input, new.n_neuron, is_charged, new.vdw)
         * n_types + _number_of_output_biases(is_charged)
     )
     new.n_descriptor_parameters = n_types ** 2 * (
@@ -1782,9 +1761,7 @@ class Model:
     n_descriptor_angular : int
         Dimension of angular part of descriptor.
     n_neuron : int
-        Number of neurons in the first hidden layer.
-    n_neuron_second_layer : int
-        Number of neurons in the second hidden layer, 0 for a model with one hidden layer.
+        Number of neurons in the hidden layer.
     n_parameters : int
         Total number of parameters including scalers (which are not fit parameters).
     n_descriptor_parameters : int
@@ -1793,10 +1770,8 @@ class Model:
         Number of neural network weights.
     ann_parameters : dict[tuple[str, dict[str, np.darray]]]
         Neural network weights.
-        The network of each species holds ``w0``, ``b0`` and ``w1`` for one hidden layer and
-        ``w0``, ``b0``, ``w1``, ``b1`` and ``w2`` for two, indexed by layer.
-        The output bias shared by all species is ``b1`` for one hidden layer and ``b2`` for
-        two.
+        The network of each species holds ``w0``, ``b0`` and ``w1``, indexed by layer.
+        The output bias shared by all species is ``b1``.
     q_scaler : list[float]
         Scaling parameters, one per network input.
         The last one of a ``temperature`` model scales the temperature.
@@ -1820,8 +1795,8 @@ class Model:
         Whether the model carries an environment-dependent van der Waals term.
         Its network has a further output, the C6 head, whose weights are stored per species
         as ``ann_parameters[symbol]['w1_vdw']``.
-        A ``potential`` model with this term corresponds to ``vdw 1`` in ``nep.in``, and a
-        ``potential_with_charges`` model with it to ``charge_vdw 1``.
+        A ``potential`` model with this term is ``model nep_vdw``, and a
+        ``potential_with_charges`` model with it is ``model qnep3_vdw``.
     energy_reference : dict[str, float] | None
         Reference energy of each species in eV, which is added to the energy of each atom of
         the species.
@@ -1868,7 +1843,6 @@ class Model:
     sqrt_epsilon_infinity: float = None
     charge_mode: int = 0
     vdw: bool = False
-    n_neuron_second_layer: int = 0
     energy_reference: dict[str, float] = None
     restart_parameters: RestartParameters = None
 
@@ -1943,21 +1917,22 @@ class Model:
         Returns
         -------
         dict
-            Keys ``version``, ``model_type``, ``type``, ``cutoff``, ``n_max``, ``basis_size``,
+            Keys ``version``, ``model``, ``type``, ``cutoff``, ``n_max``, ``basis_size``,
             ``l_max`` and ``neuron``, plus ``zbl`` and ``use_typewise_cutoff_zbl`` for a model
-            with ZBL repulsion, ``charge_mode`` for a charge-aware model, ``vdw`` for a model
-            with a van der Waals term, and ``charge_vdw`` instead of ``charge_mode`` for a
-            combined charge and van der Waals model. ``zbl`` is the
+            with ZBL repulsion.
+            ``model`` is the name of the model that ``nep.txt`` holds in the field ``model``.
+            ``zbl`` is the
             single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
             cutoff is always half of it), not the ``(inner, outer)`` pair stored in
             :attr:`zbl`. For a flexible ZBL potential, ``zbl`` is 2 Å and only enables ZBL,
             since ``nep`` takes the cutoffs from ``zbl.in``. ``neuron`` is the number of
-            neurons for one hidden layer and the list of the numbers in both for two.
+            neurons in the hidden layer.
 
         Raises
         ------
         ValueError
-            If :attr:`model_type` is not one of the known model types.
+            If :attr:`model_type`, :attr:`charge_mode` and :attr:`vdw` describe no model of
+            format 1.
 
         """
         l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b,
@@ -1973,21 +1948,17 @@ class Model:
         else:
             cutoff = [self.radial_cutoff, self.angular_cutoff]
 
-        if self.model_type not in _MODEL_TYPE_TO_INT:
-            raise ValueError(f'Unknown model_type: {self.model_type}')
-
         # `type` must precede `cutoff`, which the `nep` executable sizes by the number of
         # types, so the insertion order below is part of the contract.
         params = {
             'version': self.version,
-            'model_type': _MODEL_TYPE_TO_INT[self.model_type],
+            'model': self._format_1_model_name(),
             'type': [len(self.types)] + list(self.types),
             'cutoff': cutoff,
             'n_max': [self.n_max_radial, self.n_max_angular],
             'basis_size': [self.n_basis_radial, self.n_basis_angular],
             'l_max': l_max,
-            'neuron': (self.n_neuron if self.n_neuron_second_layer == 0
-                       else [self.n_neuron, self.n_neuron_second_layer]),
+            'neuron': self.n_neuron,
         }
         if self.zbl is not None:
             zbl_inner, zbl_outer = self.zbl
@@ -2002,11 +1973,6 @@ class Model:
             params['zbl'] = zbl_outer
             if self.zbl_typewise_cutoff_factor is not None:
                 params['use_typewise_cutoff_zbl'] = self.zbl_typewise_cutoff_factor
-        if self.vdw:
-            # `nep` rejects a non-zero charge_mode together with charge_vdw
-            params['charge_vdw' if self.model_type == 'potential_with_charges' else 'vdw'] = 1
-        elif self.charge_mode != 0:
-            params['charge_mode'] = self.charge_mode
         return params
 
     def write_nepfile(self, filename: str, parameters: dict = None) -> None:
@@ -2059,19 +2025,35 @@ class Model:
         """
         zbl_rows = None
         if _is_flexible_zbl(self.zbl):
+            _require_flexible_zbl_model(self._format_1_model_name())
             zbl_rows = _flexible_zbl_rows(self.types, self.zbl_parameters)
         model_parameters = self.training_parameters
         merged = dict(model_parameters)
         discarded = []
+        # flip_charge configures the training of a model with charges, and nep rejects it for
+        # any other model
+        flip_charges = []
         for key, value in (parameters or {}).items():
+            if key == 'flip_charge':
+                if self.model_type == 'potential_with_charges':
+                    flip_charges.append(value)
+                else:
+                    discarded.append((key, value, None))
+                continue
             if key not in _MODEL_PARAMETERS:
                 merged[key] = value
                 continue
             model_value = model_parameters.get(key)
-            if key in ('model_type', 'mode'):
-                # `nep` accepts the model type only under the keyword `model_type`
-                model_value = model_parameters['model_type']
-            elif key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
+            if key in _MODEL_SELECTION_KEYWORDS:
+                tokens = _nepfile_tokens(value)
+                if key == 'charge_mode' and len(tokens) > 1 \
+                        and self.model_type == 'potential_with_charges':
+                    # `charge_mode <mode> [flip_charge]`, where flip_charge has a keyword of
+                    # its own
+                    flip_charges.append(tokens[1])
+                discarded.append((key, value, f'model {model_parameters["model"]}'))
+                continue
+            if key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
                 # the bare keyword requests the default factor
                 value = _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT
             elif key == 'l_max':
@@ -2082,15 +2064,16 @@ class Model:
                         or supplied_l_max != _l_max_as_read_by_nep(model_value):
                     discarded.append((key, value, model_value))
                 continue
-            elif key == 'charge_mode':
-                # `charge_mode <mode> [flip_charge]`, where flip_charge configures the
-                # training run rather than the model and is therefore kept
-                tokens = _nepfile_tokens(value)
-                if len(tokens) > 1 and model_value is not None:
-                    merged['charge_mode'] = [model_value] + tokens[1:]
-                    value = tokens[:1]
             if not _same_nepfile_value(value, model_value):
                 discarded.append((key, value, model_value))
+        flip_charge_values = {' '.join(_nepfile_tokens(value)) for value in flip_charges}
+        if flip_charge_values - {'0', '1'}:
+            raise ValueError(f'flip_charge must be 0 or 1, got {sorted(flip_charge_values)}.')
+        if len(flip_charge_values) > 1:
+            raise ValueError('flip_charge is given as both 0 and 1, on the charge_mode line '
+                             'and on a line of its own.')
+        if flip_charge_values:
+            merged['flip_charge'] = int(flip_charge_values.pop())
         if discarded:
             lines = []
             for key, value, model_value in discarded:
@@ -2243,15 +2226,6 @@ class Model:
         return (f'available ({self.n_frozen_parameters} frozen, '
                 f'{self.n_unset_parameters} unset)')
 
-    def _require_supported_architecture(self, method: str) -> None:
-        """Raises a ValueError if *method* does not support the architecture of this model.
-
-        The structural methods handle networks with one hidden layer.
-        """
-        if self.n_neuron_second_layer > 0:
-            raise ValueError(f'This model has two hidden layers, which {method}() does not '
-                             'support.')
-
     def remove_species(self, species: list[str]) -> 'Model':
         """Remove one or more species from the model.
 
@@ -2281,10 +2255,8 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the provided species is not found in the model, or if the model has
-            two hidden layers.
+            If any of the provided species is not found in the model.
         """
-        self._require_supported_architecture('remove_species')
         for s in species:
             if s not in self.types:
                 raise ValueError(f'{s} is not a species supported by the NEP model')
@@ -2372,10 +2344,8 @@ class Model:
         Raises
         ------
         ValueError
-            If any of the requested species is not in the model, or if the model has two
-            hidden layers.
+            If any of the requested species is not in the model.
         """
-        self._require_supported_architecture('keep_species')
         unknown = [s for s in species if s not in self.types]
         if unknown:
             raise ValueError(
@@ -2414,10 +2384,8 @@ class Model:
         Raises
         ------
         ValueError
-            If ``order`` is not a permutation of the current species, or if the model has
-            two hidden layers.
+            If ``order`` is not a permutation of the current species.
         """
-        self._require_supported_architecture('reorder')
         if sorted(order) != sorted(self.types):
             raise ValueError(
                 f'order must be a permutation of the current species {self.types}, '
@@ -2483,7 +2451,7 @@ class Model:
         Raises
         ------
         ValueError
-            If the model version is not 4, if the model has two hidden layers, if
+            If the model version is not 4, if
             ``restart_parameters`` are not loaded, if any species is already in the
             model, if only one of ``radial_cutoff`` and ``angular_cutoff`` is given, if
             typewise cutoffs are used and neither is given, or if the model has a flexible
@@ -2493,7 +2461,6 @@ class Model:
             raise ValueError(
                 f'add_species() only supports NEP4 models; got version {self.version}.'
             )
-        self._require_supported_architecture('add_species')
         if _is_flexible_zbl(self.zbl):
             raise ValueError(
                 'add_species() does not support a model with a flexible ZBL potential, '
@@ -2609,13 +2576,30 @@ class Model:
         ------
         ValueError
             If the network weights or ``q_scaler`` do not match the architecture that
-            :attr:`model_type`, :attr:`n_neuron` and :attr:`n_neuron_second_layer` describe,
+            :attr:`model_type` and :attr:`n_neuron` describe,
             if :attr:`model_type`, :attr:`charge_mode` and :attr:`vdw` describe no model of
             format 1, if a model with charges has typewise cutoffs, which format 1 does not
             allow, or if the file would hold a value that GPUMD does not read, such as a
             parameter outside the range of single precision.
             Neither file is written then.
             The restart is refused for the reasons given in :meth:`write_restart`.
+        """
+        lines = self._format_1_lines(filename)
+        restart_lines = None if restart_file is None else self._restart_lines(restart_file)
+
+        _write_lines(filename, lines)
+        if restart_lines is not None:
+            _write_lines(restart_file, restart_lines)
+
+    def _format_1_lines(self, filename: str) -> list[str]:
+        """Returns the lines of the model in format 1, after reading them back.
+
+        Raises a ValueError for the reasons that :meth:`write` gives.
+
+        Parameters
+        ----------
+        filename
+            Name of the file the lines are meant for, for the messages.
         """
         _require_nep4(self.version)
         _check_network_architecture(self, self.ann_parameters)
@@ -2640,7 +2624,7 @@ class Model:
             f'n_max {self.n_max_radial} {self.n_max_angular}',
             f'basis_size {self.n_basis_radial} {self.n_basis_angular}',
             ' '.join(['l_max'] + [str(value) for value in l_max]),
-            f'ann {self.n_neuron} {self.n_neuron_second_layer}',
+            f'ann {self.n_neuron} 0',
         ]
         if self.model_type not in ('dipole', 'polarizability'):
             header.append(' '.join(['energy_reference']
@@ -2651,8 +2635,7 @@ class Model:
                 zbl_tokens.append(self.zbl_typewise_cutoff_factor)
             header.append(f'zbl {" ".join(map(_format_header_float, zbl_tokens))}')
         parameters = _network_parameter_values(
-            self.ann_parameters, self.types, self.model_type, self.n_neuron_second_layer,
-            self.sqrt_epsilon_infinity)
+            self.ann_parameters, self.types, self.model_type, self.sqrt_epsilon_infinity)
         parameters += _descriptor_parameter_values(
             self.radial_descriptor_weights, self.angular_descriptor_weights, self.types)
         blocks = [('parameters', parameters), ('q_scaler', self.q_scaler)]
@@ -2667,11 +2650,7 @@ class Model:
         except ValueError as error:
             raise ValueError(f'{filename} is not written, since it could not be read back: '
                              f'{error}') from error
-        restart_lines = None if restart_file is None else self._restart_lines(restart_file)
-
-        _write_lines(filename, lines)
-        if restart_lines is not None:
-            _write_lines(restart_file, restart_lines)
+        return lines
 
     def _format_1_model_name(self) -> str:
         """Returns the value of the field ``model`` of format 1 for this model."""
@@ -2733,7 +2712,6 @@ class Model:
                                        n_input,
                                        self.model_type,
                                        is_charged_model,
-                                       self.n_neuron_second_layer,
                                        self.vdw)
             radial, angular = _sort_descriptor_parameters(descriptor_parameters[:, i],
                                                           self.types,
@@ -2801,7 +2779,7 @@ class Model:
         for parameter in ['mu', 'sigma']:
             ann_parameters = self.restart_parameters[f'ann_{parameter}']
             column = _network_parameter_values(
-                ann_parameters, self.types, self.model_type, self.n_neuron_second_layer,
+                ann_parameters, self.types, self.model_type,
                 ann_parameters.get('sqrt_epsilon_infinity'))
             column += _descriptor_parameter_values(
                 self.restart_parameters[f'radial_descriptor_{parameter}'],
@@ -3212,8 +3190,7 @@ class Model:
         Raises
         ------
         ValueError
-            If the model has two hidden layers, if
-            ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
+            If ``restart_parameters`` is not loaded, if ``n_neuron`` is smaller than the
             current value, if ``l_max_4b`` is neither 0 nor 2,
             if a higher-body term attempts to
             disable an already-enabled term, if ``charge_head=True`` on a model that
@@ -3232,7 +3209,6 @@ class Model:
             raise ValueError(
                 f'augment() only supports NEP4 models; got version {self.version}.'
             )
-        self._require_supported_architecture('augment')
         if n_neuron is not None and n_neuron < self.n_neuron:
             raise ValueError(
                 f'n_neuron ({n_neuron}) must be >= current n_neuron ({self.n_neuron}); '
@@ -3407,8 +3383,7 @@ class Model:
         Raises
         ------
         ValueError
-            If the model has two hidden layers, if
-            ``restart_parameters`` is not loaded, if any target value would
+            If ``restart_parameters`` is not loaded, if any target value would
             expand the model (use :meth:`augment` instead), if ``l_max_4b`` is
             neither 0 nor 2, if a ``has_q_*``
             flag is set to ``True``, or if ``charge_head=True`` on a model
@@ -3424,7 +3399,6 @@ class Model:
             raise ValueError(
                 f'prune() only supports NEP4 models; got version {self.version}.'
             )
-        self._require_supported_architecture('prune')
         _check_l_max_4b(l_max_4b)
         _check_l_max_5b(l_max_5b)
         if new_n_neuron > self.n_neuron:
@@ -3549,9 +3523,8 @@ def read_model(filename: str, restart_file: str = None) -> Model:
     Raises
     ------
     ValueError
-        If the file is malformed, if it holds a model with charges or a van der Waals term and
-        two hidden layers, which ``nep`` does not train, or if it holds a temperature model with
-        two hidden layers, which ``nep`` evaluates with one.
+        If the file is malformed or holds a model with two hidden layers, which GPUMD does
+        not support.
     """
     data, parameters = _get_nep_contents(filename)
 
@@ -3650,24 +3623,16 @@ def read_model(filename: str, restart_file: str = None) -> Model:
         data['n_descriptor_radial'] + data['n_descriptor_angular'], data['model_type'])
 
     is_charged_model = data['model_type'] == 'potential_with_charges'
+    if len(data['ANN']) > 1:
+        _require_no_second_hidden_layer(filename, data['ANN'][1])
     # compute number of parameters
     data['n_neuron'] = data['ANN'][0]
-    data['n_neuron_second_layer'] = data['ANN'][1] if len(data['ANN']) > 1 else 0
     del data['ANN']
-    if (is_charged_model or data['vdw']) and data['n_neuron_second_layer'] > 0:
-        raise ValueError('Invalid model file; nep supports two hidden layers only for models '
-                         'without charges or a van der Waals term')
-    if data['model_type'] == 'temperature' and data['n_neuron_second_layer'] > 0:
-        raise ValueError('Invalid model file; calorine does not support a temperature model with '
-                         'two hidden layers. nep evaluates a temperature model with one hidden '
-                         'layer whatever the ANN line holds (apply_ann_temperature and '
-                         'ann_temperature_jit in src/main_nep/nep/ of GPUMD).')
     n_types = len(data['types'])
     # one network per atomic species
     n_ann_parameters = (
         _number_of_network_parameters(
-            n_input, data['n_neuron'], data['n_neuron_second_layer'], is_charged_model,
-            data['vdw']) * n_types
+            n_input, data['n_neuron'], is_charged_model, data['vdw']) * n_types
         + _number_of_output_biases(is_charged_model)
     )
 
@@ -3732,7 +3697,6 @@ def read_model(filename: str, restart_file: str = None) -> Model:
                                                  n_input,
                                                  data['model_type'],
                                                  is_charged_model,
-                                                 data['n_neuron_second_layer'],
                                                  data['vdw'])
 
     data['ann_parameters'] = sorted_ann_parameters

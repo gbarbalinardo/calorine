@@ -14,7 +14,9 @@ from ase.calculators.calculator import CalculationFailed, Parameters, PropertyNo
 from ase.stress import full_3x3_to_voigt_6_stress
 
 from calorine.calculators import GPUNEP, CPUNEP
+from calorine.calculators.gpunep import _FORMAT_1_MODEL_FILE
 from calorine.env import calorine_getenv
+from calorine.nep.model import _is_format_1, read_model
 from calorine.gpumd import (
     read_dipole, read_dpdt, read_msd, read_polarizability, read_sdc, read_shc, read_thermo,
     read_viscosity
@@ -132,8 +134,9 @@ def dipole_parameters() -> list[tuple]:
     energy potential and a secondary dipole-only potential, and GPUNEP only
     auto-writes its own `potential` line when the caller doesn't supply one
     at all."""
-    energy_model = os.path.abspath('tests/nep_models/nep4_water.txt')
-    dipole_model = os.path.abspath('tests/nep_models/nep4_dipole_water.txt')
+    # gpumd reads a model file in format 1 only, and GPUNEP converts only its own model.
+    energy_model = os.path.abspath('tests/nep_models/format_1/nep4_water.txt')
+    dipole_model = os.path.abspath('tests/nep_models/format_1/nep4_dipole_water.txt')
     return [
         ('potential', energy_model),
         ('velocity', [300, 'seed', 12345]),
@@ -149,9 +152,9 @@ def polarizability_parameters() -> list[tuple]:
     """MD parameters that enable dump_polarizability, using the same
     two-potential setup as dipole_parameters (driving energy potential plus
     a secondary polarizability-only potential)."""
-    energy_model = os.path.abspath('tests/nep_models/nep4_water.txt')
+    energy_model = os.path.abspath('tests/nep_models/format_1/nep4_water.txt')
     polarizability_model = os.path.abspath(
-        'tests/nep_models/nep4_polarizability_water.txt'
+        'tests/nep_models/format_1/nep4_polarizability_water.txt'
     )
     return [
         ('potential', energy_model),
@@ -251,6 +254,136 @@ def test_init(fname, species):
     assert set(tuple(calc.supported_species)) == species
 
 
+def _read_potential_path(directory):
+    """Returns the path of the model that the potential line of run.in names."""
+    with open(os.path.join(directory, 'run.in')) as f:
+        tokens = next(line.split() for line in f if line.startswith('potential'))
+    return os.path.join(directory, tokens[1])
+
+
+def test_legacy_model_is_passed_to_gpumd_in_format_1(PbTe, tmp_path):
+    """gpumd reads format 1 only, so a legacy model is converted into the run directory."""
+    calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
+    calculator.write_input(PbTe)
+    potential_path = _read_potential_path(str(tmp_path))
+    assert os.path.dirname(os.path.abspath(potential_path)) == str(tmp_path)
+    assert _is_format_1(potential_path)
+    results = []
+    for model_filename in (nep4_fname, potential_path):
+        structure = PbTe.copy()
+        structure.calc = CPUNEP(model_filename)
+        results.append((structure.get_potential_energy(), structure.get_forces()))
+    assert results[1][0] == results[0][0]
+    assert np.array_equal(results[1][1], results[0][1])
+
+
+def test_legacy_model_is_read_once(PbTe, tmp_path, monkeypatch):
+    """A legacy model is converted when the calculator is created, and each run writes the
+    lines of that conversion."""
+    import calorine.calculators.gpunep as gpunep_module
+    calls = []
+
+    def counting_read_model(*args, **kwargs):
+        calls.append(args)
+        return read_model(*args, **kwargs)
+
+    monkeypatch.setattr(gpunep_module, 'read_model', counting_read_model)
+    calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
+    calculator.write_input(PbTe)
+    calculator.write_input(PbTe)
+    assert len(calls) == 1
+    expected_path = tmp_path / 'expected.txt'
+    read_model(nep4_fname).write(str(expected_path))
+    assert (tmp_path / _FORMAT_1_MODEL_FILE).read_text() == expected_path.read_text()
+
+
+def test_legacy_model_warns():
+    """A legacy model is accepted with a warning that it is converted before each run."""
+    with pytest.warns(UserWarning, match='legacy format'):
+        GPUNEP(nep4_fname)
+
+
+def test_format_1_model_does_not_warn():
+    """A model in format 1 is accepted without a warning."""
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', UserWarning)
+        GPUNEP('tests/nep_models/format_1/nep4_PbTe.txt')
+
+
+def test_format_1_model_is_passed_to_gpumd_as_is(PbTe, tmp_path):
+    """A model in format 1 is named in run.in where it is."""
+    model_filename = 'tests/nep_models/format_1/nep4_PbTe.txt'
+    calculator = GPUNEP(model_filename, directory=str(tmp_path))
+    calculator.write_input(PbTe)
+    assert os.path.samefile(_read_potential_path(str(tmp_path)), model_filename)
+
+
+def test_format_1_model_at_the_name_of_the_converted_copy_is_kept(PbTe, tmp_path):
+    """A model in format 1 at nep_format_1.txt in the run directory is named in run.in, and
+    is left unchanged without a warning."""
+    model_path = tmp_path / _FORMAT_1_MODEL_FILE
+    shutil.copy('tests/nep_models/format_1/nep4_PbTe.txt', model_path)
+    text = model_path.read_text()
+    calculator = GPUNEP(str(model_path), directory=str(tmp_path))
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', UserWarning)
+        calculator.write_input(PbTe)
+    assert model_path.read_text() == text
+    assert os.path.samefile(_read_potential_path(str(tmp_path)), model_path)
+
+
+def test_legacy_model_at_the_name_of_the_converted_copy_raises(PbTe, tmp_path):
+    """A legacy model at nep_format_1.txt in the run directory cannot be converted in place,
+    and is left unchanged."""
+    model_path = tmp_path / _FORMAT_1_MODEL_FILE
+    shutil.copy(nep4_fname, model_path)
+    text = model_path.read_text()
+    calculator = GPUNEP(str(model_path), directory=str(tmp_path))
+    with pytest.raises(ValueError, match='cannot be converted in place'):
+        calculator.write_input(PbTe)
+    assert model_path.read_text() == text
+
+
+def test_run_custom_md_keeps_a_potential_named_in_the_parameters(
+    PbTe, custom_parameters, tmp_path
+):
+    """A model file at nep_format_1.txt that the parameters name is left in place."""
+    model_path = tmp_path / _FORMAT_1_MODEL_FILE
+    shutil.copy('tests/nep_models/format_1/nep4_PbTe.txt', model_path)
+    calculator = GPUNEP(nep4_fname, directory=str(tmp_path))
+    PbTe.calc = calculator
+    calculator.run_custom_md([('potential', _FORMAT_1_MODEL_FILE)] + list(custom_parameters),
+                             only_prepare=True)
+    assert model_path.exists()
+    assert _read_potential_path(str(tmp_path)) == str(model_path)
+
+
+def _write_legacy_variant(tmp_path, nep_file, prefix, replacement):
+    """Writes ``nep_file`` with the line that starts with ``prefix`` replaced."""
+    lines = Path(nep_file).read_text().splitlines()
+    lines = [replacement if line.startswith(prefix) else line for line in lines]
+    path = tmp_path / 'nep.txt'
+    path.write_text('\n'.join(lines) + '\n')
+    return str(path)
+
+
+@pytest.mark.parametrize('nep_file, prefix, replacement, message', [
+    ('tests/nep_models/nep_cm1.txt', 'cutoff', 'cutoff 8 4 7 4 6 3 256 44',
+     'cannot have typewise cutoffs'),
+    (nep4_fname, 'ANN', 'ANN 30 +5', 'two hidden layers'),
+])
+def test_init_refuses_legacy_model_that_cannot_be_converted(
+        tmp_path, nep_file, prefix, replacement, message):
+    """A legacy model that cannot be written in format 1 is refused at construction, without
+    the warning that it is converted."""
+    path = _write_legacy_variant(tmp_path, nep_file, prefix, replacement)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter('always')
+        with pytest.raises(ValueError, match=message):
+            GPUNEP(path)
+    assert not [w for w in record if 'legacy format' in str(w.message)]
+
+
 def test_init_stores_model_filename_as_string():
     """Test that a path given as a Path object is stored as a string."""
     calc = GPUNEP(Path(nep4_fname))
@@ -301,14 +434,12 @@ def test_init_with_explicit_command_overrides_environment_variable(monkeypatch):
     assert calc.command == 'other_gpumd > stdout 2> stderr'
 
 
-@pytest.mark.parametrize('fname', [
-    'tests/nep_models/nep4_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_zbl_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_dipole_two_layers_AuCu.txt',
-    'tests/nep_models/nep4_polarizability_two_layers_AuCu.txt',
-])
-def test_init_refuses_two_hidden_layers(fname):
-    """The force engine of gpumd reads one hidden layer, so a second one is refused."""
+def test_init_refuses_two_hidden_layers(tmp_path):
+    """gpumd reads one hidden layer, so a second one is refused."""
+    lines = Path(nep4_fname).read_text().splitlines()
+    lines = ['ANN 30 3' if line.startswith('ANN') else line for line in lines]
+    fname = tmp_path / 'nep.txt'
+    fname.write_text('\n'.join(lines) + '\n')
     with pytest.raises(ValueError, match='two hidden layers'):
         GPUNEP(fname)
 
@@ -415,7 +546,8 @@ def test_directory_assigned_later_is_used_and_kept(
     calc.write_input(PbTe)
     assign(calc, str(directory))
     assert not calc._use_temporary_directory
-    assert os.path.exists(os.path.join(directory, calc._potential_path))
+    calc.write_input(PbTe)
+    assert os.path.exists(_read_potential_path(str(directory)))
     with calc._run_directory():
         assert calc.directory == str(directory)
     assert calc.directory == str(directory)
@@ -570,7 +702,7 @@ def test_run_custom_md(PbTe, calculator, custom_parameters, system_temporary_dir
         assert runfile_matches_parameters(
             os.path.join(calculator.directory, 'run.in'),
             custom_parameters,
-            calculator.model_filename,
+            _FORMAT_1_MODEL_FILE,
         )
     else:
         assert calculator.directory is None
@@ -832,7 +964,7 @@ def test_run_custom_md_only_prepare(PbTe, calculator, custom_parameters):
     assert runfile_matches_parameters(
         os.path.join(calculator.directory, 'run.in'),
         custom_parameters,
-        calculator.model_filename,
+        _FORMAT_1_MODEL_FILE,
     )
 
 
@@ -870,7 +1002,7 @@ def test_run_custom_md_warns_about_earlier_run_and_names_files(
 
 
 @pytest.mark.parametrize('link', [os.symlink, os.link])
-@pytest.mark.parametrize('filename', ['run.in', 'model.xyz'])
+@pytest.mark.parametrize('filename', ['run.in', 'model.xyz', _FORMAT_1_MODEL_FILE])
 def test_input_file_linked_from_the_run_directory_is_left_unchanged(
     PbTe, custom_parameters, tmp_path, filename, link
 ):
@@ -883,7 +1015,8 @@ def test_input_file_linked_from_the_run_directory_is_left_unchanged(
 
     calculator = GPUNEP(nep4_fname, directory=str(directory))
     PbTe.calc = calculator
-    with pytest.warns(UserWarning, match='earlier calculation'):
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', '.*earlier calculation', UserWarning)
         calculator.run_custom_md(custom_parameters, only_prepare=True)
     assert target.read_text() == 'unrelated\n'
 
@@ -957,7 +1090,7 @@ def test_write_input_tmpdir(PbTe, calculator, single_point_parameters):
     assert runfile_matches_parameters(
         os.path.join(calculator.directory, 'run.in'),
         single_point_parameters,
-        calculator.model_filename,
+        _FORMAT_1_MODEL_FILE,
     )
 
 
@@ -973,7 +1106,7 @@ def test_write_runfile(calculator, custom_parameters):
         assert runfile_matches_parameters(
             os.path.join(calculator.directory, 'run.in'),
             custom_parameters,
-            calculator.model_filename,
+            _FORMAT_1_MODEL_FILE,
         )
 
 
@@ -1415,7 +1548,7 @@ def test_write_input_keeps_its_temporary_directory_until_the_next_calculation(
     calculator.write_input(PbTe)
     first_directory = calculator.directory
     assert os.path.dirname(first_directory) == str(system_temporary_directory)
-    assert os.path.exists(os.path.join(first_directory, calculator._potential_path))
+    assert os.path.exists(_read_potential_path(first_directory))
     with calculator._run_directory():
         assert calculator.directory != first_directory
         assert not os.path.exists(first_directory)
@@ -1440,15 +1573,14 @@ def test_set_atoms(PbTe, calculator):
     [(4, False)],
     indirect=['calculator'],
 )
-def test_set_directory(calculator, tmpdir):
+def test_set_directory(PbTe, calculator, tmpdir):
     """Tests set_directory function"""
     assert calculator._use_temporary_directory
     calculator.set_directory(tmpdir)
     assert calculator.directory == tmpdir
     assert not calculator._use_temporary_directory
-    assert os.path.exists(
-        os.path.join(os.path.abspath(tmpdir), calculator._potential_path)
-    )
+    calculator.write_input(PbTe)
+    assert os.path.exists(_read_potential_path(str(tmpdir)))
 
 
 @pytest.mark.parametrize(
@@ -1641,7 +1773,7 @@ def test_write_input_includes_dftd3(dftd3, single_point_parameters, PbTe, tmpdir
     assert runfile_matches_parameters(
         os.path.join(calculator.directory, 'run.in'),
         single_point_parameters + [('dftd3', ('pbe', 12, 6))],
-        calculator.model_filename,
+        _FORMAT_1_MODEL_FILE,
     )
 
 
@@ -1653,7 +1785,7 @@ def test_write_runfile_includes_dftd3(dftd3, custom_parameters, tmpdir):
     assert runfile_matches_parameters(
         os.path.join(calculator.directory, 'run.in'),
         custom_parameters + [('dftd3', ('pbe', 12, 6))],
-        calculator.model_filename,
+        _FORMAT_1_MODEL_FILE,
     )
 
 

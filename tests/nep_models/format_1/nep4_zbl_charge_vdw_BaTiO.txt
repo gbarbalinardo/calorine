@@ -1,6 +1,6 @@
 nep 3 Ba Ti O
 format_version 1
-model qnep2_vdw
+model qnep3_vdw
 zbl 1 2
 cutoff 8 4 256 44
 n_max 4 4
