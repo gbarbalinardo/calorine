@@ -39,6 +39,7 @@ _MODEL_PARAMETERS = (
     'model',
     'type',
     'cutoff',
+    'smooth_cutoff',
     'n_max',
     'basis_size',
     'l_max',
@@ -95,6 +96,13 @@ def _check_l_max_5b(l_max_5b: int | None) -> None:
     if isinstance(l_max_5b, bool) or not isinstance(l_max_5b, (int, np.integer)) \
             or l_max_5b < 0:
         raise ValueError(f'l_max_5b must be a non-negative integer; got {l_max_5b!r}.')
+
+
+def _check_smooth_cutoff(smooth_cutoff: Any) -> None:
+    """Raises a ValueError unless ``smooth_cutoff`` is an integer in ``{1, 2, 3, 4}``."""
+    if isinstance(smooth_cutoff, bool) or not isinstance(smooth_cutoff, (int, np.integer)) \
+            or smooth_cutoff not in (1, 2, 3, 4):
+        raise ValueError(f'smooth_cutoff must be 1, 2, 3, or 4; got {smooth_cutoff!r}.')
 
 
 def _same_nepfile_value(supplied: Any, model_value: Any) -> bool:
@@ -381,8 +389,8 @@ _FORMAT_1_MODEL_NAMES = {value: name for name, value in _FORMAT_1_MODELS.items()
 
 # the fields and blocks of format 1, which `nep_model_format.md` in `potentials/nep/` of GPUMD
 # describes
-_FORMAT_1_FIELDS = ('format_version', 'model', 'cutoff', 'n_max', 'basis_size', 'l_max', 'ann',
-                    'energy_reference', 'zbl')
+_FORMAT_1_FIELDS = ('format_version', 'model', 'cutoff', 'smooth_cutoff', 'n_max', 'basis_size',
+                    'l_max', 'ann', 'energy_reference', 'zbl')
 _FORMAT_1_BLOCKS = ('parameters', 'q_scaler', 'zbl_parameters')
 
 
@@ -703,6 +711,9 @@ def _read_format_1_fields(filename: str, fields: dict[str, list[str]], n_types: 
     if 'zbl' in fields:
         get_values('zbl', 2, 3)
         values['zbl'] = tuple(read_float('zbl', index) for index in range(len(fields['zbl'])))
+    if 'smooth_cutoff' in fields:
+        get_values('smooth_cutoff', 1, 1)
+        values['smooth_cutoff'] = read_integer('smooth_cutoff', 0, 1, 4)
     return values
 
 
@@ -743,6 +754,8 @@ def _get_format_1_contents(filename: str, lines: list[str] | None = None
         model_token=model,
         **{name: values[name] for name in ('cutoff', 'n_max', 'basis_size', 'l_max', 'ANN')},
     )
+    if 'smooth_cutoff' in values:
+        data['smooth_cutoff'] = values['smooth_cutoff']
     is_tensor_model = model_type in ('dipole', 'polarizability')
     if model in ('qnep1', 'qnep2') and len(data['cutoff']) != 4:
         raise ValueError(f'Invalid model file {filename}; a {model} model requires uniform '
@@ -1721,6 +1734,9 @@ class Model:
         Maximum number of neighbors in neighbor list for radial terms.
     max_neighbors_angular : int
         Maximum number of neighbors in neighbor list for angular terms.
+    smooth_cutoff : int
+        Cutoff smoothness order (1: default :math:`C^1` cosine cutoff; 2, 3, 4:
+        :math:`C^2`, :math:`C^3`, :math:`C^4` polynomial smoothstep cutoff).
     zbl : tuple[float, float]
         Inner and outer cutoff for transition to ZBL potential.
     zbl_typewise_cutoff_factor : float
@@ -1851,6 +1867,7 @@ class Model:
     zbl_parameters: dict[tuple[str, str], np.ndarray] = None
     max_neighbors_radial: int = None
     max_neighbors_angular: int = None
+    smooth_cutoff: int = 1
 
     _special_fields = [
         'ann_parameters',
@@ -1918,8 +1935,8 @@ class Model:
         -------
         dict
             Keys ``version``, ``model``, ``type``, ``cutoff``, ``n_max``, ``basis_size``,
-            ``l_max`` and ``neuron``, plus ``zbl`` and ``use_typewise_cutoff_zbl`` for a model
-            with ZBL repulsion.
+            ``l_max`` and ``neuron``, plus ``smooth_cutoff`` when ``smooth_cutoff > 1`` and
+            ``zbl`` and ``use_typewise_cutoff_zbl`` for a model with ZBL repulsion.
             ``model`` is the name of the model that ``nep.txt`` holds in the field ``model``.
             ``zbl`` is the
             single outer cutoff value that the ``nep.in`` ``zbl`` keyword expects (the inner
@@ -1932,7 +1949,7 @@ class Model:
         ------
         ValueError
             If :attr:`model_type`, :attr:`charge_mode` and :attr:`vdw` describe no model of
-            format 1.
+            format 1, or if :attr:`smooth_cutoff` is not an integer in ``{1, 2, 3, 4}``.
 
         """
         l_max = [self.l_max_3b, self.l_max_4b, self.l_max_5b,
@@ -1960,6 +1977,9 @@ class Model:
             'l_max': l_max,
             'neuron': self.n_neuron,
         }
+        _check_smooth_cutoff(self.smooth_cutoff)
+        if self.smooth_cutoff != 1:
+            params['smooth_cutoff'] = int(self.smooth_cutoff)
         if self.zbl is not None:
             zbl_inner, zbl_outer = self.zbl
             if _is_flexible_zbl(self.zbl):
@@ -2056,6 +2076,9 @@ class Model:
             if key == 'use_typewise_cutoff_zbl' and _nepfile_tokens(value) == []:
                 # the bare keyword requests the default factor
                 value = _TYPEWISE_CUTOFF_ZBL_FACTOR_DEFAULT
+            elif key == 'smooth_cutoff' and model_value is None:
+                # smooth_cutoff 1 is the default and omitted from training_parameters
+                model_value = 1
             elif key == 'l_max':
                 # `nep` pads the line with its defaults and compares the four-body flag,
                 # written as 2 to `nep.txt`, as a truth value
@@ -2621,6 +2644,11 @@ class Model:
             f'model {model_name}',
             ' '.join(['cutoff'] + [_format_header_float(rc) for pair in cutoffs for rc in pair]
                      + [str(self.max_neighbors_radial), str(self.max_neighbors_angular)]),
+        ]
+        _check_smooth_cutoff(self.smooth_cutoff)
+        if self.smooth_cutoff > 1:
+            header.append(f'smooth_cutoff {int(self.smooth_cutoff)}')
+        header += [
             f'n_max {self.n_max_radial} {self.n_max_angular}',
             f'basis_size {self.n_basis_radial} {self.n_basis_angular}',
             ' '.join(['l_max'] + [str(value) for value in l_max]),

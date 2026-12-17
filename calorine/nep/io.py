@@ -176,7 +176,7 @@ def read_nepfile(filename: str) -> dict[str, Any]:
         input file name
     """
     int_vals = ['version', 'generation', 'batch', 'population', 'mode', 'model_type',
-                'flip_charge']
+                'flip_charge', 'smooth_cutoff']
     float_vals = ['lambda_1', 'lambda_2', 'lambda_e', 'lambda_f', 'lambda_v',
                   'lambda_q', 'lambda_shear', 'force_delta', 'atomic_v', 'zbl',
                   'use_typewise_cutoff_zbl']

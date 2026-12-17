@@ -483,3 +483,107 @@ def test_one_species_has_global_cutoffs(tmp_path, nep_file, species):
     assert read_back.angular_cutoff == model.angular_cutoff
     read_back.write(tmp_path / 'again.txt')
     assert (tmp_path / 'again.txt').read_text() == (tmp_path / 'nep.txt').read_text()
+
+
+@pytest.mark.parametrize('order', [1, 2, 3, 4])
+def test_smooth_cutoff_roundtrip(tmp_path, order):
+    """smooth_cutoff 2..4 round-trips in format 1; default 1 is omitted on write."""
+    model = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+    assert model.smooth_cutoff == 1
+    assert read_model('tests/nep_models/nep4_PbTe.txt').smooth_cutoff == 1
+    model.smooth_cutoff = order
+    out = tmp_path / f'nep_smooth_{order}.txt'
+    model.write(out)
+    text = out.read_text()
+    if order == 1:
+        assert 'smooth_cutoff' not in text
+        assert 'smooth_cutoff' not in model.training_parameters
+    else:
+        assert f'\nsmooth_cutoff {order}\n' in text
+        assert model.training_parameters['smooth_cutoff'] == order
+    reloaded = read_model(out)
+    assert reloaded.smooth_cutoff == order
+
+
+@pytest.mark.parametrize(
+    'bad', ['smooth_cutoff 0', 'smooth_cutoff 5', 'smooth_cutoff 2 3', 'smooth_cutoff 2.5']
+)
+def test_smooth_cutoff_invalid_rejected(tmp_path, bad):
+    lines = _format_1_lines('nep4_PbTe.txt')
+    idx = next(i for i, line in enumerate(lines) if line.startswith('cutoff '))
+    lines.insert(idx + 1, bad)
+    with pytest.raises(ValueError, match='smooth_cutoff'):
+        read_model(_write(tmp_path, lines))
+
+
+@pytest.mark.parametrize('bad_value', [0, 5, True, False, 2.5, 3.0, '3'])
+def test_smooth_cutoff_invalid_attribute_rejected(tmp_path, bad_value):
+    model = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+    model.smooth_cutoff = bad_value
+    with pytest.raises(ValueError, match='smooth_cutoff'):
+        _ = model.training_parameters
+    with pytest.raises(ValueError, match='smooth_cutoff'):
+        model.write(str(tmp_path / 'nep.txt'))
+    with pytest.raises(ValueError, match='smooth_cutoff'):
+        model.write_nepfile(str(tmp_path / 'nep.in'))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_smooth_cutoff_write_nepfile_overrides(tmp_path):
+    import warnings
+    from calorine.nep import read_nepfile
+
+    m3 = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+    m3.smooth_cutoff = 3
+    with pytest.warns(UserWarning, match='smooth_cutoff: 2 -> 3'):
+        m3.write_nepfile(str(tmp_path / 'nep_3_override.in'), {'smooth_cutoff': 2})
+    assert read_nepfile(str(tmp_path / 'nep_3_override.in'))['smooth_cutoff'] == 3
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        m3.write_nepfile(str(tmp_path / 'nep_3_match.in'), {'smooth_cutoff': 3})
+    assert read_nepfile(str(tmp_path / 'nep_3_match.in'))['smooth_cutoff'] == 3
+
+    m1 = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+    with pytest.warns(UserWarning, match='smooth_cutoff: 3 -> 1'):
+        m1.write_nepfile(str(tmp_path / 'nep_1_override.in'), {'smooth_cutoff': 3})
+    assert 'smooth_cutoff' not in read_nepfile(str(tmp_path / 'nep_1_override.in'))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        m1.write_nepfile(str(tmp_path / 'nep_1_match.in'), {'smooth_cutoff': 1})
+    assert 'smooth_cutoff' not in read_nepfile(str(tmp_path / 'nep_1_match.in'))
+
+
+def test_smooth_cutoff_native_evaluation(tmp_path):
+    """Check native energies and force derivatives for cutoff orders 2 through 4."""
+    from ase.build import bulk
+    from calorine.nep import get_potential_forces_and_virials
+
+    structure = bulk('PbTe', 'rocksalt', a=6.46).repeat((2, 2, 2))
+    structure.positions[0] += np.array([0.08, -0.05, 0.04])
+
+    base = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+    p1 = tmp_path / 'nep_1.txt'
+    base.write(str(p1))
+    e1, f1, _ = get_potential_forces_and_virials(structure, str(p1))
+
+    h = 1e-5
+    for order in (2, 3, 4):
+        m = read_model('tests/nep_models/format_1/nep4_PbTe.txt')
+        m.smooth_cutoff = order
+        p = tmp_path / f'nep_{order}.txt'
+        m.write(str(p))
+        e_ord, f_ord, _ = get_potential_forces_and_virials(structure, str(p))
+        assert abs(e_ord.sum() - e1.sum()) > 1e-2
+        assert np.max(np.abs(f_ord - f1)) > 1e-3
+
+        for axis in range(3):
+            sp = structure.copy()
+            sm = structure.copy()
+            sp.positions[0, axis] += h
+            sm.positions[0, axis] -= h
+            ep, _, _ = get_potential_forces_and_virials(sp, str(p))
+            em, _, _ = get_potential_forces_and_virials(sm, str(p))
+            fd = -(ep.sum() - em.sum()) / (2.0 * h)
+            assert f_ord[0, axis] == pytest.approx(fd, rel=1e-6, abs=1e-6)

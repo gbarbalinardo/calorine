@@ -30,6 +30,7 @@ public:
     int model_type = 0; // 0=potential, 1=dipole, 2=polarizability, 3=temperature
     double temperature = 0.0; // last network input of a temperature model, in K
     int version = 4;
+    int smooth_cutoff = 1;
     double rc_radial_max = 0.0;
     double rc_angular_max = 0.0;
     double rc_radial[94];
